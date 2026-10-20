@@ -7,9 +7,8 @@ Sources, by commit, so provenance is in git:
 | From | What | Licence |
 | --- | --- | --- |
 | the old Tauri app | its markdown and core crates, skills, `CLAUDE.md`, `UNIT.md` | yours |
-| `zeronsh/zeron` | reference only: its terminal view, `gh` GraphQL plumbing and PR page; the GPUI pin | MIT |
-| `zeronsh/zui` | gpui | Apache-2.0 |
-| `zeronsh/gpui-component` | widgets | Apache-2.0 |
+| `zeronsh/zeron` | reference only: its terminal view, `gh` GraphQL plumbing and PR page | MIT |
+| `zed-industries/zed` | `gpui`, `gpui_platform`, pinned to a release | Apache-2.0 |
 
 No code is copied from another app; Zeron and Waku are read for reference only, and Uplink's code is written fresh. `THIRD_PARTY.md` lists the pinned dependencies.
 
@@ -19,7 +18,7 @@ No code is copied from another app; Zeron and Waku are read for reference only, 
 
 ```
 uplink/
-  Cargo.toml                 workspace; edition 2024; gpui pinned to the zui rev zeron uses
+  Cargo.toml                 workspace; edition 2024; gpui pinned to a Zed release
   crates/md/                 uplink-md, moved from the old app
   crates/core/               uplink-core, moved from the old app
   crates/github/             new
@@ -41,7 +40,7 @@ uplink/
 ## 1. Spikes (S, in parallel, throwaway)
 
 1. **Claude Code in the terminal view.** A GPUI element over `alacritty_terminal`, in a GPUI split beside a list, running `tmux -L uplink attach -t =x` where `x` is a session running `claude`. Verify: the TUI draws correctly (alternate screen, colours, cursor, mouse off), resizing the split resizes the pane, `⌘K` reaches the app while `j`, arrows and escape reach Claude, scrolling works on the alternate screen and in copy-mode (the old app's `scroll_pane` logic), closing the view leaves the session alive, and **remote mode** on that session works from the phone while the view is attached. Nothing else starts until it passes.
-2. **The list.** A `gpui-component` list of 500 rows with group headers, re-rendered from a diffed snapshot ten times a second: no flicker, selection kept, `j`/`k`/type-ahead working.
+2. **The list.** A list of 500 rows with group headers, re-rendered from a diffed snapshot ten times a second: no flicker, selection kept, `j`/`k`/type-ahead working.
 3. **The watchers.** `notify` on two workspaces' `units/` and on their `CLAUDE_CONFIG_DIR/projects/` with the 120 ms and 1 s settles; a write by another process shows in the window inside one settle.
 
 4. **Mirror mode.** Can a native view stand in for the TUI on an interactive session, with Remote Control still on? Start `claude --remote-control` in a tmux session nobody looks at, then build the unit page from three documented seams and one undocumented one:
@@ -154,7 +153,7 @@ New crate, tokio. Everything the tick does, for every workspace at once.
 | Risk | Mitigation |
 | --- | --- |
 | The GPUI terminal view does not render Claude's TUI faithfully | spike 1 first, against the real thing, with remote mode on; `alacritty_terminal` is what Zed ships, so a failure would be in the view code, which is small |
-| GPUI's pin drifts and breaks the build | pin by rev; update deliberately; keep `gpui-component` at a rev the pin was tested with |
+| GPUI's pin drifts and breaks the build | pin to a Zed release; update deliberately; widgets are ours, so only GPUI moves |
 | GPUI key handling fights the keymap inside the terminal | spike 1; the terminal's key context lists only ⌘ chords from the keymap |
 | A workspace's `env` leaks or is missed by one spawn path | one `core::spawn`; a test that greps for `Command::new` outside it fails the build |
 | `gh` auth or rate limits stall the tick | never on the main path; failures stamp and retry next pass, as the core's do |

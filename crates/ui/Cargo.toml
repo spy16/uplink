@@ -12,8 +12,7 @@ gpui = { workspace = true }
 portable-pty = "0.9"
 
 [dev-dependencies]
-gpui-base = { workspace = true }
-gpui-component = { workspace = true }
+gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true }
 notify = "8"
 

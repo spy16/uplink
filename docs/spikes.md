@@ -23,19 +23,16 @@ Differs from what ships:
 
 ## 2. The list
 
-**Status: passes, with two things the board must do itself.**
+**Status: passes.**
 
-`cargo run -p uplink-ui --example list`: a `gpui-component` `List` of 500 rows in five lane sections, rebuilt from a changed snapshot every 100 ms (20 activity lines changed, 3 rows moved between lanes, one reorder).
+`crates/ui/src/list.rs` is Uplink's own list: rows under section headers, drawn with GPUI's virtualised `uniform_list`, moved with `SelectNext`/`SelectPrev`/`SelectFirst`/`SelectLast`. `cargo run -p uplink-ui --example list` gives it 500 rows in five lanes and rebuilds them from a changed snapshot every 100 ms (20 activity lines changed, 3 rows moved between lanes, one reorder).
 
-- A rebuild plus selection remap costs 0.1–0.2 ms; the list is virtualised, so a frame renders only the ~26 visible rows.
-- Lane headers render, and a lane with no rows hides its header.
-- `j`/`k`, `g`/`G` and `/` to filter work; the filter re-applies on every rebuild.
+- A rebuild costs 0.14–0.2 ms, and a frame renders only the visible rows.
+- Lane headers render; a lane with no rows has no header.
+- `j`/`k`, `g`/`G` and a `/` type-ahead filter work; the filter re-applies on every rebuild.
 - Screenshots between rebuilds show no blank or partial frames. Flicker is a judgement for a person watching it.
-
-What the board has to do, because the list does not:
-
-- **Keep selection by item id.** The list selects an `IndexPath`, so a rebuild would leave it on whatever row now sits there. The spike remaps the selected id to its new path on every rebuild (no lost selection in any rebuild of the runs), and scrolls with `ScrollStrategy::Nearest` when the selected row moved, or it drifts out of view.
-- **Scope letter keys away from inputs.** A `j` binding in the `List` context swallowed the `j` typed into the filter box. Bindings for bare keys use `List && !Input` (GPUI's `!` checks the whole context stack).
+- **Selection is an id, not a position.** A rebuild keeps the highlight on the same row wherever it moved, scrolling only if it moved (`ScrollStrategy::Nearest`); a row filtered out keeps the selection and gets it back when it reappears.
+- **Letter keys stay out of text entry.** While the filter is open the board's key context carries `filtering`, and bare-key bindings use `List && !filtering`: GPUI resolves bindings before the focused view's key handler, so an unscoped `j` would never reach the filter.
 
 ## 3. The watchers
 
