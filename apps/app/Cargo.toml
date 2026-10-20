@@ -1,15 +1,13 @@
 [package]
-name = "uplink"
+name = "uplink-app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = "1"
-clap = { version = "4", features = ["derive"] }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
-uplink-api = { path = "../../crates/api" }
+uplink-api = { path = "../../crates/api", features = ["runtime"] }
 uplink-ui = { path = "../../crates/ui" }
 
 [lints]

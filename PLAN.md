@@ -8,7 +8,7 @@ Sources, by commit, so provenance is in git:
 | --- | --- | --- |
 | the old Tauri app | its markdown and core crates, skills, `CLAUDE.md`, `UNIT.md` | yours |
 | `zeronsh/zeron` | reference only: its terminal view, `gh` GraphQL plumbing and PR page | MIT |
-| `zed-industries/zed` | `gpui`, `gpui_platform`, pinned to a release | Apache-2.0 |
+| `longbridge/gpui-kit` | `gpui-kit`: GPUI (a pinned snapshot of Zed's), `gpui-base` behaviour, `gpui-component` widgets | Apache-2.0 |
 
 No code is copied from another app; Zeron and Waku are read for reference only, and Uplink's code is written fresh. `THIRD_PARTY.md` lists the pinned dependencies.
 
@@ -52,6 +52,14 @@ uplink/
 5. **Background sessions instead of tmux.** `claude --bg` with `claude agents --json`, `claude attach`, `claude logs`: do they give session survival across app restarts without tmux, does `--remote-control` combine with `--bg`, and does the attach work in the GPUI terminal view? `agents --json` is the documented way to read session state from outside; the socket under `~/.claude/jobs/` is documented as unstable, so nothing may depend on it directly.
 
 **Done when** each has a paragraph in `docs/spikes.md`: what worked, what the shipped code does differently. Spikes 4 and 5 decide options, not the plan: the terminal path in phase 4 ships either way, and a passing spike 4 adds mirror mode as a per-unit toggle in phase 4, with the terminal still one key away.
+
+---
+
+## 1b. Adopt gpui-kit (S)
+
+Replace the Zed git pin with `gpui-kit`, which re-exports a pinned GPUI. Port the terminal element and the spike apps; swap `crates/ui/src/list.rs` for `gpui-kit`'s virtual list if it keeps selection by id and section headers (spike 2's two rules), else keep ours on `gpui-base`.
+
+**Done when** the terminal and list spikes pass again on `gpui-kit`.
 
 ---
 
@@ -153,7 +161,7 @@ New crate, tokio. Everything the tick does, for every workspace at once.
 | Risk | Mitigation |
 | --- | --- |
 | The GPUI terminal view does not render Claude's TUI faithfully | spike 1 first, against the real thing, with remote mode on; `alacritty_terminal` is what Zed ships, so a failure would be in the view code, which is small |
-| GPUI's pin drifts and breaks the build | pin to a Zed release; update deliberately; widgets are ours, so only GPUI moves |
+| GPUI's pin drifts and breaks the build | depend on `gpui-kit` alone, which pins its GPUI; update it deliberately |
 | GPUI key handling fights the keymap inside the terminal | spike 1; the terminal's key context lists only ⌘ chords from the keymap |
 | A workspace's `env` leaks or is missed by one spawn path | one `core::spawn`; a test that greps for `Command::new` outside it fails the build |
 | `gh` auth or rate limits stall the tick | never on the main path; failures stamp and retry next pass, as the core's do |

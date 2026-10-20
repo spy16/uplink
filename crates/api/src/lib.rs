@@ -8,6 +8,7 @@
 mod bus;
 mod host;
 mod plugin;
+#[cfg(feature = "runtime")]
 mod runtime;
 pub mod units;
 mod view;
@@ -15,6 +16,7 @@ mod view;
 pub use bus::Event;
 pub use host::Host;
 pub use plugin::Plugin;
+#[cfg(feature = "runtime")]
 pub use runtime::Runtime;
 pub use view::*;
 

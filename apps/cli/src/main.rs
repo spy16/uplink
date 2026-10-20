@@ -1,5 +1,7 @@
-//! The core verbs: units, their tasks, their agents. Configuration lives in
-//! `~/.uplink/config.toml`, never here.
+//! `uplink`: the core verbs on units, their tasks and their agents, with no
+//! UI dependency, so it builds and runs anywhere tmux does. Bare `uplink`
+//! prints the board; `uplink attach <slug>` drops you into the agent's tmux
+//! session. Configuration lives in `~/.uplink/config.toml`, never here.
 
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -7,8 +9,6 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use uplink_api::{Host, Lane, Turn, units::Units};
-
-use crate::plugins;
 
 #[derive(Parser)]
 #[command(name = "uplink", about = "Your agents' work, and what needs you.")]
@@ -20,7 +20,7 @@ struct Cli {
     #[arg(long, global = true, hide = true)]
     root: Option<PathBuf>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -101,25 +101,22 @@ enum TaskCmd {
     },
 }
 
-/// Runs a verb; the exit code.
-pub fn run() -> i32 {
-    match exec(Cli::parse()) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("uplink: {e:#}");
-            1
-        }
+fn main() {
+    if let Err(e) = exec(Cli::parse()) {
+        eprintln!("uplink: {e:#}");
+        std::process::exit(1);
     }
 }
 
 fn exec(cli: Cli) -> Result<()> {
-    if let Cmd::Init { path } = &cli.cmd {
+    let cmd = cli.cmd.unwrap_or(Cmd::Ls);
+    if let Cmd::Init { path } = &cmd {
         let root = path.clone().unwrap_or(std::env::current_dir()?);
         Host::init(&root)?;
         println!("{}", root.display());
         return Ok(());
     }
-    let host = Host::load(plugins::backends());
+    let host = Host::load(Vec::new());
     let name = match &cli.root {
         Some(root) => host
             .at(root)
@@ -128,7 +125,7 @@ fn exec(cli: Cli) -> Result<()> {
         None => host.resolve(cli.workspace.as_deref())?,
     };
     let units = host.units(&name)?;
-    match cli.cmd {
+    match cmd {
         Cmd::Init { .. } => unreachable!(),
         Cmd::Ls => ls(&units),
         Cmd::Show { slug } => show(&units, &slug)?,
