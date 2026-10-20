@@ -112,7 +112,10 @@ fn civil(z: i64) -> (i64, i64, i64) {
 pub fn local_offset() -> i64 {
     static CACHE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *CACHE.get_or_init(|| {
-        let Ok(out) = std::process::Command::new("date").arg("+%z").output() else {
+        let Ok(out) = crate::spawn::command("date", &crate::spawn::Env::new())
+            .arg("+%z")
+            .output()
+        else {
             return 0;
         };
         let z = String::from_utf8_lossy(&out.stdout).trim().to_string();

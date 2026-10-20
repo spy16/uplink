@@ -17,9 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+
+use crate::spawn::{self, Env};
 
 use crate::{Error, Result, store, time};
 
@@ -192,10 +193,10 @@ impl Kind {
 /// Asks GitHub about every key, and for the PRs waiting on your review, in
 /// one call. Returns the new cache and what changed against `previous`. Keys
 /// GitHub does not know are left out rather than failing the rest.
-pub fn fetch(keys: &[Key], previous: &Cache) -> Result<(Cache, Vec<Event>)> {
-    let viewer = login()?;
+pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Event>)> {
+    let viewer = login(env)?;
     let base = previous.baseline(&viewer);
-    let body = graphql(&query(keys, base))?;
+    let body = graphql(&query(keys, base), env)?;
     // GitHub answers a rejected query, a rate limit or a bad token with only
     // `errors`. Taking that as "no PRs" would forget every cursor.
     if body["data"].is_null() {
@@ -231,8 +232,8 @@ pub fn fetch(keys: &[Key], previous: &Cache) -> Result<(Cache, Vec<Event>)> {
 
 // ===== private =====
 
-fn login() -> Result<String> {
-    let out = Command::new("gh")
+fn login(env: &Env) -> Result<String> {
+    let out = spawn::command("gh", env)
         .args(["api", "user", "--jq", ".login"])
         .output()
         .map_err(|e| Error::Invalid {
@@ -249,8 +250,8 @@ fn login() -> Result<String> {
     Ok(login)
 }
 
-fn graphql(query: &str) -> Result<serde_json::Value> {
-    let out = Command::new("gh")
+fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
+    let out = spawn::command("gh", env)
         .args(["api", "graphql", "-f", &format!("query={query}")])
         .output()
         .map_err(|e| Error::Invalid {

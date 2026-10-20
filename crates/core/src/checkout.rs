@@ -9,10 +9,10 @@
 //! Every checkout starts from a fresh fetch of the remote's default branch.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 
+use crate::spawn::{self, Env};
 use crate::unit;
 use crate::{Error, Result};
 
@@ -52,6 +52,7 @@ pub fn create(
     repo: &str,
     slug: &str,
     label: Option<&str>,
+    env: &Env,
 ) -> Result<Checkout> {
     let label = label.map(unit::slugify).filter(|l| !l.is_empty());
     let (leaf, branch) = match &label {
@@ -60,17 +61,17 @@ pub fn create(
     };
     let path = dir(internal, slug).join(&leaf);
     if !path.exists() {
-        git(clone, &["fetch", "--quiet", "origin"])?;
+        git(env, clone, &["fetch", "--quiet", "origin"])?;
         // A checkout folder deleted by hand is still registered in the clone.
-        git(clone, &["worktree", "prune"])?;
-        let base = default_branch(clone)?;
+        git(env, clone, &["worktree", "prune"])?;
+        let base = default_branch(clone, env)?;
         let at = path.display().to_string();
         let head = format!("refs/heads/{branch}");
-        let exists = git(clone, &["rev-parse", "--verify", "--quiet", &head]).is_ok();
+        let exists = git(env, clone, &["rev-parse", "--verify", "--quiet", &head]).is_ok();
         // --no-track: a new branch must not take the default branch as its
         // upstream, or a bare `git push` is pointed at main.
         let made = if exists {
-            git(clone, &["worktree", "add", "--quiet", &at, &branch])
+            git(env, clone, &["worktree", "add", "--quiet", &at, &branch])
         } else {
             let new = [
                 "worktree",
@@ -82,7 +83,7 @@ pub fn create(
                 &at,
                 &base,
             ];
-            git(clone, &new)
+            git(env, clone, &new)
         };
         made.map_err(|e| match e {
             Error::Invalid { value, .. } if value.contains("already") => Error::Invalid {
@@ -92,11 +93,11 @@ pub fn create(
             e => e,
         })?;
     }
-    read(&path, repo)
+    read(&path, repo, env)
 }
 
 /// Every checkout a unit has.
-pub fn list(internal: &Path, slug: &str) -> Vec<Checkout> {
+pub fn list(internal: &Path, slug: &str, env: &Env) -> Vec<Checkout> {
     let Ok(entries) = std::fs::read_dir(dir(internal, slug)) else {
         return Vec::new();
     };
@@ -106,7 +107,7 @@ pub fn list(internal: &Path, slug: &str) -> Vec<Checkout> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
             let repo = name.split(LABEL_SEP).next()?.to_string();
-            read(&e.path(), &repo).ok()
+            read(&e.path(), &repo, env).ok()
         })
         .collect();
     out.sort_by(|a, b| a.branch.cmp(&b.branch));
@@ -118,14 +119,14 @@ pub fn list(internal: &Path, slug: &str) -> Vec<Checkout> {
 /// merged into after its own was deleted. A squash merge leaves its commits
 /// nowhere else, so that checkout stays. The branch stays either way. Returns
 /// the ones it kept.
-pub fn release(internal: &Path, slug: &str) -> Vec<Checkout> {
+pub fn release(internal: &Path, slug: &str, env: &Env) -> Vec<Checkout> {
     let mut kept = Vec::new();
-    for c in list(internal, slug) {
-        let _ = git(&c.path, &["fetch", "--quiet", "--prune", "origin"]);
-        let pushed = git(&c.path, &["branch", "--remotes", "--contains", "HEAD"])
+    for c in list(internal, slug, env) {
+        let _ = git(env, &c.path, &["fetch", "--quiet", "--prune", "origin"]);
+        let pushed = git(env, &c.path, &["branch", "--remotes", "--contains", "HEAD"])
             .is_ok_and(|b| !b.trim().is_empty());
         let at = c.path.display().to_string();
-        if c.dirty || !pushed || git(&c.path, &["worktree", "remove", &at]).is_err() {
+        if c.dirty || !pushed || git(env, &c.path, &["worktree", "remove", &at]).is_err() {
             kept.push(c);
         }
     }
@@ -137,12 +138,14 @@ pub fn release(internal: &Path, slug: &str) -> Vec<Checkout> {
 
 // ===== private =====
 
-fn read(path: &Path, repo: &str) -> Result<Checkout> {
-    let branch = match git(path, &["branch", "--show-current"])?.trim() {
+fn read(path: &Path, repo: &str, env: &Env) -> Result<Checkout> {
+    let branch = match git(env, path, &["branch", "--show-current"])?.trim() {
         "" => "(detached)".to_string(),
         b => b.to_string(),
     };
-    let dirty = !git(path, &["status", "--porcelain"])?.trim().is_empty();
+    let dirty = !git(env, path, &["status", "--porcelain"])?
+        .trim()
+        .is_empty();
     Ok(Checkout {
         repo: repo.to_string(),
         branch,
@@ -153,17 +156,18 @@ fn read(path: &Path, repo: &str) -> Result<Checkout> {
 
 /// `origin/<default>`, asked of the remote: a recorded one goes stale when a
 /// repo renames its default branch.
-fn default_branch(clone: &Path) -> Result<String> {
-    git(clone, &["remote", "set-head", "origin", "--auto"])?;
+fn default_branch(clone: &Path, env: &Env) -> Result<String> {
+    git(env, clone, &["remote", "set-head", "origin", "--auto"])?;
     let head = git(
+        env,
         clone,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
     )?;
     Ok(head.trim().to_string())
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
+fn git(env: &Env, dir: &Path, args: &[&str]) -> Result<String> {
+    let out = spawn::command("git", env)
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -183,6 +187,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     fn sh(dir: &Path, args: &[&str]) {
@@ -231,7 +237,7 @@ mod tests {
             ],
         );
 
-        let c = create(&internal, &clone, "feed", "candle-gap", None).unwrap();
+        let c = create(&internal, &clone, "feed", "candle-gap", None, &Env::new()).unwrap();
         assert_eq!(c.branch, "candle-gap");
         assert_eq!(c.path, internal.join(DIR).join("candle-gap").join("feed"));
         let second = create(
@@ -240,22 +246,23 @@ mod tests {
             "feed",
             "candle-gap",
             Some("Consumer cutover"),
+            &Env::new(),
         )
         .unwrap();
         assert_eq!(second.branch, "candle-gap-consumer-cutover");
         assert_eq!(
-            create(&internal, &clone, "feed", "candle-gap", None).unwrap(),
+            create(&internal, &clone, "feed", "candle-gap", None, &Env::new()).unwrap(),
             c,
             "idempotent"
         );
-        assert_eq!(list(&internal, "candle-gap").len(), 2);
+        assert_eq!(list(&internal, "candle-gap", &Env::new()).len(), 2);
 
         std::fs::write(c.path.join("wip.txt"), "x").unwrap();
         sh(
             &second.path,
             &["push", "--quiet", "origin", "candle-gap-consumer-cutover"],
         );
-        let kept = release(&internal, "candle-gap");
+        let kept = release(&internal, "candle-gap", &Env::new());
         let kept: Vec<_> = kept.iter().map(|k| k.branch.as_str()).collect();
         assert_eq!(
             kept,
