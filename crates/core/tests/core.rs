@@ -1,0 +1,235 @@
+//! The behaviours that would bite: the turn table, the deferral round trip,
+//! and link repair after a note moves.
+
+use uplink_core::{Actor, State, Turn, Workspace};
+
+fn scratch(label: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "uplink-{label}-{}-{}",
+        std::process::id(),
+        uplink_core::time::now_ms()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn turn_falls_out_of_the_next_task() {
+    let root = scratch("turn");
+    let ws = Workspace::create(&root).unwrap();
+    let u = ws.new_unit("Candle gap on resume").unwrap();
+    assert_eq!(u.slug, "candle-gap-on-resume");
+    assert_eq!(u.state(), State::Open);
+
+    // No tasks yet: yours, to say what happens next.
+    assert_eq!(u.turn(false), Turn::You);
+
+    ws.add_task(&u.slug, Actor::Agent, "write the aggregation")
+        .unwrap();
+    let u = ws
+        .add_task(&u.slug, Actor::Person("alex".into()), "review feed#141")
+        .unwrap();
+    assert_eq!(u.progress(), (0, 2));
+
+    // An agent task with no live session is a dispatch you owe.
+    assert_eq!(u.turn(false), Turn::You);
+    let u = ws.turn(&u.slug, uplink_core::Phase::Agent).unwrap();
+    assert_eq!(u.turn(true), Turn::Agent);
+    assert_eq!(u.turn(false), Turn::You, "a dead session cannot wedge it");
+
+    // The agent ticks its own task, and the unit becomes owed by a person.
+    let u = ws.tick_task(&u.slug, 0).unwrap();
+    let u = ws.turn(&u.slug, uplink_core::Phase::You).unwrap();
+    assert_eq!(u.turn(true), Turn::Waiting("alex".into()));
+    assert_eq!(u.progress(), (1, 2));
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn deferral_round_trips_and_counts() {
+    let root = scratch("defer");
+    let ws = Workspace::create(&root).unwrap();
+    let u = ws.new_unit("Bump the thing").unwrap();
+
+    let later = uplink_core::time::now_ms() + 3_600_000;
+    let u = ws.defer(&u.slug, Some(later), "vendor fix").unwrap();
+    assert_eq!(u.state(), State::Deferred);
+    assert_eq!(u.turn(false), Turn::Clock);
+    assert_eq!(u.because(), Some("vendor fix"));
+    assert_eq!(u.defers().0, 1);
+
+    // Past its time it is back on the board before anything rewrites the file.
+    let past = uplink_core::time::now_ms() - 1000;
+    let u = ws.defer(&u.slug, Some(past), "vendor fix").unwrap();
+    assert_eq!(u.state(), State::Deferred);
+    assert_eq!(u.turn(false), Turn::You);
+    assert!(u.due(uplink_core::time::now_ms()), "the clock has passed");
+
+    // A due deferral comes back on the tick, and the reason goes with it.
+    let surfaced = ws.surface_due();
+    assert_eq!(surfaced.len(), 1);
+    let u = ws.unit(&u.slug).unwrap();
+    assert_eq!(u.state(), State::Open);
+    assert_eq!(u.because(), None);
+    assert_eq!(u.defers().0, 2, "the counter is never reset");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn prose_survives_every_write() {
+    let root = scratch("prose");
+    let ws = Workspace::create(&root).unwrap();
+    let u = ws.new_unit("Thing").unwrap();
+
+    let body = "---\nstate: open\n---\n\n# Thing\n\nA paragraph    with odd   spacing the agent wrote.\n\n## Tasks\n\n- [ ] `@you` do it\n\n## Scratch\n\n- [ ] not a task, just prose\n";
+    std::fs::write(u.file(), body).unwrap();
+
+    ws.tick_task(&u.slug, 0).unwrap();
+    let after = std::fs::read_to_string(u.file()).unwrap();
+    assert_eq!(
+        after,
+        body.replace("- [ ] `@you` do it", "- [x] `@you` do it")
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_moved_note_keeps_its_links() {
+    let root = scratch("notes");
+    let ws = Workspace::create(&root).unwrap();
+    let note = ws
+        .new_note("Candle gap", "## Root cause\n\nKeys on arrival time.\n")
+        .unwrap();
+    assert_eq!(note.id, "candle-gap");
+    assert_eq!(note.section("root-cause").unwrap(), "Keys on arrival time.");
+
+    let u = ws.new_unit("Fix it").unwrap();
+    std::fs::write(
+        u.file(),
+        "# Fix it\n\n## Notes\n\n- [Candle gap § Root cause](../../notes/candle-gap.md#root-cause)\n",
+    )
+    .unwrap();
+
+    // The agent reorganises the tree; only the directory part rots.
+    let moved = root.join("notes/market-data");
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::rename(&note.path, moved.join("candle-gap.md")).unwrap();
+
+    assert_eq!(ws.repair_links().unwrap(), 1);
+    let u = ws.unit(&u.slug).unwrap();
+    assert_eq!(
+        u.doc.notes()[0].target,
+        "../../notes/market-data/candle-gap.md#root-cause"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn the_queue_is_longest_ignored_first() {
+    let root = scratch("queue");
+    let ws = Workspace::create(&root).unwrap();
+    for title in ["First one", "Second one", "Third one"] {
+        ws.new_unit(title).unwrap();
+    }
+    ws.mark_seen("second-one").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    ws.mark_seen("first-one").unwrap();
+
+    let q = ws.queue(|_| false);
+    assert_eq!(q.on_you.len(), 3);
+    let order: Vec<&str> = q.on_you.iter().map(|e| e.unit.slug.as_str()).collect();
+    assert_eq!(order, ["third-one", "second-one", "first-one"]);
+    assert_eq!(q.next().unwrap().unit.slug, "third-one", "never seen wins");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn gitignore_is_appended_per_entry() {
+    let root = scratch("ignore");
+    std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
+    Workspace::create(&root).unwrap();
+
+    let body = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(body.starts_with("target/\n"), "existing lines survive");
+    assert!(body.contains("/.uplink/seen.json"));
+    assert!(body.contains("/.uplink/sessions/"));
+    assert!(
+        !body.contains("\n/.uplink/\n"),
+        ".uplink/ itself stays tracked — config and schedules live there"
+    );
+
+    // Idempotent: opening again adds nothing.
+    Workspace::create(&root).unwrap();
+    let again = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert_eq!(body, again);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn another_tools_units_folder_is_not_a_workspace() {
+    let root = scratch("marker");
+    // What forge's workspace looks like from the outside.
+    std::fs::create_dir_all(root.join("units/something")).unwrap();
+    std::fs::create_dir_all(root.join(".forge")).unwrap();
+
+    assert!(Workspace::open(&root).is_err(), "units/ alone is not ours");
+    assert!(Workspace::discover(root.join("units/something")).is_err());
+
+    // Nor is a bare `.uplink/` — that is what `~/.uplink/` is, and adopting HOME
+    // would fill it with units.
+    std::fs::create_dir_all(root.join(".uplink")).unwrap();
+    std::fs::write(root.join(".uplink/config.toml"), "").unwrap();
+    assert!(
+        Workspace::open(&root).is_err(),
+        ".uplink/ alone is not ours"
+    );
+
+    Workspace::create(&root).unwrap();
+    assert!(Workspace::open(&root).is_ok(), ".uplink/ is the marker");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_pinned_unit_is_on_you_only_when_it_asks() {
+    let root = scratch("pinned");
+    let ws = Workspace::create(&root).unwrap();
+    let u = ws.reviewer().unwrap();
+    assert_eq!(u.slug, uplink_core::workspace::REVIEWER);
+    assert!(u.pinned());
+    assert_eq!(ws.reviewer().unwrap().file(), u.file(), "made once");
+
+    let q = ws.queue(|_| false);
+    assert!(q.on_you.is_empty());
+    assert_eq!(q.pinned.len(), 1, "idle at its prompt is not your turn");
+
+    ws.add_task(
+        &u.slug,
+        Actor::You,
+        "review acme/feed#3 — touches order routing",
+    )
+    .unwrap();
+    let q = ws.queue(|_| false);
+    assert_eq!(q.on_you.len(), 1);
+    assert!(q.pinned.is_empty());
+
+    ws.tick_task(&u.slug, 0).unwrap();
+    let u = ws.turn(&u.slug, uplink_core::Phase::Asking).unwrap();
+    assert_eq!(ws.queue(|_| true).on_you.len(), 1, "a dialog wants you");
+    let u = ws.turn(&u.slug, uplink_core::Phase::Agent).unwrap();
+    assert_eq!(ws.queue(|_| true).working.len(), 1);
+    let u = ws.turn(&u.slug, uplink_core::Phase::You).unwrap();
+    assert_eq!(ws.queue(|_| true).pinned.len(), 1);
+
+    assert!(matches!(
+        ws.close(&u.slug, "done"),
+        Err(uplink_core::Error::Pinned(_))
+    ));
+    std::fs::remove_dir_all(&root).ok();
+}

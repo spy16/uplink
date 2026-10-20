@@ -1,0 +1,12 @@
+[package]
+name = "uplink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+
+[lints]
+workspace = true

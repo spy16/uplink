@@ -1,0 +1,11 @@
+[package]
+name = "uplink-md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The markdown an uplink unit is written in: liberal in, canonical out."
+
+[dependencies]
+
+[lints]
+workspace = true
