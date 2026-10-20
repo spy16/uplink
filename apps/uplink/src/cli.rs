@@ -1,0 +1,285 @@
+//! The core verbs: units, their tasks, their agents. Configuration lives in
+//! `~/.uplink/config.toml`, never here.
+
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand};
+use uplink_api::{Host, Lane, Turn, units::Units};
+
+use crate::plugins;
+
+#[derive(Parser)]
+#[command(name = "uplink", about = "Your agents' work, and what needs you.")]
+struct Cli {
+    /// Workspace by name; defaults to the one you are in, then the configured one.
+    #[arg(long, short, global = true)]
+    workspace: Option<String>,
+    /// Workspace by its folder, as agent hooks call it.
+    #[arg(long, global = true, hide = true)]
+    root: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Make a folder a workspace.
+    Init { path: Option<PathBuf> },
+    /// What needs you, lane by lane.
+    Ls,
+    /// A unit: its turn, tasks, PRs and checkouts.
+    Show { slug: String },
+    /// Open a unit; prints the slug it picked.
+    New { title: Vec<String> },
+    /// A unit's tasks.
+    Task {
+        #[command(subcommand)]
+        cmd: TaskCmd,
+    },
+    /// Put a unit down until `when` (`2d`, `monday`, `9am`; empty: indefinitely).
+    Defer {
+        slug: String,
+        when: Option<String>,
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
+    /// Bring a deferred unit back now.
+    Surface { slug: String },
+    /// Close a unit with what came of it.
+    Close {
+        slug: String,
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
+    /// Start a unit's agent, resuming its conversation.
+    Start { slug: String },
+    /// Attach this terminal to a unit's agent.
+    Attach { slug: String },
+    /// Type text at a unit's agent, starting it if it is down.
+    Send { slug: String, text: Vec<String> },
+    /// The bottom of a unit's agent pane.
+    Peek {
+        slug: String,
+        #[arg(short = 'n', long, default_value_t = 40)]
+        lines: u32,
+    },
+    /// Stop a unit's agent. Its conversation can be resumed.
+    Kill { slug: String },
+    /// A worktree of a repo for a unit, on the unit's branch.
+    Checkout {
+        slug: String,
+        repo: String,
+        label: Option<String>,
+    },
+    /// What an agent hook reports: agent, asking or you.
+    #[command(hide = true)]
+    Turn { slug: String, phase: String },
+}
+
+#[derive(Subcommand)]
+enum TaskCmd {
+    Ls {
+        slug: String,
+    },
+    /// `who` is you, agent, or a person's name.
+    Add {
+        slug: String,
+        who: String,
+        what: Vec<String>,
+    },
+    /// Tick task `n` (1-based).
+    Done {
+        slug: String,
+        n: usize,
+    },
+    /// Untick task `n` (1-based).
+    Undo {
+        slug: String,
+        n: usize,
+    },
+}
+
+/// Runs a verb; the exit code.
+pub fn run() -> i32 {
+    match exec(Cli::parse()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("uplink: {e:#}");
+            1
+        }
+    }
+}
+
+fn exec(cli: Cli) -> Result<()> {
+    if let Cmd::Init { path } = &cli.cmd {
+        let root = path.clone().unwrap_or(std::env::current_dir()?);
+        Host::init(&root)?;
+        println!("{}", root.display());
+        return Ok(());
+    }
+    let host = Host::load(plugins::backends());
+    let name = match &cli.root {
+        Some(root) => host
+            .at(root)
+            .or_else(|| host.resolve(None).ok())
+            .ok_or_else(|| anyhow::anyhow!("no workspace at {}", root.display()))?,
+        None => host.resolve(cli.workspace.as_deref())?,
+    };
+    let units = host.units(&name)?;
+    match cli.cmd {
+        Cmd::Init { .. } => unreachable!(),
+        Cmd::Ls => ls(&units),
+        Cmd::Show { slug } => show(&units, &slug)?,
+        Cmd::New { title } => println!("{}", units.create(&title.join(" "))?),
+        Cmd::Task { cmd } => task(&units, cmd)?,
+        Cmd::Defer {
+            slug,
+            when,
+            message,
+        } => units.defer(&slug, when.as_deref().unwrap_or(""), &message)?,
+        Cmd::Surface { slug } => units.surface(&slug)?,
+        Cmd::Close { slug, message } => units.close(&slug, &message)?,
+        Cmd::Start { slug } => {
+            if !units.start(&slug)? {
+                println!("{slug} is already running");
+            }
+        }
+        Cmd::Attach { slug } => {
+            let attach = units.attach(&slug);
+            let Some((program, args)) = attach.argv.split_first() else {
+                bail!("nothing to attach to");
+            };
+            let err = std::process::Command::new(program)
+                .args(args)
+                .envs(attach.env)
+                .exec();
+            return Err(err.into());
+        }
+        Cmd::Send { slug, text } => units.send(&slug, &text.join(" "))?,
+        Cmd::Peek { slug, lines } => print!("{}", units.peek(&slug, lines)?),
+        Cmd::Kill { slug } => units.kill(&slug)?,
+        Cmd::Checkout { slug, repo, label } => {
+            let c = units.checkout(&slug, &repo, label.as_deref())?;
+            println!("{}", c.path.display());
+        }
+        Cmd::Turn { slug, phase } => units.report(&slug, &phase)?,
+    }
+    Ok(())
+}
+
+fn ls(units: &Units) {
+    let board = units.board();
+    for section in board.sections.iter().filter(|s| !s.rows.is_empty()) {
+        if section.lane == Lane::Pinned {
+            continue;
+        }
+        println!("{} · {}", section.lane.title(), section.rows.len());
+        for row in &section.rows {
+            let progress = row
+                .progress
+                .map(|(d, t)| format!("{d}/{t}"))
+                .unwrap_or_default();
+            let since = row.since.map(ago).unwrap_or_default();
+            println!(
+                "  {:<34} {:>5}  {:<10} {}  {}",
+                cut(&row.title, 34),
+                progress,
+                cut(&row.who, 10),
+                since,
+                row.context
+            );
+        }
+        println!();
+    }
+}
+
+fn show(units: &Units, slug: &str) -> Result<()> {
+    let u = units.unit(slug)?;
+    let turn = match &u.turn {
+        Turn::Agent => "agent working".to_string(),
+        Turn::Asking => "agent asking".to_string(),
+        Turn::You => "your turn".to_string(),
+        Turn::Waiting(name) => format!("waiting on {name}"),
+        Turn::Deferred => "deferred".to_string(),
+        Turn::Done => "closed".to_string(),
+    };
+    println!("{}  ({})", u.title, u.slug);
+    println!("{turn} · {}/{}", u.progress.0, u.progress.1);
+    if let Some(a) = &u.activity {
+        println!("{a}");
+    }
+    println!();
+    print_tasks(&u.tasks);
+    if !u.prs.is_empty() {
+        println!("\nPRs: {}", u.prs.join(", "));
+    }
+    for c in &u.checkouts {
+        let dirty = if c.dirty { " (dirty)" } else { "" };
+        println!(
+            "checkout {} @ {}{dirty}  {}",
+            c.repo,
+            c.branch,
+            c.path.display()
+        );
+    }
+    Ok(())
+}
+
+fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
+    match cmd {
+        TaskCmd::Ls { slug } => print_tasks(&units.unit(&slug)?.tasks),
+        TaskCmd::Add { slug, who, what } => units.add_task(&slug, &who, &what.join(" "))?,
+        TaskCmd::Done { slug, n } => units.set_done(&slug, index(n)?, true)?,
+        TaskCmd::Undo { slug, n } => units.set_done(&slug, index(n)?, false)?,
+    }
+    Ok(())
+}
+
+fn print_tasks(tasks: &[uplink_api::TaskView]) {
+    for t in tasks {
+        let mark = if t.done { "x" } else { " " };
+        println!("{:>2}. [{mark}] @{} {}", t.index + 1, t.who, t.what);
+    }
+}
+
+fn index(n: usize) -> Result<usize> {
+    if n == 0 {
+        bail!("tasks are numbered from 1");
+    }
+    Ok(n - 1)
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max - 1).collect();
+    out.push('…');
+    out
+}
+
+/// `4m`, `2h`, `3d`; `in 2d` for a time ahead.
+fn ago(ms: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let (secs, ahead) = ((now - ms).abs() / 1000, ms > now);
+    // A time ahead rounds up, so a deferral of 2d reads "in 2d", not "in 1d".
+    let per = |unit: i64| {
+        if ahead {
+            (secs + unit - 1) / unit
+        } else {
+            secs / unit
+        }
+    };
+    let span = match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", per(60)),
+        s if s < 86_400 => format!("{}h", per(3600)),
+        _ => format!("{}d", per(86_400)),
+    };
+    if ahead { format!("in {span}") } else { span }
+}

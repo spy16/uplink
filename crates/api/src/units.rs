@@ -164,6 +164,19 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// A worktree of `repo` for the unit, on its own branch; `label` makes a
+    /// second one.
+    pub fn checkout(&self, slug: &str, repo: &str, label: Option<&str>) -> Result<CheckoutView> {
+        let c = self.ws.checkout(slug, repo, label)?;
+        self.changed();
+        Ok(CheckoutView {
+            repo: c.repo,
+            branch: c.branch,
+            path: c.path,
+            dirty: c.dirty,
+        })
+    }
+
     /// Records that you looked, which moves it down its lane.
     pub fn seen(&self, slug: &str) -> Result<()> {
         self.ws.mark_seen(slug)?;
