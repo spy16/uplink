@@ -98,6 +98,16 @@ impl<R: Row> List<R> {
         }
     }
 
+    /// Select the first row, or the last.
+    fn edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        let mut rows =
+            (0..self.entries.len()).filter(|&ix| matches!(self.entries[ix], Entry::Row(..)));
+        let target = if last { rows.next_back() } else { rows.next() };
+        if let Some(ix) = target {
+            self.select(ix, cx);
+        }
+    }
+
     /// Move `delta` rows, skipping headers; from nothing, start at an end.
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let rows: Vec<usize> = (0..self.entries.len())
@@ -125,8 +135,8 @@ impl<R: Row> Render for List<R> {
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.step(isize::MIN / 2, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.step(isize::MAX / 2, cx)))
+            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.edge(false, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.edge(true, cx)))
             .child(
                 uniform_list(
                     "list",

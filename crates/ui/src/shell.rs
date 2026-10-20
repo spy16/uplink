@@ -83,6 +83,7 @@ impl Shell {
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("escape", Dismiss, Some("Overlay")),
+            KeyBinding::new("escape", Dismiss, Some("Overlay > Input")),
             KeyBinding::new("cmd-1", Page1, None),
             KeyBinding::new("cmd-2", Page2, None),
             KeyBinding::new("cmd-3", Page3, None),
@@ -144,7 +145,16 @@ impl Shell {
         let current = ctx::workspace(cx);
         let at = all.iter().position(|w| *w.name == *current).unwrap_or(0);
         if let Some(next) = all.get((at + 1) % all.len().max(1)) {
-            switch_workspace(next.name.clone().into(), window, cx);
+            ctx::set_workspace(next.name.clone().into(), cx);
+            self.reopen(window, cx);
+        }
+    }
+
+    /// The current route again, for another workspace.
+    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(route) = self.route.clone() {
+            self.history.clear();
+            self.open(route, false, window, cx);
         }
     }
 
@@ -396,12 +406,7 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
     ctx::set_workspace(name, cx);
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| {
-            if let Some(route) = shell.route.clone() {
-                shell.history.clear();
-                shell.open(route, false, window, cx);
-            }
-        });
+        shell.update(cx, |shell, cx| shell.reopen(window, cx));
     }
 }
 

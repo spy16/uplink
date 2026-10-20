@@ -2,20 +2,27 @@
 //! through [`UiPlugin`] like any plugin, but always on.
 
 mod board;
+mod commands;
 mod fmt;
 mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
+use uplink_api::{Lane, Target};
 
-use crate::{AnyScreen, Page, Route, UiPlugin};
+use crate::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, switch_workspace};
 
 pub use board::BoardScreen;
 pub use unit::UnitScreen;
 
 pub const ID: &str = "units";
 
-actions!(units, [Open]);
+actions!(
+    units,
+    [
+        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface
+    ]
+);
 
 pub struct Core;
 
@@ -42,13 +49,78 @@ impl UiPlugin for Core {
         Some(Box::new(cx.new(|cx| UnitScreen::new(slug, cx))))
     }
 
+    fn install(&self, cx: &mut App) {
+        cx.on_action(|_: &NewUnit, cx| crate::in_window(cx, commands::new_unit));
+        cx.on_action(|_: &NextOnYou, cx| crate::in_window(cx, next_on_you));
+    }
+
+    fn commands(&self, cx: &App) -> Vec<Command> {
+        let mut out = vec![
+            Command::new("Units", "New unit…", commands::new_unit).key("⌘N"),
+            Command::new("Units", "Next on you", next_on_you).key("⌘⇧J"),
+        ];
+        let host = ctx::host(cx);
+        if let Ok(units) = host.units(&ctx::workspace(cx)) {
+            for row in units.board().sections.into_iter().flat_map(|s| s.rows) {
+                let target = row.target.clone();
+                out.push(Command::new(
+                    "Open",
+                    row.title,
+                    move |window, cx| match &target {
+                        Target::Unit(slug) => navigate(unit_route(slug), window, cx),
+                        Target::Plugin { plugin, key } => {
+                            navigate(Route::new(plugin, key.clone()), window, cx)
+                        }
+                    },
+                ));
+            }
+        }
+        let here = ctx::workspace(cx);
+        for ws in host.workspaces().into_iter().filter(|w| *w.name != *here) {
+            let name = ws.name.clone();
+            out.push(Command::new(
+                "Workspaces",
+                format!("Switch to {name}"),
+                move |window, cx| switch_workspace(name.clone().into(), window, cx),
+            ));
+        }
+        out
+    }
+
     fn bindings(&self) -> Vec<KeyBinding> {
         vec![
             KeyBinding::new("enter", Open, Some("Board && !Input")),
+            KeyBinding::new("d", Defer, Some("Board && !Input")),
+            KeyBinding::new("t", AddTask, Some("Board && !Input")),
+            KeyBinding::new("s", Start, Some("Board && !Input")),
+            KeyBinding::new("x", Close, Some("Board && !Input")),
+            KeyBinding::new("u", Surface, Some("Board && !Input")),
+            KeyBinding::new("cmd-n", NewUnit, None),
+            KeyBinding::new("cmd-shift-j", NextOnYou, None),
             KeyBinding::new("cmd-]", unit::ToggleInspector, Some("Unit")),
             KeyBinding::new("cmd-shift-]", unit::NextTab, Some("Unit")),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
         ]
+    }
+}
+
+/// The first unit on you, opened.
+fn next_on_you(window: &mut Window, cx: &mut App) {
+    let host = ctx::host(cx);
+    let Ok(units) = host.units(&ctx::workspace(cx)) else {
+        return;
+    };
+    let board = units.board();
+    let next = board
+        .sections
+        .iter()
+        .find(|s| s.lane == Lane::YourTurn)
+        .and_then(|s| s.rows.first())
+        .map(|r| r.target.clone());
+    match next {
+        Some(Target::Unit(slug)) => navigate(unit_route(&slug), window, cx),
+        Some(Target::Plugin { plugin, key }) => navigate(Route::new(plugin, key), window, cx),
+        None => {}
     }
 }
 
