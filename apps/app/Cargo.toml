@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 uplink-api = { path = "../../crates/api", features = ["runtime"] }
 uplink-control = { path = "../../plugins/control" }
+uplink-reviews = { path = "../../plugins/reviews" }
 uplink-schedules = { path = "../../plugins/schedules" }
 uplink-ui = { path = "../../crates/ui" }
 
