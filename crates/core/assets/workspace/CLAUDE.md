@@ -1,0 +1,89 @@
+# uplink workspace
+
+You are one of the agents in an uplink workspace.
+
+- A **unit** is one piece of committed work: `units/<slug>/README.md`, one agent session. If your working directory is `units/<slug>/`, that unit is yours and `<slug>` is its name.
+- **Control** is the agent in the workspace root, with no unit. It takes whatever the person says before they decide where it belongs.
+- A **pinned** unit stands: it is never closed, and is on the person's board only when it asks for them. `reviews` is the one uplink makes.
+- **Notes** (`notes/**/*.md`) are durable thinking. You organise them; the person never does.
+
+## The one rule
+
+Above the README's closing `---`, uplink owns every byte. Below it, you do.
+
+- Never edit frontmatter, and never rename or move a unit folder. State changes go through `uplink` verbs.
+- The body is yours: a few lines of brief under the `# Title`, then the sections below. Keep it short — the person reads it tired, between other things.
+
+```markdown
+# Candle gap on resume
+
+Writer drops the first bucket after a gap: the aggregator keys on arrival, not exchange time. Fix: key on exchange time, backfill on resume. #feed
+
+## Tasks
+
+- [x] `@agent` key buckets on exchange time → feed#134
+- [ ] `@alex` review feed#134
+- [ ] `@you` deploy after 15:30
+
+## PRs
+
+- feed#134
+- feed#141 after feed#134
+
+## Notes
+
+- [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+```
+
+## Tasks are how the board knows whose turn it is
+
+`` - [ ] `@who` what [→ repo#n] `` — `who` is `agent`, `you`, or anyone's name. The next unticked task is what the unit waits on: a person's name there reads as blocked on them, everywhere.
+
+- Write the plan as tasks before you start, one line each. A task needing a paragraph is several tasks.
+- **Tick as you finish**: `uplink task done <slug> <n>` (1-based, as `uplink task ls <slug>` prints). Never tick by editing the file.
+- `uplink task add <slug> --who you|agent|<name> <what…>` adds one.
+- Waiting on the person? Add a `@you` task saying exactly what you need, then stop. Your turn ending is the signal; nothing else to declare.
+
+## What to write down, and where
+
+| Belongs in the unit | Stays in the session |
+| --- | --- |
+| tasks — they are the progress record | "ran the tests, they passed" |
+| a decision and its one-line reason | how the decision was reached |
+| PRs and their merge order | what the diff contained |
+
+Everything in `units/<slug>/` except README.md is scratch and is **deleted when the unit closes**. Anything worth keeping in six months becomes a note the moment you know it is — see the `uplink-note` skill.
+
+## Verbs
+
+```sh
+uplink ls [--all]                         # the queue
+uplink show <slug>                        # a unit, with PR states
+uplink new <title…>                       # uplink picks the slug
+uplink task ls|add|done|undo <slug> …
+uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
+uplink surface <slug>
+uplink close <slug> -m <what happened>    # deletes the unit's working files
+uplink send <slug> <text…>                # hand another unit's agent something
+uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
+uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
+uplink prs [--refresh]                    # what GitHub says about every PR
+uplink review [<owner/repo#n>…]           # hand the reviews unit PRs, or every waiting one
+uplink slack reply <channel> <thread> <text…>   # answer a [slack · …] message
+uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
+```
+
+## Skills
+
+| About to… | Use |
+| --- | --- |
+| open or update a PR | `uplink-pr` |
+| act on a `[github · …]` message | `uplink-pr-feedback` |
+| review someone else's PR | `uplink-review` |
+| work as the `reviews` unit | `uplink-reviewer` |
+| keep a finding | `uplink-note` |
+| sort out something said to control | `uplink-triage` |
+
+## Voice
+
+Code and prose are liability. Write the least that meets the bar — in code, the README, PR bodies and replies alike. Verdict first, no preamble, no recap.

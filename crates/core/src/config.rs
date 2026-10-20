@@ -1,0 +1,409 @@
+//! Two layers, merged per leaf key.
+//!
+//! ```text
+//! ~/.uplink/config.toml        machine-local, never committed — secrets, paths,
+//!                           and the pointer to your workspace
+//! <root>/.uplink/config.toml   committed — behaviour worth versioning
+//! ```
+//!
+//! The workspace layer wins, because the two barely overlap: one holds
+//! secrets and machine paths, the other holds behaviour. Three keys can only
+//! ever come from the base layer, and a committed file that tries is ignored
+//! with a warning rather than obeyed:
+//!
+//! - **secrets**, so the first person to edit the tracked file cannot commit a
+//!   token,
+//! - **`workspace`**, because it is the thing that *locates* the tracked file,
+//! - **`paths`** and **`workspaces`**, because a location is true of a
+//!   machine, not of a repository.
+//!
+//! A toggle flipped in the UI writes to the base layer too. Flipping a switch
+//! should not produce a commit.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::session::{Agent, Space};
+use crate::{Result, Workspace};
+
+// ===== constants =====
+
+/// Under the user's home.
+pub const BASE_DIR: &str = ".uplink";
+pub const FILE: &str = "config.toml";
+/// Points `uplink` at a workspace from anywhere.
+pub const ENV_ROOT: &str = "UPLINK_WORKSPACE";
+const DEFAULT_TICK_MS: i64 = 30_000;
+const MIN_TICK_MS: i64 = 5_000;
+/// Keys the committed layer may not set.
+const BASE_ONLY: &[&str] = &["workspace", "workspaces", "slack", "paths"];
+
+// ===== public types =====
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Where `uplink` looks when you are not standing inside a workspace.
+    pub workspace: Option<PathBuf>,
+    /// Every workspace the app can switch to, by name.
+    pub workspaces: BTreeMap<String, Entry>,
+    pub agent: AgentConfig,
+    pub github: Github,
+    pub slack: Option<Slack>,
+    pub paths: BTreeMap<String, String>,
+    /// The heading vocabulary this workspace's files are read with.
+    pub headings: Headings,
+    pub sched: Sched,
+    /// Chord bindings, layered over the shipped ones. Kept as a raw table
+    /// because its shape is contexts all the way down, not a fixed record.
+    pub keys: toml::Table,
+    /// Anything a committed layer tried to set that it may not. Reported, not
+    /// obeyed.
+    #[serde(skip)]
+    pub refused: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AgentConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub settings_flag: Option<String>,
+    pub resume_flag: Option<String>,
+    pub session_id_flag: Option<String>,
+    pub add_dir_flag: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Entry {
+    pub root: PathBuf,
+    /// Claude's config dir for this workspace's agents — which account they
+    /// run as.
+    pub claude: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Github {
+    pub org: Option<String>,
+    pub poll_secs: Option<u64>,
+    /// Whether review comments, failing checks and merges on a unit's PRs are
+    /// handed to its agent. On unless set to false.
+    pub feedback: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Slack {
+    pub bot_token: Option<String>,
+    pub app_token: Option<String>,
+    pub user_id: Option<String>,
+}
+
+/// How the app drives the schedule file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Sched {
+    /// How often the app runs a pass, in the schedule file's spelling (`30s`,
+    /// `1m`). Shorter means less lateness, not finer cron: cron still resolves
+    /// to the minute.
+    pub tick: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Headings {
+    pub tasks: Vec<String>,
+    pub prs: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+// ===== public API =====
+
+impl Default for Sched {
+    fn default() -> Self {
+        Self { tick: "30s".into() }
+    }
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        let a = Agent::default();
+        Self {
+            command: a.command,
+            args: a.args,
+            settings_flag: a.settings_flag,
+            resume_flag: a.resume_flag,
+            session_id_flag: a.session_id_flag,
+            add_dir_flag: a.add_dir_flag,
+        }
+    }
+}
+
+impl AgentConfig {
+    pub fn agent(&self) -> Agent {
+        Agent {
+            command: self.command.clone(),
+            args: self.args.clone(),
+            settings_flag: self.settings_flag.clone(),
+            resume_flag: self.resume_flag.clone(),
+            session_id_flag: self.session_id_flag.clone(),
+            add_dir_flag: self.add_dir_flag.clone(),
+        }
+    }
+}
+
+impl Config {
+    /// Both layers, merged. A missing or unparsable file is an empty layer —
+    /// a typo in config should cost you a setting, not the whole tool.
+    pub fn load(root: Option<&Path>) -> Self {
+        let base = read(&base_path());
+        let mut refused = Vec::new();
+        let ws = root
+            .map(|r| {
+                let mut v = read(&r.join(crate::workspace::INTERNAL).join(FILE));
+                for key in BASE_ONLY {
+                    if v.remove(*key).is_some() {
+                        refused.push((*key).to_string());
+                    }
+                }
+                v
+            })
+            .unwrap_or_default();
+
+        let mut merged = base;
+        merge(&mut merged, ws);
+        let mut cfg: Config = toml::Value::Table(merged)
+            .try_into()
+            .unwrap_or_else(|_| Config::default());
+        cfg.refused = refused;
+        cfg
+    }
+
+    /// The workspace at `root`, opened with this config.
+    pub fn open(&self, root: &Path) -> Result<Workspace> {
+        Ok(Workspace::open(root)?
+            .with_config(self.md())
+            .with_agent(self.agent.agent())
+            .with_github(self.github.clone())
+            .with_space(self.space(root))
+            .with_clones(
+                self.paths
+                    .iter()
+                    .map(|(repo, p)| (repo.clone(), expand(Path::new(p))))
+                    .collect(),
+            ))
+    }
+
+    /// The default workspace's space has no name, so its sessions are named
+    /// the same whatever else is configured.
+    pub fn space(&self, root: &Path) -> Space {
+        let entry = self.workspaces.iter().find(|(_, e)| same(&e.root, root));
+        let default = self.workspace.as_deref().is_some_and(|w| same(w, root));
+        Space {
+            name: match entry {
+                Some((name, _)) if !default => name.replace(['.', ':', '~'], "_"),
+                _ => String::new(),
+            },
+            claude: entry.and_then(|(_, e)| e.claude.as_deref().map(expand)),
+        }
+    }
+
+    /// Every workspace by display name, the default first.
+    pub fn workspaces(&self) -> Vec<(String, PathBuf)> {
+        let mut all: Vec<(String, PathBuf)> = self
+            .workspaces
+            .iter()
+            .map(|(name, e)| (name.clone(), expand(&e.root)))
+            .collect();
+        if let Some(w) = self.workspace.as_deref() {
+            match all.iter().position(|(_, r)| same(r, w)) {
+                Some(i) => all[..=i].rotate_right(1),
+                None => all.insert(0, (basename(w), expand(w))),
+            }
+        }
+        all
+    }
+
+    /// How long the app waits between passes. An unreadable value keeps the
+    /// default rather than stopping the schedule, and anything under
+    /// `MIN_TICK` is raised to it — a tick that never sleeps is a busy loop.
+    pub fn tick_every(&self) -> std::time::Duration {
+        let ms = crate::schedule::duration(self.sched.tick.trim())
+            .unwrap_or(DEFAULT_TICK_MS)
+            .max(MIN_TICK_MS);
+        std::time::Duration::from_millis(ms as u64)
+    }
+
+    /// The effective keymap: what is shipped, with `[keys]` layered over it.
+    pub fn keymap(&self) -> crate::keymap::Keymap {
+        crate::keymap::Keymap::load(&self.keys)
+    }
+
+    /// The uplink-md vocabulary, falling back to its defaults for any list left
+    /// unset.
+    pub fn md(&self) -> uplink_md::Config {
+        let mut c = uplink_md::Config::default();
+        if !self.headings.tasks.is_empty() {
+            c = c.with_tasks(self.headings.tasks.clone());
+        }
+        if !self.headings.prs.is_empty() {
+            c = c.with_prs(self.headings.prs.clone());
+        }
+        if !self.headings.notes.is_empty() {
+            c = c.with_notes(self.headings.notes.clone());
+        }
+        c
+    }
+
+    /// Where a unit's PR links point.
+    pub fn pr_url(&self, repo: &str, number: u32) -> Option<String> {
+        let org = self.github.org.as_deref()?;
+        let path = if repo.contains('/') {
+            repo.to_string()
+        } else {
+            format!("{org}/{repo}")
+        };
+        Some(format!("https://github.com/{path}/pull/{number}"))
+    }
+}
+
+/// `~/.uplink/config.toml`.
+pub fn base_path() -> PathBuf {
+    home().join(BASE_DIR).join(FILE)
+}
+
+/// Which workspace to act on: an explicit flag, then the environment, then
+/// the one you are standing in, then the one configured. Standing inside a
+/// workspace always beats the configured default.
+pub fn resolve_root(flag: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = flag {
+        return Some(expand(p));
+    }
+    if let Ok(p) = std::env::var(ENV_ROOT) {
+        if !p.is_empty() {
+            return Some(expand(Path::new(&p)));
+        }
+    }
+    let cwd = std::env::current_dir().ok()?;
+    let mut at = cwd.as_path();
+    loop {
+        if crate::workspace::is_workspace(at) {
+            return Some(at.to_path_buf());
+        }
+        match at.parent() {
+            Some(p) => at = p,
+            None => break,
+        }
+    }
+    // Only once nothing was found by walking up: the configured workspace is
+    // a fallback, never an override of the one you are standing in.
+    Config::load(None).workspace.as_deref().map(expand)
+}
+
+/// Whether two configured paths name the same directory.
+pub fn same(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| {
+        let p = expand(p);
+        std::fs::canonicalize(&p).unwrap_or(p)
+    };
+    canon(a) == canon(b)
+}
+
+/// `~` at the front of a configured path.
+pub fn expand(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix("~/") {
+        Some(rest) => home().join(rest),
+        None => p.to_path_buf(),
+    }
+}
+
+// ===== private =====
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn basename(p: &Path) -> String {
+    expand(p)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn read(path: &Path) -> toml::Table {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.parse::<toml::Table>().ok())
+        .unwrap_or_default()
+}
+
+/// Deep merge, `over` winning. Tables recurse so setting one key in a table
+/// does not wipe the rest of it; anything else replaces wholesale.
+fn merge(base: &mut toml::Table, over: toml::Table) {
+    for (k, v) in over {
+        match (base.get_mut(&k), v) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge(b, o),
+            (_, v) => {
+                base.insert(k, v);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_default_workspace_keeps_an_unnamed_space() {
+        let cfg: Config = toml::from_str(
+            r#"
+            workspace = "/w/main"
+            [workspaces.main]
+            root = "/w/main"
+            [workspaces.home]
+            root = "/w/home"
+            claude = "/c/home"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.space(Path::new("/w/main")), Space::default());
+        assert_eq!(
+            cfg.space(Path::new("/w/home")),
+            Space {
+                name: "home".into(),
+                claude: Some("/c/home".into()),
+            }
+        );
+        let names: Vec<_> = cfg.workspaces().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["main", "home"]);
+    }
+
+    #[test]
+    fn tick_reads_the_schedule_spelling_and_keeps_a_floor() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.tick_every(), Duration::from_secs(30));
+        cfg.sched.tick = "2m".into();
+        assert_eq!(cfg.tick_every(), Duration::from_secs(120));
+        cfg.sched.tick = "soon".into();
+        assert_eq!(
+            cfg.tick_every(),
+            Duration::from_secs(30),
+            "a typo keeps the default"
+        );
+        cfg.sched.tick = "1s".into();
+        assert_eq!(
+            cfg.tick_every(),
+            Duration::from_secs(5),
+            "never a busy loop"
+        );
+    }
+}
