@@ -5,8 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-gpui = { workspace = true }
-gpui_platform = { workspace = true }
 uplink-api = { path = "../../crates/api", features = ["runtime"] }
 uplink-ui = { path = "../../crates/ui" }
 
