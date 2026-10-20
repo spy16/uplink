@@ -11,6 +11,7 @@ pub fn backends() -> Vec<Arc<dyn Plugin>> {
     vec![
         Arc::new(uplink_control::Control),
         Arc::new(uplink_reviews::Reviews),
+        Arc::new(uplink_notes::Notes),
         Arc::new(uplink_schedules::Schedules),
     ]
 }
@@ -18,6 +19,7 @@ pub fn backends() -> Vec<Arc<dyn Plugin>> {
 pub fn uis(host: &Host) -> Vec<Rc<dyn UiPlugin>> {
     let all: Vec<Rc<dyn UiPlugin>> = vec![
         Rc::new(uplink_reviews::ReviewsUi),
+        Rc::new(uplink_notes::NotesUi),
         Rc::new(uplink_control::ControlUi),
         Rc::new(uplink_schedules::SchedulesUi),
     ];

@@ -3,7 +3,9 @@
 //! handed to their agents.
 
 pub mod api;
+#[cfg(feature = "ui")]
 mod ui;
 
 pub use api::Reviews;
+#[cfg(feature = "ui")]
 pub use ui::ReviewsUi;

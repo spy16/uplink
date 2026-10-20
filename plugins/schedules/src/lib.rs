@@ -3,7 +3,9 @@
 //! runs clean.
 
 pub mod api;
+#[cfg(feature = "ui")]
 mod ui;
 
 pub use api::Schedules;
+#[cfg(feature = "ui")]
 pub use ui::SchedulesUi;
