@@ -56,6 +56,8 @@ pub struct Config {
     /// The heading vocabulary this workspace's files are read with.
     pub headings: Headings,
     pub sched: Sched,
+    /// Plugins switched on or off by id; one left out keeps its own default.
+    pub plugins: BTreeMap<String, bool>,
     /// Chord bindings, layered over the shipped ones. Kept as a raw table
     /// because its shape is contexts all the way down, not a fixed record.
     pub keys: toml::Table,
