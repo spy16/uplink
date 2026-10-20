@@ -71,6 +71,22 @@ impl Host {
         self.workspaces.iter().map(|w| w.view.clone()).collect()
     }
 
+    /// Makes `root` a workspace: its folders, `.gitignore`, `CLAUDE.md` and
+    /// the agents' skills. Add it under `[workspaces]` in the config to use it
+    /// from anywhere.
+    pub fn init(root: &Path) -> Result<()> {
+        Workspace::create(root)?;
+        Ok(())
+    }
+
+    /// The configured workspace whose root is `root`.
+    pub fn at(&self, root: &Path) -> Option<String> {
+        self.workspaces
+            .iter()
+            .find(|w| config::same(&w.view.root, root))
+            .map(|w| w.view.name.clone())
+    }
+
     /// Which workspace a command acts on: the name given, then
     /// `UPLINK_WORKSPACE`, then the one the current directory is in, then the
     /// configured default.
