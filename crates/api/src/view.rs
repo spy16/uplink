@@ -68,6 +68,8 @@ pub enum Turn {
 pub struct UnitView {
     pub slug: String,
     pub title: String,
+    /// The unit's folder, where its agent runs.
+    pub dir: PathBuf,
     pub turn: Turn,
     pub live: bool,
     /// Whether a conversation exists to resume.

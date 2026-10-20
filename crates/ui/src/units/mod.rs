@@ -3,6 +3,7 @@
 
 mod board;
 mod fmt;
+mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
@@ -10,6 +11,7 @@ use gpui_kit::component::IconName;
 use crate::{AnyScreen, Page, Route, UiPlugin};
 
 pub use board::BoardScreen;
+pub use unit::UnitScreen;
 
 pub const ID: &str = "units";
 
@@ -32,14 +34,21 @@ impl UiPlugin for Core {
     }
 
     fn open(&self, route: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
-        match route.path.as_ref() {
-            "board" => Some(Box::new(cx.new(|cx| BoardScreen::new(window, cx)))),
-            _ => None,
+        let path = route.path.as_ref();
+        if path == "board" {
+            return Some(Box::new(cx.new(|cx| BoardScreen::new(window, cx))));
         }
+        let slug = path.strip_prefix("unit/")?.to_string();
+        Some(Box::new(cx.new(|cx| UnitScreen::new(slug, cx))))
     }
 
     fn bindings(&self) -> Vec<KeyBinding> {
-        vec![KeyBinding::new("enter", Open, Some("Board && !Input"))]
+        vec![
+            KeyBinding::new("enter", Open, Some("Board && !Input")),
+            KeyBinding::new("cmd-]", unit::ToggleInspector, Some("Unit")),
+            KeyBinding::new("cmd-shift-]", unit::NextTab, Some("Unit")),
+            KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
+        ]
     }
 }
 
