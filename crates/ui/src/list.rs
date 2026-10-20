@@ -55,6 +55,15 @@ impl<R: Row> List<R> {
         self.selected.as_ref()
     }
 
+    /// Select the row with `id`, now or once it is listed.
+    pub fn select_id(&mut self, id: R::Id, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        if let Some(ix) = self.selected_entry() {
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
     /// Replace every row. The selection stays on its id, even while that row
     /// is absent, and the list scrolls only if the row moved.
     pub fn set_sections(&mut self, sections: Vec<Section<R>>, cx: &mut Context<Self>) {
