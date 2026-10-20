@@ -7,5 +7,9 @@ use crate::plugins;
 pub fn run() {
     let host = Arc::new(Host::load(plugins::backends()));
     let _runtime = Runtime::start(host.clone());
-    uplink_ui::run(host, plugins::uis);
+    let uis = {
+        let host = host.clone();
+        move || plugins::uis(&host)
+    };
+    uplink_ui::run(host, uis);
 }

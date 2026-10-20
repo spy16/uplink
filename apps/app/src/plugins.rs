@@ -1,16 +1,17 @@
 //! Every plugin this build carries. `[plugins]` in the config decides which
-//! run.
+//! run; a UI half shows only when its backend is on.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use uplink_api::Plugin;
+use uplink_api::{Host, Plugin};
 use uplink_ui::UiPlugin;
 
 pub fn backends() -> Vec<Arc<dyn Plugin>> {
-    Vec::new()
+    vec![Arc::new(uplink_control::Control)]
 }
 
-pub fn uis() -> Vec<Rc<dyn UiPlugin>> {
-    Vec::new()
+pub fn uis(host: &Host) -> Vec<Rc<dyn UiPlugin>> {
+    let all: Vec<Rc<dyn UiPlugin>> = vec![Rc::new(uplink_control::ControlUi)];
+    all.into_iter().filter(|p| host.enabled(p.id())).collect()
 }

@@ -6859,6 +6859,7 @@ name = "uplink-app"
 version = "0.1.0"
 dependencies = [
  "uplink-api",
+ "uplink-control",
  "uplink-ui",
 ]
 
@@ -6869,6 +6870,17 @@ dependencies = [
  "anyhow",
  "clap",
  "uplink-api",
+]
+
+[[package]]
+name = "uplink-control"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "gpui-pre",
+ "uplink-api",
+ "uplink-ui",
 ]
 
 [[package]]
