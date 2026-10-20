@@ -17,9 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+
+use crate::spawn::{self, Env};
 
 use crate::{Error, Result, store, time};
 
@@ -192,10 +193,10 @@ impl Kind {
 /// Asks GitHub about every key, and for the PRs waiting on your review, in
 /// one call. Returns the new cache and what changed against `previous`. Keys
 /// GitHub does not know are left out rather than failing the rest.
-pub fn fetch(keys: &[Key], previous: &Cache) -> Result<(Cache, Vec<Event>)> {
-    let viewer = login()?;
+pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Event>)> {
+    let viewer = login(env)?;
     let base = previous.baseline(&viewer);
-    let body = graphql(&query(keys, base))?;
+    let body = graphql(&query(keys, base), env)?;
     // GitHub answers a rejected query, a rate limit or a bad token with only
     // `errors`. Taking that as "no PRs" would forget every cursor.
     if body["data"].is_null() {
@@ -229,10 +230,54 @@ pub fn fetch(keys: &[Key], previous: &Cache) -> Result<(Cache, Vec<Event>)> {
     Ok((next, events))
 }
 
+/// Submits a review on the PR at `url` as the logged-in account: an
+/// approval, or a request for changes with `body`.
+pub fn submit(url: &str, approve: bool, body: &str, env: &Env) -> Result<()> {
+    let verdict = if approve {
+        "--approve"
+    } else {
+        "--request-changes"
+    };
+    let mut cmd = spawn::command("gh", env);
+    cmd.args(["pr", "review", url, verdict]);
+    if !body.is_empty() {
+        cmd.args(["--body", body]);
+    }
+    let out = cmd.output().map_err(|e| Error::Invalid {
+        what: "gh".into(),
+        value: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(Error::Invalid {
+            what: "gh pr review".into(),
+            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// The PR's diff, as `gh pr diff` prints it.
+pub fn diff(url: &str, env: &Env) -> Result<String> {
+    let out = spawn::command("gh", env)
+        .args(["pr", "diff", url, "--color", "never"])
+        .output()
+        .map_err(|e| Error::Invalid {
+            what: "gh".into(),
+            value: e.to_string(),
+        })?;
+    if !out.status.success() {
+        return Err(Error::Invalid {
+            what: "gh pr diff".into(),
+            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 // ===== private =====
 
-fn login() -> Result<String> {
-    let out = Command::new("gh")
+fn login(env: &Env) -> Result<String> {
+    let out = spawn::command("gh", env)
         .args(["api", "user", "--jq", ".login"])
         .output()
         .map_err(|e| Error::Invalid {
@@ -249,8 +294,8 @@ fn login() -> Result<String> {
     Ok(login)
 }
 
-fn graphql(query: &str) -> Result<serde_json::Value> {
-    let out = Command::new("gh")
+fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
+    let out = spawn::command("gh", env)
         .args(["api", "graphql", "-f", &format!("query={query}")])
         .output()
         .map_err(|e| Error::Invalid {

@@ -13,6 +13,9 @@ use serde_json::Value;
 
 use crate::session::Space;
 
+/// Where Claude keeps an account's settings and transcripts.
+pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+
 // ===== constants =====
 
 /// Enough to hold the last several entries, however large one tool result is.
@@ -58,8 +61,9 @@ pub fn exists(space: &Space, dir: &Path, session: &str) -> bool {
 
 /// Where Claude keeps every project's transcripts for this space's account.
 pub fn projects(space: &Space) -> Option<PathBuf> {
-    let config = match (&space.claude, std::env::var_os("CLAUDE_CONFIG_DIR")) {
-        (Some(dir), _) => dir.clone(),
+    let own = space.env.get(CLAUDE_CONFIG_DIR).map(PathBuf::from);
+    let config = match (own, std::env::var_os(CLAUDE_CONFIG_DIR)) {
+        (Some(dir), _) => dir,
         (None, Some(dir)) => PathBuf::from(dir),
         (None, None) => PathBuf::from(std::env::var_os("HOME")?).join(".claude"),
     };
@@ -159,7 +163,11 @@ mod tests {
         assert!(p.ends_with("projects/-Users-a-uplink-units-x-y/id.jsonl"));
         let home = Space {
             name: "home".into(),
-            claude: Some("/Users/a/.claude-home".into()),
+            env: [(
+                CLAUDE_CONFIG_DIR.to_string(),
+                "/Users/a/.claude-home".to_string(),
+            )]
+            .into(),
         };
         assert_eq!(
             path(&home, Path::new("/x"), "id").unwrap(),

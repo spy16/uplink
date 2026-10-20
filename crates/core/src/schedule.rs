@@ -87,15 +87,6 @@ pub enum Field {
     Set(Vec<i64>),
 }
 
-/// What one pass did, for the caller to print.
-#[derive(Debug, Default)]
-pub struct Tick {
-    /// Units whose deferral came due.
-    pub surfaced: Vec<String>,
-    /// Entries that fired, and whether their command succeeded.
-    pub fired: Vec<(String, bool)>,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunState {

@@ -1,12 +1,18 @@
 [package]
-name = "uplink"
+name = "uplink-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+alacritty_terminal = "0.26"
+anyhow = "1"
+async-channel = "2"
 gpui = { workspace = true }
+gpui-kit = { workspace = true }
 gpui_platform = { workspace = true }
+portable-pty = "0.9"
+uplink-api = { path = "../api" }
 
 [lints]
 workspace = true

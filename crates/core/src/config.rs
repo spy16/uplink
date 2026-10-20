@@ -56,6 +56,8 @@ pub struct Config {
     /// The heading vocabulary this workspace's files are read with.
     pub headings: Headings,
     pub sched: Sched,
+    /// Plugins switched on or off by id; one left out keeps its own default.
+    pub plugins: BTreeMap<String, bool>,
     /// Chord bindings, layered over the shipped ones. Kept as a raw table
     /// because its shape is contexts all the way down, not a fixed record.
     pub keys: toml::Table,
@@ -80,9 +82,10 @@ pub struct AgentConfig {
 #[serde(default)]
 pub struct Entry {
     pub root: PathBuf,
-    /// Claude's config dir for this workspace's agents — which account they
-    /// run as.
-    pub claude: Option<PathBuf>,
+    /// Set on everything this workspace runs: `CLAUDE_CONFIG_DIR` picks the
+    /// Claude account, `GH_CONFIG_DIR` the GitHub login. A leading `~/` is
+    /// expanded.
+    pub env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -208,7 +211,14 @@ impl Config {
                 Some((name, _)) if !default => name.replace(['.', ':', '~'], "_"),
                 _ => String::new(),
             },
-            claude: entry.and_then(|(_, e)| e.claude.as_deref().map(expand)),
+            env: entry
+                .map(|(_, e)| {
+                    e.env
+                        .iter()
+                        .map(|(k, v)| (k.clone(), expand(Path::new(v)).display().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -371,7 +381,7 @@ mod tests {
             root = "/w/main"
             [workspaces.home]
             root = "/w/home"
-            claude = "/c/home"
+            env = { CLAUDE_CONFIG_DIR = "/c/home" }
             "#,
         )
         .unwrap();
@@ -380,7 +390,7 @@ mod tests {
             cfg.space(Path::new("/w/home")),
             Space {
                 name: "home".into(),
-                claude: Some("/c/home".into()),
+                env: [("CLAUDE_CONFIG_DIR".to_string(), "/c/home".to_string())].into(),
             }
         );
         let names: Vec<_> = cfg.workspaces().into_iter().map(|(n, _)| n).collect();
