@@ -37,7 +37,7 @@ pub mod workspace;
 pub use config::Config;
 pub use note::Note;
 pub use queue::{Entry, Lane, Queue};
-pub use schedule::{Schedule, Spec, Tick};
+pub use schedule::{Schedule, Spec};
 pub use session::Agent;
 pub use unit::{Phase, State, Turn, Unit};
 pub use uplink_md::{Actor, Doc, PrEntry, Ref, Task};

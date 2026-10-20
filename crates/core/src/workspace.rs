@@ -16,7 +16,7 @@ use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
 use crate::note::{self, Note};
 use crate::queue::Queue;
-use crate::schedule::{self, RunState, Schedule, States, Tick};
+use crate::schedule::{self, RunState, Schedule, States};
 use crate::session::{self, Agent, Space};
 use crate::skills;
 use crate::store;
@@ -858,22 +858,11 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// One pass. Surfaces deferrals that came due, then runs every schedule
-    /// that is due.
-    ///
-    /// One pass that returns; the app calls it on a timer while open.
-    pub fn tick(&self) -> Result<Tick> {
-        // GitHub being unreachable, or gh missing, must not stop a deferral
-        // coming back or a schedule firing; `uplink prs` reports it.
-        let _ = self.refresh_prs(false);
-        let _ = self.deliver_feedback();
-        // Control is always on: a pass is also what brings it back if it died.
-        let _ = self.control_up();
+    /// Runs every schedule entry that is due. One pass that returns; the
+    /// schedules plugin calls it on the host's tick.
+    pub fn run_schedules(&self) -> Result<Vec<(String, bool)>> {
         let now = time::now_ms();
-        let mut t = Tick {
-            surfaced: self.surface_due().into_iter().map(|u| u.slug).collect(),
-            fired: Vec::new(),
-        };
+        let mut fired = Vec::new();
 
         let mut list = self.schedules();
         let mut states = self.run_states();
@@ -917,14 +906,14 @@ impl Workspace {
                 entry.fired_at = Some(time::to_rfc3339(now));
                 changed = true;
             }
-            t.fired.push((entry.title.clone(), ok));
+            fired.push((entry.title.clone(), ok));
         }
 
         if changed {
             self.save_schedules(&list)?;
         }
         self.save_states(&states)?;
-        Ok(t)
+        Ok(fired)
     }
 
     /// Turns an entry on or off. Its run state is untouched, so an entry

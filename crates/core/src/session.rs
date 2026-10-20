@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(slug_of(&main, "someone-elses-session"), None);
         assert_eq!(
             attach_argv(&main, "x").join(" "),
-            "tmux attach-session -t =uplink-x"
+            "tmux -L uplink attach-session -t =uplink-x"
         );
     }
 
