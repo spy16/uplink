@@ -1,0 +1,18 @@
+[package]
+name = "uplink-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+notify = { version = "8", optional = true }
+uplink-core = { path = "../core" }
+
+[features]
+# The app's background watchers; the CLI does single passes without them.
+runtime = ["dep:notify"]
+
+[lints]
+workspace = true

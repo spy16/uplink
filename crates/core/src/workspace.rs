@@ -16,7 +16,7 @@ use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
 use crate::note::{self, Note};
 use crate::queue::Queue;
-use crate::schedule::{self, RunState, Schedule, States, Tick};
+use crate::schedule::{self, RunState, Schedule, States};
 use crate::session::{self, Agent, Space};
 use crate::skills;
 use crate::store;
@@ -219,7 +219,7 @@ impl Workspace {
             .collect();
         keys.sort();
         keys.dedup();
-        let (cache, events) = github::fetch(&keys, &self.prs())?;
+        let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
         cache.write(&self.internal(PRS))?;
         let mut outbox = Outbox::read(&self.internal(feedback::FILE));
         if self.github.feedback.unwrap_or(true) {
@@ -560,7 +560,7 @@ impl Workspace {
                 d.remove_front(key);
             }
         })?;
-        checkout::release(&self.root.join(INTERNAL), slug);
+        checkout::release(&self.root.join(INTERNAL), slug, &self.space.env);
         if let Ok(entries) = std::fs::read_dir(&u.path) {
             for e in entries.flatten() {
                 let p = e.path();
@@ -622,16 +622,23 @@ impl Workspace {
                         what: "a repo (owner/name, or set [github] org)".into(),
                         value: repo.to_string(),
                     })?;
-                    clone_repo(&format!("{owner}/{name}"), &dir)?;
+                    clone_repo(&format!("{owner}/{name}"), &dir, &self.space.env)?;
                 }
                 dir
             }
         };
-        checkout::create(&self.root.join(INTERNAL), &clone, name, slug, label)
+        checkout::create(
+            &self.root.join(INTERNAL),
+            &clone,
+            name,
+            slug,
+            label,
+            &self.space.env,
+        )
     }
 
     pub fn checkouts(&self, slug: &str) -> Vec<Checkout> {
-        checkout::list(&self.root.join(INTERNAL), slug)
+        checkout::list(&self.root.join(INTERNAL), slug, &self.space.env)
     }
 
     // ----- the queue -----
@@ -851,22 +858,11 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// One pass. Surfaces deferrals that came due, then runs every schedule
-    /// that is due.
-    ///
-    /// One pass that returns; the app calls it on a timer while open.
-    pub fn tick(&self) -> Result<Tick> {
-        // GitHub being unreachable, or gh missing, must not stop a deferral
-        // coming back or a schedule firing; `uplink prs` reports it.
-        let _ = self.refresh_prs(false);
-        let _ = self.deliver_feedback();
-        // Control is always on: a pass is also what brings it back if it died.
-        let _ = self.control_up();
+    /// Runs every schedule entry that is due. One pass that returns; the
+    /// schedules plugin calls it on the host's tick.
+    pub fn run_schedules(&self) -> Result<Vec<(String, bool)>> {
         let now = time::now_ms();
-        let mut t = Tick {
-            surfaced: self.surface_due().into_iter().map(|u| u.slug).collect(),
-            fired: Vec::new(),
-        };
+        let mut fired = Vec::new();
 
         let mut list = self.schedules();
         let mut states = self.run_states();
@@ -910,14 +906,14 @@ impl Workspace {
                 entry.fired_at = Some(time::to_rfc3339(now));
                 changed = true;
             }
-            t.fired.push((entry.title.clone(), ok));
+            fired.push((entry.title.clone(), ok));
         }
 
         if changed {
             self.save_schedules(&list)?;
         }
         self.save_states(&states)?;
-        Ok(t)
+        Ok(fired)
     }
 
     /// Turns an entry on or off. Its run state is untouched, so an entry
@@ -975,7 +971,7 @@ impl Workspace {
             .as_ref()
             .map(|s| self.root.join(UNITS).join(s))
             .unwrap_or_else(|| self.root.clone());
-        let out = std::process::Command::new("sh")
+        let out = crate::spawn::command("sh", &self.space.env)
             .arg("-c")
             .arg(&entry.command)
             .current_dir(&dir)
@@ -1131,8 +1127,8 @@ fn back_prompt(because: &str) -> String {
     }
 }
 
-fn clone_repo(full: &str, into: &Path) -> Result<()> {
-    let out = std::process::Command::new("gh")
+fn clone_repo(full: &str, into: &Path, env: &crate::spawn::Env) -> Result<()> {
+    let out = crate::spawn::command("gh", env)
         .args(["repo", "clone", full])
         .arg(into)
         .args(["--", "--quiet"])

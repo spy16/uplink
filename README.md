@@ -1,13 +1,65 @@
 # Uplink
 
-One person, a crew of agents, and a board of what needs you. A native macOS app in Rust on GPUI.
+One person, a crew of agents, and a board of what needs you. A native macOS app in Rust on GPUI, and a CLI that runs anywhere tmux does.
 
 [DESIGN.md](DESIGN.md) is the design, [PLAN.md](PLAN.md) the build plan, [UNIT.md](UNIT.md) the unit file, [docs/HANDOFF.md](docs/HANDOFF.md) how it got here.
 
 ```sh
-cargo test
-cargo run -p uplink          # the window
-scripts/bundle.sh            # target/Uplink.app, ad-hoc signed
+cargo run -p uplink-app          # the app
+cargo run -p uplink-cli -- ls    # the CLI (binary `uplink`)
+scripts/bundle.sh                # target/Uplink.app, both binaries, ad-hoc signed
 ```
 
-Needs Rust stable, Xcode command line tools, `tmux`, `gh`, `claude`.
+Needs Rust stable, Xcode command line tools, `tmux`, `gh`, `claude`. The CLI alone needs only Rust and tmux.
+
+## Workspaces
+
+```sh
+uplink init ~/uplink/work
+```
+
+then name it in `~/.uplink/config.toml`, so the app finds it from anywhere:
+
+```toml
+workspace = "~/uplink/work"            # the default
+
+[workspaces.work]
+root = "~/uplink/work"
+env = { GH_CONFIG_DIR = "~/.config/gh-work" }
+
+[workspaces.home]
+root = "~/uplink/home"
+env = { CLAUDE_CONFIG_DIR = "~/.claude-home" }   # another Claude account
+
+[plugins]                              # all on unless switched off
+reviews = true
+schedules = true
+notes = true
+control = true
+```
+
+Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. Agents run on Uplink's own tmux server: `tmux -L uplink ls`.
+
+## The CLI
+
+```sh
+uplink                           # the board
+uplink new Candle gap on resume  # prints the slug
+uplink task add <slug> agent Reproduce the gap
+uplink start <slug>              # the agent, resuming its conversation
+uplink attach <slug>             # into its tmux session
+uplink send <slug> text…         # at its prompt
+uplink defer <slug> 2d -m why    # surface, close, peek, kill, checkout, note…
+uplink --help
+```
+
+## Layout
+
+| | |
+| --- | --- |
+| `crates/md` | the unit file's Markdown |
+| `crates/core` | units, tasks, sessions, the store |
+| `crates/api` | the host's backend: workspaces, the core API (`units`), the plugin trait, the runtime threads |
+| `crates/ui` | the window shell, the core's screens, widgets plugins share |
+| `plugins/*` | control, reviews, schedules, notes: each a backend (`api.rs`) and screens (`ui.rs`, behind the `ui` feature) |
+| `apps/cli`, `apps/app` | the two binaries |

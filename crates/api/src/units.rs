@@ -1,0 +1,273 @@
+//! The core: units, their tasks, and their agent sessions.
+
+use anyhow::{Result, anyhow};
+use uplink_core::queue::{self, Entry};
+use uplink_core::{Actor, Phase, Unit, Workspace, session, time, transcript, when};
+
+use crate::{
+    Attach, Board, CheckoutView, Event, Host, Lane, Row, Section, Target, TaskView, Turn, UnitView,
+};
+
+/// The core API on one workspace. Every change it makes is announced on the
+/// host's bus, so views redraw without waiting for the file watcher.
+pub struct Units<'a> {
+    host: &'a Host,
+    name: &'a str,
+    ws: &'a Workspace,
+}
+
+impl<'a> Units<'a> {
+    pub(crate) fn new(host: &'a Host, name: &'a str, ws: &'a Workspace) -> Self {
+        Self { host, name, ws }
+    }
+
+    /// Every lane, the core's rows first, then what plugins add.
+    pub fn board(&self) -> Board {
+        let q = self.ws.board();
+        let mut sections: Vec<Section> = [
+            (Lane::YourTurn, &q.on_you),
+            (Lane::Working, &q.working),
+            (Lane::Owed, &q.owed),
+            (Lane::Deferred, &q.deferred),
+            (Lane::Pinned, &q.pinned),
+        ]
+        .into_iter()
+        .map(|(lane, entries)| Section {
+            lane,
+            rows: entries.iter().map(|e| self.row(e)).collect(),
+        })
+        .collect();
+        for plugin in self.host.plugins() {
+            for row in plugin.rows(self.ws) {
+                if let Some(s) = sections.iter_mut().find(|s| s.lane == row.lane) {
+                    s.rows.push(row);
+                }
+            }
+        }
+        Board { sections }
+    }
+
+    pub fn unit(&self, slug: &str) -> Result<UnitView> {
+        let u = self.ws.unit(slug)?;
+        let live = self.ws.live(&u);
+        let turn = turn(&u, live);
+        Ok(UnitView {
+            slug: u.slug.clone(),
+            title: u.title().to_string(),
+            dir: u.path.clone(),
+            live,
+            resumable: u.session().is_some_and(|s| !s.is_empty()),
+            progress: u.progress(),
+            next: u.next_task().map(|(_, t)| task_line(&t.actor, &t.text)),
+            tasks: u
+                .tasks()
+                .iter()
+                .enumerate()
+                .map(|(index, t)| TaskView {
+                    index,
+                    who: who(&t.actor),
+                    what: t.text.trim().to_string(),
+                    done: t.done,
+                })
+                .collect(),
+            prs: u.prs().iter().map(|p| p.pr.label()).collect(),
+            checkouts: self
+                .ws
+                .checkouts(slug)
+                .into_iter()
+                .map(|c| CheckoutView {
+                    repo: c.repo,
+                    branch: c.branch,
+                    path: c.path,
+                    dirty: c.dirty,
+                })
+                .collect(),
+            body: u.body().to_string(),
+            activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
+            turn,
+        })
+    }
+
+    /// Opens a unit for `title`; returns the slug it picked.
+    pub fn create(&self, title: &str) -> Result<String> {
+        let u = self.ws.new_unit(title)?;
+        self.changed();
+        Ok(u.slug)
+    }
+
+    pub fn add_task(&self, slug: &str, who: &str, what: &str) -> Result<()> {
+        self.ws.add_task(slug, Actor::parse(who), what)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn set_done(&self, slug: &str, index: usize, done: bool) -> Result<()> {
+        if done {
+            self.ws.tick_task(slug, index)?;
+        } else {
+            self.ws.untick_task(slug, index)?;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// `when` is `2d`, `monday`, `9am`, RFC 3339, or empty for indefinitely.
+    pub fn defer(&self, slug: &str, when: &str, because: &str) -> Result<()> {
+        let until = when::parse(when, time::now_ms()).map_err(|e| anyhow!(e))?;
+        self.ws.defer(slug, until, because)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn surface(&self, slug: &str) -> Result<()> {
+        self.ws.surface(slug)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn close(&self, slug: &str, conclusion: &str) -> Result<()> {
+        self.ws.close(slug, conclusion)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Starts the unit's agent, resuming its conversation; `false` if it was
+    /// already running.
+    pub fn start(&self, slug: &str) -> Result<bool> {
+        let started = self.ws.start(slug, None)?;
+        self.changed();
+        Ok(started)
+    }
+
+    /// Types `text` at the agent's prompt, starting it if it is down.
+    pub fn send(&self, slug: &str, text: &str) -> Result<()> {
+        self.ws.prompt(slug, text)?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn kill(&self, slug: &str) -> Result<()> {
+        session::kill(self.ws.space(), slug)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// The last `lines` of the agent's pane.
+    pub fn peek(&self, slug: &str, lines: u32) -> Result<String> {
+        Ok(session::capture(self.ws.space(), slug, lines)?)
+    }
+
+    pub fn attach(&self, slug: &str) -> Attach {
+        let space = self.ws.space();
+        Attach {
+            argv: session::attach_argv(space, slug),
+            env: space.env.clone().into_iter().collect(),
+        }
+    }
+
+    /// A worktree of `repo` for the unit, on its own branch; `label` makes a
+    /// second one.
+    pub fn checkout(&self, slug: &str, repo: &str, label: Option<&str>) -> Result<CheckoutView> {
+        let c = self.ws.checkout(slug, repo, label)?;
+        self.changed();
+        Ok(CheckoutView {
+            repo: c.repo,
+            branch: c.branch,
+            path: c.path,
+            dirty: c.dirty,
+        })
+    }
+
+    /// Records that you looked, which moves it down its lane.
+    pub fn seen(&self, slug: &str) -> Result<()> {
+        self.ws.mark_seen(slug)?;
+        Ok(())
+    }
+
+    /// What an agent hook reports: `agent`, `asking`, or `you`.
+    pub fn report(&self, slug: &str, phase: &str) -> Result<()> {
+        self.ws.turn(slug, Phase::parse(phase))?;
+        self.changed();
+        Ok(())
+    }
+
+    fn changed(&self) {
+        self.host.publish(Event::Units(self.name.to_string()));
+    }
+
+    fn row(&self, e: &Entry) -> Row {
+        let u = &e.unit;
+        let turn = turn(u, e.turn == uplink_core::Turn::Agent);
+        let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
+        let context = match &turn {
+            Turn::Agent => self.activity(u).unwrap_or_else(|| "Working".to_string()),
+            Turn::Asking => "Asking".to_string(),
+            Turn::Waiting(name) => format!("Waiting on {name}"),
+            Turn::Deferred => u.because().unwrap_or("Deferred").to_string(),
+            Turn::You | Turn::Done => next.unwrap_or_else(|| "No open tasks".to_string()),
+        };
+        let (done, total) = u.progress();
+        Row {
+            id: format!("unit:{}", u.slug),
+            lane: lane(e.lane),
+            title: u.title().to_string(),
+            context,
+            who: match &turn {
+                Turn::Agent | Turn::Asking => "agent".to_string(),
+                Turn::Waiting(name) => name.clone(),
+                Turn::Deferred => String::new(),
+                Turn::You | Turn::Done => "you".to_string(),
+            },
+            progress: (total > 0).then_some((done, total)),
+            since: match turn {
+                Turn::Deferred => u.until(),
+                _ => modified(u),
+            },
+            asking: turn == Turn::Asking,
+            target: Target::Unit(u.slug.clone()),
+        }
+    }
+
+    fn activity(&self, u: &Unit) -> Option<String> {
+        transcript::activity(self.ws.space(), &u.path, u.session()?)
+    }
+}
+
+fn turn(u: &Unit, live: bool) -> Turn {
+    match u.turn(live) {
+        uplink_core::Turn::Agent if u.asking() => Turn::Asking,
+        uplink_core::Turn::Agent => Turn::Agent,
+        uplink_core::Turn::You => Turn::You,
+        uplink_core::Turn::Waiting(name) => Turn::Waiting(name),
+        uplink_core::Turn::Clock => Turn::Deferred,
+        uplink_core::Turn::Done => Turn::Done,
+    }
+}
+
+fn lane(l: queue::Lane) -> Lane {
+    match l {
+        queue::Lane::OnYou => Lane::YourTurn,
+        queue::Lane::Working => Lane::Working,
+        queue::Lane::Owed => Lane::Owed,
+        queue::Lane::Deferred => Lane::Deferred,
+        queue::Lane::Pinned => Lane::Pinned,
+    }
+}
+
+fn who(a: &Actor) -> String {
+    match a {
+        Actor::You => "you".to_string(),
+        Actor::Agent => "agent".to_string(),
+        Actor::Person(name) => name.clone(),
+    }
+}
+
+fn task_line(a: &Actor, text: &str) -> String {
+    format!("@{} {}", who(a), text.trim())
+}
+
+fn modified(u: &Unit) -> Option<i64> {
+    let at = std::fs::metadata(u.file()).ok()?.modified().ok()?;
+    let ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    Some(ms as i64)
+}

@@ -15,10 +15,11 @@
 //! it, because there is one implementation and a fake would only ever test
 //! the fake.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
+use crate::spawn::{self, Env};
 use crate::unit::Unit;
 use crate::{Error, Result, store};
 
@@ -26,6 +27,8 @@ use crate::{Error, Result, store};
 
 /// Every tmux session uplink owns starts with this.
 pub const PREFIX: &str = "uplink-";
+/// Uplink's own tmux server (`tmux -L uplink`), apart from the user's.
+pub const SOCKET: &str = "uplink";
 /// Hook wiring, written per session. Gitignored — it is machine state.
 pub const SESSIONS: &str = "sessions";
 const SETTINGS: &str = "settings.json";
@@ -56,14 +59,14 @@ pub struct Agent {
     pub add_dir_flag: Option<String>,
 }
 
-/// Which workspace a session belongs to: its tmux namespace, and the Claude
-/// config — the account — its agents run with.
+/// Which workspace a session belongs to: its tmux namespace, and the
+/// environment — the Claude account, the GitHub login — everything it runs
+/// with.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Space {
     /// Empty for the default workspace.
     pub name: String,
-    /// `CLAUDE_CONFIG_DIR` for its agents; `None` is Claude's own default.
-    pub claude: Option<PathBuf>,
+    pub env: Env,
 }
 
 // ===== public API =====
@@ -151,7 +154,7 @@ pub fn spawn(
         session: &name(space, &unit.slug),
         dir: &unit.path,
         extra: Some(&checkouts),
-        claude: space.claude.as_deref(),
+        env: &space.env,
         id: unit.session().filter(|s| !s.is_empty()),
         resume,
         settings: settings.as_deref(),
@@ -168,7 +171,7 @@ pub struct Launch<'a> {
     /// The tmux session's name.
     pub session: &'a str,
     pub dir: &'a Path,
-    pub claude: Option<&'a Path>,
+    pub env: &'a Env,
     /// The conversation to create or resume, when the agent can be told one.
     pub id: Option<&'a str>,
     pub resume: bool,
@@ -211,11 +214,11 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
 
     let dir = l.dir.display().to_string();
     let mut args = vec!["new-session", "-d", "-s", l.session, "-c", &dir];
-    let env = l
-        .claude
-        .map(|c| format!("CLAUDE_CONFIG_DIR={}", c.display()));
-    if let Some(env) = &env {
-        args.extend(["-e", env]);
+    // A pane inherits the tmux server's environment, not the caller's, so the
+    // workspace's variables have to be handed to the session itself.
+    let env: Vec<String> = l.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    for kv in &env {
+        args.extend(["-e", kv]);
     }
     let command = shell_join(&argv);
     args.push(&command);
@@ -223,6 +226,9 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
+    // Claude's fullscreen TUI scrolls on wheel events, which tmux passes to a
+    // pane only with the mouse on.
+    let _ = tmux(&["set-option", "-g", "mouse", "on"]);
     // tmux reports success for having *started* the pane, so a command that
     // exits on the spot — a bad flag, a missing binary — still looks fine
     // here. Check that the session outlived its own startup, or a dispatch
@@ -264,8 +270,8 @@ pub fn send_to(session: &str, text: &str) -> std::result::Result<(), String> {
 
     // Named per session so two sends to different sessions cannot trade text.
     let buffer = format!("{session}-send");
-    let mut load = Command::new("tmux")
-        .args(["load-buffer", "-b", &buffer, "-"])
+    let mut load = spawn::command("tmux", &Env::new())
+        .args(["-L", SOCKET, "load-buffer", "-b", &buffer, "-"])
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -323,6 +329,8 @@ pub fn attach_argv(space: &Space, slug: &str) -> Vec<String> {
 pub fn attach_argv_at(session: &str) -> Vec<String> {
     vec![
         "tmux".into(),
+        "-L".into(),
+        SOCKET.into(),
         "attach-session".into(),
         "-t".into(),
         exact(session),
@@ -437,7 +445,8 @@ fn pane(session: &str) -> String {
 }
 
 fn tmux(args: &[&str]) -> Result<std::process::Output> {
-    Command::new("tmux")
+    spawn::command("tmux", &Env::new())
+        .args(["-L", SOCKET])
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -471,7 +480,7 @@ mod tests {
         let main = Space::default();
         let home = Space {
             name: "home".into(),
-            claude: None,
+            env: Env::new(),
         };
         assert_eq!(name(&main, "candle-gap"), "uplink-candle-gap");
         assert_eq!(name(&home, "candle-gap"), "uplink-home~candle-gap");
@@ -482,7 +491,7 @@ mod tests {
         assert_eq!(slug_of(&main, "someone-elses-session"), None);
         assert_eq!(
             attach_argv(&main, "x").join(" "),
-            "tmux attach-session -t =uplink-x"
+            "tmux -L uplink attach-session -t =uplink-x"
         );
     }
 
