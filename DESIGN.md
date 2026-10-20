@@ -29,7 +29,7 @@ Decisions below are taken, not proposed — veto anything you disagree with. `UN
 
 **Taken from Blume:** the look. Calm, few controls, one decision per screen.
 
-**Taken from Zeron, as code:** the terminal view (`alacritty_terminal` in GPUI), the GitHub plumbing (PR listing, review threads, checks, mergeability), the GPUI pin and `gpui-component`. MIT and Apache, so lifting is clean.
+**Taken from Zeron, as reference:** how it puts `alacritty_terminal` in GPUI, how it reads PRs, review threads, checks and mergeability through `gh api graphql`, and the GPUI pin. No code is copied from it or any other app; Uplink's own code is written fresh, and libraries (`gpui`, `gpui-component`, `alacritty_terminal`) are dependencies.
 
 **Taken from Waku, as shape:** the desktop as a client of an engine that could run as a daemon, deferred.
 
@@ -43,9 +43,9 @@ Decisions below are taken, not proposed — veto anything you disagree with. `UN
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Language | Rust, edition 2024 | `uplink-md` and `uplink-core` are Rust and tested; the crates worth lifting are Rust; one language, no FFI, no webview |
+| Language | Rust, edition 2024 | `uplink-md` and `uplink-core` are Rust and tested; one language, no FFI, no webview |
 | UI | GPUI, pinned to `zeronsh/zui` (Zed's gpui, Apache-2.0), widgets from `gpui-component` | GPU-drawn, one frame per change, native menu bar and window; the reference apps prove the feel |
-| Terminal | Zeron's `terminal/view.rs` on `alacritty_terminal`, vendored, running `tmux attach` | the centre of the app; a GPUI view like any other, so no overlay and no focus hand-off |
+| Terminal | Uplink's own GPUI element over `alacritty_terminal`, running `tmux attach` | the centre of the app; a GPUI view like any other, so no overlay and no focus hand-off |
 | Agents | Claude Code's TUI in tmux, `uplink-core`'s `session.rs` and hooks | sessions outlive the app; `uplink attach` from any terminal is the same session; remote mode works |
 | State | files are truth; one `Workspace` actor per workspace owns writes | the core's rule |
 | GitHub | `gh` for auth, GraphQL through `gh api graphql` | agents post as that account; one credential per workspace |
@@ -61,7 +61,7 @@ uplink/
   crates/
     md/           uplink-md: the unit's markdown model
     core/         uplink-core: workspaces, units, board, config, keymap, schedules, sessions, checkouts, notes
-    github/       vendored from zeron's engine: gh runner, PR listing, threads, checks, cursors
+    github/       gh runner, PR listing, threads, checks, cursors
     engine/       tokio: the tick, watchers, transcript readers, delivery, per-workspace supervision
     ui/           the GPUI app: shell, board, unit, reviews, schedules, palette, terminal view
   apps/uplink/     one binary: `uplink` opens the window, `uplink <verb>` is the CLI
@@ -183,7 +183,7 @@ None of it is interactive. Answering, steering, stopping — all of it is keys i
 | `needs you — <the one thing>` | Your turn | the PR page |
 | `skipped — <why>` | hidden; the Reviews page shows it | — |
 
-**The PR page** is lifted from Zeron's detail pane and cut down: title, author, checks, mergeability, the reviewer's summary, its findings as rows walked with `j`/`k`, the hunk each points at. `a` submits the pending review as an approval, `r` as changes requested, `o` opens it on GitHub to edit first.
+**The PR page** shows: title, author, checks, mergeability, the reviewer's summary, its findings as rows walked with `j`/`k`, the hunk each points at. `a` submits the pending review as an approval, `r` as changes requested, `o` opens it on GitHub to edit first.
 
 **PRs your units own.** Every PR under a unit's `## PRs` is watched; a review, comment, failing check, approval or merge becomes one message typed into the unit's session at its next prompt — `uplink-core`'s outbox and `compose()`, unchanged.
 

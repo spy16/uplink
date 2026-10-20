@@ -6,12 +6,12 @@ Sources, by commit, so provenance is in git:
 
 | From | What | Licence |
 | --- | --- | --- |
-| the old Tauri app | its markdown and core crates, skills, `CLAUDE.md`, `UNIT.md`, the terminal's tmux scroll logic from `term.rs` | yours |
-| `zeronsh/zeron` | `crates/ui/src/terminal/{view,emulator}.rs`, `crates/engine/src/{source_control*,change_requests*}.rs`, `crates/ui/src/pull_request_detail.rs` as reference, the GPUI pin | MIT |
+| the old Tauri app | its markdown and core crates, skills, `CLAUDE.md`, `UNIT.md` | yours |
+| `zeronsh/zeron` | reference only: its terminal view, `gh` GraphQL plumbing and PR page; the GPUI pin | MIT |
 | `zeronsh/zui` | gpui | Apache-2.0 |
 | `zeronsh/gpui-component` | widgets | Apache-2.0 |
 
-Record each lift in `THIRD_PARTY.md` with the commit hash and notices. Waku is read for shape only; nothing is copied from it (GPL-3).
+No code is copied from another app; Zeron and Waku are read for reference only, and Uplink's code is written fresh. `THIRD_PARTY.md` lists the pinned dependencies.
 
 ---
 
@@ -22,7 +22,7 @@ uplink/
   Cargo.toml                 workspace; edition 2024; gpui pinned to the zui rev zeron uses
   crates/md/                 uplink-md, moved from the old app
   crates/core/               uplink-core, moved from the old app
-  crates/github/             new, seeded from zeron's source_control and change_requests
+  crates/github/             new
   crates/engine/             new, tokio
   crates/ui/                 new, GPUI
   apps/uplink/                the binary
@@ -40,7 +40,7 @@ uplink/
 
 ## 1. Spikes (S, in parallel, throwaway)
 
-1. **Claude Code in the terminal view.** Zeron's `terminal/view.rs` on `alacritty_terminal`, in a GPUI split beside a list, running `tmux -L uplink attach -t =x` where `x` is a session running `claude`. Verify: the TUI draws correctly (alternate screen, colours, cursor, mouse off), resizing the split resizes the pane, `⌘K` reaches the app while `j`, arrows and escape reach Claude, scrolling works on the alternate screen and in copy-mode (the old app's `scroll_pane` logic), closing the view leaves the session alive, and **remote mode** on that session works from the phone while the view is attached. This spike decides whether the terminal view is lifted or written; nothing else starts until it passes.
+1. **Claude Code in the terminal view.** A GPUI element over `alacritty_terminal`, in a GPUI split beside a list, running `tmux -L uplink attach -t =x` where `x` is a session running `claude`. Verify: the TUI draws correctly (alternate screen, colours, cursor, mouse off), resizing the split resizes the pane, `⌘K` reaches the app while `j`, arrows and escape reach Claude, scrolling works on the alternate screen and in copy-mode (the old app's `scroll_pane` logic), closing the view leaves the session alive, and **remote mode** on that session works from the phone while the view is attached. Nothing else starts until it passes.
 2. **The list.** A `gpui-component` list of 500 rows with group headers, re-rendered from a diffed snapshot ten times a second: no flicker, selection kept, `j`/`k`/type-ahead working.
 3. **The watchers.** `notify` on two workspaces' `units/` and on their `CLAUDE_CONFIG_DIR/projects/` with the 120 ms and 1 s settles; a write by another process shows in the window inside one settle.
 
@@ -102,7 +102,7 @@ New crate, tokio. Everything the tick does, for every workspace at once.
 
 ## 5. Reviews (M)
 
-1. `uplink-github` — the `gh` runner in the workspace's environment, one GraphQL query for every PR the units name plus `user-review-requested:@me`, per-PR cursors, the versioned cache, `uplink-core`'s events; review threads and a PR's files from Zeron's `source_control_review_threads.rs` and neighbours.
+1. `uplink-github` — the `gh` runner in the workspace's environment, one GraphQL query for every PR the units name plus `user-review-requested:@me`, per-PR cursors, the versioned cache, `uplink-core`'s events; review threads and a PR's files.
 2. **Feedback** — `uplink-core`'s outbox and `compose()`, delivered through the engine.
 3. **Reviewer** — the pinned `reviews` unit, the `uplink-reviewer` and `uplink-review` skills, verdict parsing from its ledger, `review` hand-off, `[reviews] auto`.
 4. **Items** — a `pr:` item per waiting PR, lane from the verdict; the unit row's PR chips.
@@ -138,7 +138,7 @@ New crate, tokio. Everything the tick does, for every workspace at once.
 ## 8. Later, as the need appears
 
 - **Daemon** — `uplink engine` hosted by a LaunchAgent; the app connects over a local socket. The boundary from phase 3 is the cut.
-- **Diff pane** — Zeron's `changes.rs` is the source if a hunk view outside the PR page is wanted.
+- **Diff pane** — a hunk view outside the PR page, if wanted.
 - **Second window per workspace**, **notes reader**, **Slack module**.
 
 ---

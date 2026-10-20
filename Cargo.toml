@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/md", "crates/core", "apps/uplink"]
+members = ["crates/md", "crates/core", "crates/ui", "apps/uplink"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ thiserror = "2"
 gpui = { git = "https://github.com/zeronsh/zui", rev = "361ff20b919fdfb80199ee6d9aed725300cb7d54" }
 gpui_platform = { git = "https://github.com/zeronsh/zui", rev = "361ff20b919fdfb80199ee6d9aed725300cb7d54", features = ["font-kit", "runtime_shaders"] }
 gpui-base = { git = "https://github.com/zeronsh/gpui-component", rev = "701ca97af7983bf85343d2d1d404ab528b18ec96" }
+gpui-component = { git = "https://github.com/zeronsh/gpui-component", rev = "701ca97af7983bf85343d2d1d404ab528b18ec96" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
