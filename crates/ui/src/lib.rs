@@ -3,6 +3,7 @@
 //! through `uplink_api` views and commands.
 
 pub mod ctx;
+pub mod fmt;
 pub mod list;
 mod palette;
 mod plugin;
