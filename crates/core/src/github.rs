@@ -230,6 +230,50 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
     Ok((next, events))
 }
 
+/// Submits a review on the PR at `url` as the logged-in account: an
+/// approval, or a request for changes with `body`.
+pub fn submit(url: &str, approve: bool, body: &str, env: &Env) -> Result<()> {
+    let verdict = if approve {
+        "--approve"
+    } else {
+        "--request-changes"
+    };
+    let mut cmd = spawn::command("gh", env);
+    cmd.args(["pr", "review", url, verdict]);
+    if !body.is_empty() {
+        cmd.args(["--body", body]);
+    }
+    let out = cmd.output().map_err(|e| Error::Invalid {
+        what: "gh".into(),
+        value: e.to_string(),
+    })?;
+    if !out.status.success() {
+        return Err(Error::Invalid {
+            what: "gh pr review".into(),
+            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// The PR's diff, as `gh pr diff` prints it.
+pub fn diff(url: &str, env: &Env) -> Result<String> {
+    let out = spawn::command("gh", env)
+        .args(["pr", "diff", url, "--color", "never"])
+        .output()
+        .map_err(|e| Error::Invalid {
+            what: "gh".into(),
+            value: e.to_string(),
+        })?;
+    if !out.status.success() {
+        return Err(Error::Invalid {
+            what: "gh pr diff".into(),
+            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 // ===== private =====
 
 fn login(env: &Env) -> Result<String> {
