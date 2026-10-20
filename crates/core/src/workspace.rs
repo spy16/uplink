@@ -219,7 +219,7 @@ impl Workspace {
             .collect();
         keys.sort();
         keys.dedup();
-        let (cache, events) = github::fetch(&keys, &self.prs())?;
+        let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
         cache.write(&self.internal(PRS))?;
         let mut outbox = Outbox::read(&self.internal(feedback::FILE));
         if self.github.feedback.unwrap_or(true) {
@@ -560,7 +560,7 @@ impl Workspace {
                 d.remove_front(key);
             }
         })?;
-        checkout::release(&self.root.join(INTERNAL), slug);
+        checkout::release(&self.root.join(INTERNAL), slug, &self.space.env);
         if let Ok(entries) = std::fs::read_dir(&u.path) {
             for e in entries.flatten() {
                 let p = e.path();
@@ -622,16 +622,23 @@ impl Workspace {
                         what: "a repo (owner/name, or set [github] org)".into(),
                         value: repo.to_string(),
                     })?;
-                    clone_repo(&format!("{owner}/{name}"), &dir)?;
+                    clone_repo(&format!("{owner}/{name}"), &dir, &self.space.env)?;
                 }
                 dir
             }
         };
-        checkout::create(&self.root.join(INTERNAL), &clone, name, slug, label)
+        checkout::create(
+            &self.root.join(INTERNAL),
+            &clone,
+            name,
+            slug,
+            label,
+            &self.space.env,
+        )
     }
 
     pub fn checkouts(&self, slug: &str) -> Vec<Checkout> {
-        checkout::list(&self.root.join(INTERNAL), slug)
+        checkout::list(&self.root.join(INTERNAL), slug, &self.space.env)
     }
 
     // ----- the queue -----
@@ -975,7 +982,7 @@ impl Workspace {
             .as_ref()
             .map(|s| self.root.join(UNITS).join(s))
             .unwrap_or_else(|| self.root.clone());
-        let out = std::process::Command::new("sh")
+        let out = crate::spawn::command("sh", &self.space.env)
             .arg("-c")
             .arg(&entry.command)
             .current_dir(&dir)
@@ -1131,8 +1138,8 @@ fn back_prompt(because: &str) -> String {
     }
 }
 
-fn clone_repo(full: &str, into: &Path) -> Result<()> {
-    let out = std::process::Command::new("gh")
+fn clone_repo(full: &str, into: &Path, env: &crate::spawn::Env) -> Result<()> {
+    let out = crate::spawn::command("gh", env)
         .args(["repo", "clone", full])
         .arg(into)
         .args(["--", "--quiet"])

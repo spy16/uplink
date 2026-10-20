@@ -26,6 +26,7 @@ pub mod queue;
 pub mod schedule;
 pub mod session;
 pub mod skills;
+pub mod spawn;
 pub mod store;
 pub mod time;
 pub mod transcript;

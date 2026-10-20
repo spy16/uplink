@@ -110,7 +110,7 @@ fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Res
     let launch = Launch {
         session: &name,
         dir: root,
-        claude: space.claude.as_deref(),
+        env: &space.env,
         id: (!state.session.is_empty()).then_some(state.session.as_str()),
         resume,
         settings: None,
