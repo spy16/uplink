@@ -1,0 +1,14 @@
+[package]
+name = "uplink-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+notify = "8"
+uplink-core = { path = "../core" }
+
+[lints]
+workspace = true
