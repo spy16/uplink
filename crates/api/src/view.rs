@@ -1,0 +1,135 @@
+//! What the host shows, as plain data.
+
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceView {
+    pub name: String,
+    pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lane {
+    YourTurn,
+    Working,
+    Owed,
+    Deferred,
+    Pinned,
+}
+
+/// One row on the board, from the core or from a plugin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Unique on the board: `unit:<slug>`, or `<plugin>:<key>`.
+    pub id: String,
+    pub lane: Lane,
+    pub title: String,
+    /// The line under the title: what the agent is doing, or what is next.
+    pub context: String,
+    pub who: String,
+    pub progress: Option<(usize, usize)>,
+    /// Last change, in epoch ms.
+    pub since: Option<i64>,
+    pub asking: bool,
+    pub target: Target,
+}
+
+/// What opening a row shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Unit(String),
+    Plugin { plugin: &'static str, key: String },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Board {
+    pub sections: Vec<Section>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Section {
+    pub lane: Lane,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Turn {
+    /// The agent is mid-turn.
+    Agent,
+    /// The agent is waiting on a question or a permission.
+    Asking,
+    You,
+    Waiting(String),
+    Deferred,
+    Done,
+}
+
+#[derive(Debug, Clone)]
+pub struct UnitView {
+    pub slug: String,
+    pub title: String,
+    pub turn: Turn,
+    pub live: bool,
+    /// Whether a conversation exists to resume.
+    pub resumable: bool,
+    pub progress: (usize, usize),
+    pub next: Option<String>,
+    pub tasks: Vec<TaskView>,
+    pub prs: Vec<String>,
+    pub checkouts: Vec<CheckoutView>,
+    /// The README below the frontmatter, as Markdown.
+    pub body: String,
+    pub activity: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskView {
+    pub index: usize,
+    pub who: String,
+    pub what: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckoutView {
+    pub repo: String,
+    pub branch: String,
+    pub path: PathBuf,
+    pub dirty: bool,
+}
+
+/// How to attach a terminal to a session: run `argv` with `env` set.
+#[derive(Debug, Clone)]
+pub struct Attach {
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl Lane {
+    pub const ALL: [Lane; 5] = [
+        Lane::YourTurn,
+        Lane::Working,
+        Lane::Owed,
+        Lane::Deferred,
+        Lane::Pinned,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Lane::YourTurn => "Your turn",
+            Lane::Working => "Working",
+            Lane::Owed => "Owed",
+            Lane::Deferred => "Deferred",
+            Lane::Pinned => "Pinned",
+        }
+    }
+}
+
+impl Board {
+    pub fn count(&self, lane: Lane) -> usize {
+        self.sections
+            .iter()
+            .find(|s| s.lane == lane)
+            .map_or(0, |s| s.rows.len())
+    }
+}

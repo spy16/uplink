@@ -5291,6 +5291,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "uplink-api"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "notify",
+ "uplink-core",
+]
+
+[[package]]
 name = "uplink-core"
 version = "0.1.0"
 dependencies = [
