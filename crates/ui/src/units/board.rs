@@ -8,9 +8,9 @@ use gpui::{
 };
 use uplink_api::{Lane, Row as ApiRow, Target};
 
-use super::{AddTask, Close, Defer, Open, Start, Surface, commands, fmt, unit_route};
+use super::{AddTask, Close, Defer, Open, Start, Surface, commands, unit_route};
 use crate::list::{List, Row, Section};
-use crate::{Hint, Route, Screen, ctx, navigate, theme};
+use crate::{Hint, Route, Screen, ctx, fmt, navigate, theme};
 
 pub struct BoardScreen {
     list: Entity<List<BoardRow>>,

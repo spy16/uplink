@@ -3,7 +3,6 @@
 
 mod board;
 mod commands;
-mod fmt;
 mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
