@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Context, Global, SharedString, Task};
+use gpui::{App, Context, Global, SharedString, Task, Window};
 use uplink_api::{Event, Host};
 
 pub struct Ctx {
@@ -35,6 +35,25 @@ pub fn subscribe<T: 'static>(
     cx.spawn(async move |this, cx| {
         while let Ok(event) = rx.recv().await {
             if this.update(cx, |this, cx| f(this, &event, cx)).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// [`subscribe`], for a view that needs the window to react.
+pub fn subscribe_in<T: 'static>(
+    window: &Window,
+    cx: &mut Context<T>,
+    f: impl Fn(&mut T, &Event, &mut Window, &mut Context<T>) + 'static,
+) -> Task<()> {
+    let rx = host(cx).subscribe();
+    cx.spawn_in(window, async move |this, cx| {
+        while let Ok(event) = rx.recv().await {
+            if this
+                .update_in(cx, |this, window, cx| f(this, &event, window, cx))
+                .is_err()
+            {
                 break;
             }
         }

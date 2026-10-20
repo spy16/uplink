@@ -1,5 +1,5 @@
 //! Notes: the workspace's `notes/**/*.md`, the durable prose agents keep.
-//! Read in the app; written by agents through `uplink note`.
+//! Edited in the app; agents write them through `uplink note`.
 
 pub mod api;
 #[cfg(feature = "ui")]
