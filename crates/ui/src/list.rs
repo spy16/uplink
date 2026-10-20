@@ -3,9 +3,11 @@
 //! that moves keeps its highlight and stays in view.
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, MouseButton, Pixels, Render, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, actions, div, prelude::*, uniform_list,
+    AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Pixels, Render, ScrollStrategy,
+    SharedString, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb, uniform_list,
 };
+
+use crate::theme;
 
 actions!(list, [SelectNext, SelectPrev, SelectFirst, SelectLast]);
 
@@ -18,6 +20,8 @@ pub trait Row: 'static {
 
 pub struct Section<R> {
     pub title: SharedString,
+    /// A dot before the title.
+    pub color: Option<u32>,
     pub rows: Vec<R>,
 }
 
@@ -133,18 +137,35 @@ impl<R: Row> Render for List<R> {
                             .map(|ix| {
                                 let entry = div().id(ix).h(row_height).w_full();
                                 match this.entries[ix] {
-                                    Entry::Header(s) => entry
-                                        .flex()
-                                        .items_end()
-                                        .px_2()
-                                        .pb_1()
-                                        .text_xs()
-                                        .opacity(0.6)
-                                        .child(format!(
-                                            "{} · {}",
-                                            this.sections[s].title,
-                                            this.sections[s].rows.len()
-                                        )),
+                                    Entry::Header(s) => {
+                                        let section = &this.sections[s];
+                                        entry
+                                            .flex()
+                                            .items_end()
+                                            .gap_2()
+                                            .px_3()
+                                            .pb(px(6.))
+                                            .text_xs()
+                                            .when_some(section.color, |el, c| {
+                                                el.child(
+                                                    div()
+                                                        .size(px(8.))
+                                                        .mb(px(3.))
+                                                        .rounded_full()
+                                                        .bg(rgb(c)),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(theme::TEXT))
+                                                    .child(section.title.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(theme::TEXT_MUTED))
+                                                    .child(section.rows.len().to_string()),
+                                            )
+                                    }
                                     Entry::Row(s, r) => entry
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -169,4 +190,24 @@ impl<R: Row> Render for List<R> {
 enum Entry {
     Header(usize),
     Row(usize, usize),
+}
+
+impl<R: Row> Focusable for List<R> {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+/// j/k and arrows move, g/G jump; bare letters stay out of text fields.
+pub fn bindings() -> Vec<gpui::KeyBinding> {
+    use gpui::KeyBinding;
+    let keys = Some("List && !Input");
+    vec![
+        KeyBinding::new("j", SelectNext, keys),
+        KeyBinding::new("k", SelectPrev, keys),
+        KeyBinding::new("down", SelectNext, keys),
+        KeyBinding::new("up", SelectPrev, keys),
+        KeyBinding::new("g", SelectFirst, keys),
+        KeyBinding::new("shift-g", SelectLast, keys),
+    ]
 }

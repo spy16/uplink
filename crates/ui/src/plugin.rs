@@ -1,0 +1,94 @@
+//! What a plugin's UI gives the shell. The core (units and their agents)
+//! contributes through the same interface.
+
+use std::rc::Rc;
+
+use gpui::{App, KeyBinding, SharedString, Window};
+use gpui_kit::component::IconName;
+
+use crate::AnyScreen;
+
+/// A place in the app: a plugin, and a path that plugin understands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub plugin: &'static str,
+    pub path: SharedString,
+}
+
+/// A sidebar entry.
+pub struct Page {
+    pub route: Route,
+    pub title: SharedString,
+    pub icon: IconName,
+    /// Listed under Pinned rather than with the screens.
+    pub pinned: bool,
+}
+
+/// What a command does when chosen.
+pub type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A palette entry. `run` does it.
+#[derive(Clone)]
+pub struct Command {
+    pub group: SharedString,
+    pub title: SharedString,
+    pub key: Option<SharedString>,
+    pub run: Run,
+}
+
+/// A key and what it does, for the footer.
+#[derive(Debug, Clone, Copy)]
+pub struct Hint {
+    pub key: &'static str,
+    pub label: &'static str,
+}
+
+pub trait UiPlugin: 'static {
+    fn id(&self) -> &'static str;
+
+    fn pages(&self, _cx: &App) -> Vec<Page> {
+        Vec::new()
+    }
+
+    /// The screen for one of its routes.
+    fn open(&self, route: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>>;
+
+    /// Palette entries available on any screen.
+    fn commands(&self, _cx: &App) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// Installed once at start.
+    fn bindings(&self) -> Vec<KeyBinding> {
+        Vec::new()
+    }
+}
+
+impl Route {
+    pub fn new(plugin: &'static str, path: impl Into<SharedString>) -> Self {
+        Self {
+            plugin,
+            path: path.into(),
+        }
+    }
+}
+
+impl Command {
+    pub fn new(
+        group: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            group: group.into(),
+            title: title.into(),
+            key: None,
+            run: Rc::new(run),
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+}

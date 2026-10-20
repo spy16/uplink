@@ -10,12 +10,9 @@ anyhow = "1"
 async-channel = "2"
 gpui = { workspace = true }
 gpui-kit = { workspace = true }
-portable-pty = "0.9"
-
-[dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true }
-notify = "8"
+portable-pty = "0.9"
+uplink-api = { path = "../api" }
 
 [lints]
 workspace = true

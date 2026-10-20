@@ -1,0 +1,60 @@
+//! A screen is what fills the content area: a GPUI view the shell can ask
+//! for its title, its keys and its palette entries.
+
+use gpui::{AnyView, App, Entity, Focusable, Render, SharedString, Window};
+
+use crate::{Command, Hint};
+
+pub trait Screen: Render + Focusable {
+    fn title(&self, cx: &App) -> SharedString;
+
+    fn subtitle(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
+
+    fn hints(&self) -> Vec<Hint> {
+        Vec::new()
+    }
+
+    /// Palette entries that only make sense on this screen; listed first.
+    fn commands(&self, _cx: &App) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+/// A screen of any type, as the shell holds it.
+pub trait AnyScreen {
+    fn view(&self) -> AnyView;
+    fn title(&self, cx: &App) -> SharedString;
+    fn subtitle(&self, cx: &App) -> Option<SharedString>;
+    fn hints(&self, cx: &App) -> Vec<Hint>;
+    fn commands(&self, cx: &App) -> Vec<Command>;
+    fn focus(&self, window: &mut Window, cx: &mut App);
+}
+
+impl<T: Screen> AnyScreen for Entity<T> {
+    fn view(&self) -> AnyView {
+        self.clone().into()
+    }
+
+    fn title(&self, cx: &App) -> SharedString {
+        self.read(cx).title(cx)
+    }
+
+    fn subtitle(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).subtitle(cx)
+    }
+
+    fn hints(&self, cx: &App) -> Vec<Hint> {
+        self.read(cx).hints()
+    }
+
+    fn commands(&self, cx: &App) -> Vec<Command> {
+        self.read(cx).commands(cx)
+    }
+
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        let handle = self.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+}
