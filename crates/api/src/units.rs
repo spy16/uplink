@@ -54,6 +54,7 @@ impl<'a> Units<'a> {
         Ok(UnitView {
             slug: u.slug.clone(),
             title: u.title().to_string(),
+            dir: u.path.clone(),
             live,
             resumable: u.session().is_some_and(|s| !s.is_empty()),
             progress: u.progress(),

@@ -9,6 +9,7 @@ pub mod keys;
 pub mod palette;
 
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::mpsc;
 
 use alacritty_terminal::event::{Event, EventListener};
@@ -50,11 +51,13 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Runs `argv` with `env` in a new pty. `title` names it when it ends.
+    /// Runs `argv` with `env` in a new pty, in `cwd` if given. `title` names
+    /// it when it ends.
     pub fn spawn(
         title: &str,
         argv: &[String],
         env: &[(String, String)],
+        cwd: Option<&Path>,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         let (program, args) = argv
@@ -66,6 +69,9 @@ impl Terminal {
         cmd.args(args);
         for (k, v) in env {
             cmd.env(k, v);
+        }
+        if let Some(cwd) = cwd {
+            cmd.cwd(cwd);
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
