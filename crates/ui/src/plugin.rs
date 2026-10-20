@@ -62,6 +62,9 @@ pub trait UiPlugin: 'static {
     fn bindings(&self) -> Vec<KeyBinding> {
         Vec::new()
     }
+
+    /// Run once at start: app-wide action handlers and the like.
+    fn install(&self, _cx: &mut App) {}
 }
 
 impl Route {
@@ -70,6 +73,12 @@ impl Route {
             plugin,
             path: path.into(),
         }
+    }
+}
+
+impl Hint {
+    pub const fn new(key: &'static str, label: &'static str) -> Self {
+        Self { key, label }
     }
 }
 

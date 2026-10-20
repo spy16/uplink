@@ -347,27 +347,16 @@ impl Screen for UnitScreen {
 
     fn hints(&self) -> Vec<Hint> {
         vec![
-            Hint {
-                key: "",
-                label: "Typing goes to the agent",
-            },
-            Hint {
-                key: "⌘]",
-                label: "Inspector",
-            },
-            Hint {
-                key: "⌘⇧]",
-                label: "Next tab",
-            },
-            Hint {
-                key: "⌘↵",
-                label: "Start",
-            },
-            Hint {
-                key: "⌘[",
-                label: "Back",
-            },
+            Hint::new("", "Typing goes to the agent"),
+            Hint::new("⌘]", "Inspector"),
+            Hint::new("⌘⇧]", "Next tab"),
+            Hint::new("⌘↵", "Start"),
+            Hint::new("⌘[", "Back"),
         ]
+    }
+
+    fn commands(&self, _: &App) -> Vec<crate::Command> {
+        super::commands::for_unit(&self.slug)
     }
 }
 

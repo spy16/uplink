@@ -8,7 +8,7 @@ use gpui::{
 };
 use uplink_api::{Lane, Row as ApiRow, Target};
 
-use super::{Open, fmt, unit_route};
+use super::{AddTask, Close, Defer, Open, Start, Surface, commands, fmt, unit_route};
 use crate::list::{List, Row, Section};
 use crate::{Hint, Route, Screen, ctx, navigate, theme};
 
@@ -71,6 +71,27 @@ impl BoardScreen {
         cx.notify();
     }
 
+    /// The selected row's unit, if it is one.
+    fn selected_unit(&self, cx: &App) -> Option<String> {
+        let id = self.list.read(cx).selected()?;
+        match self.targets.get(id)? {
+            Target::Unit(slug) => Some(slug.clone()),
+            Target::Plugin { .. } => None,
+        }
+    }
+
+    /// Runs `f` on the selected unit, if a unit is selected.
+    fn on_unit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(String, &mut Window, &mut App),
+    ) {
+        if let Some(slug) = self.selected_unit(cx) {
+            f(slug, window, cx);
+        }
+    }
+
     fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.list.read(cx).selected().cloned() else {
             return;
@@ -106,19 +127,21 @@ impl Screen for BoardScreen {
 
     fn hints(&self) -> Vec<Hint> {
         vec![
-            Hint {
-                key: "↵",
-                label: "Open",
-            },
-            Hint {
-                key: "J K",
-                label: "Move",
-            },
-            Hint {
-                key: "G ⇧G",
-                label: "Top, bottom",
-            },
+            Hint::new("↵", "Open"),
+            Hint::new("J K", "Move"),
+            Hint::new("D", "Defer"),
+            Hint::new("T", "Add task"),
+            Hint::new("S", "Start agent"),
+            Hint::new("X", "Close"),
+            Hint::new("⌘N", "New unit"),
+            Hint::new("⌘⇧J", "Next on you"),
         ]
+    }
+
+    fn commands(&self, cx: &App) -> Vec<crate::Command> {
+        self.selected_unit(cx)
+            .map(|slug| commands::for_unit(&slug))
+            .unwrap_or_default()
     }
 }
 
@@ -135,6 +158,17 @@ impl Render for BoardScreen {
             .size_full()
             .pt_2()
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &Defer, w, cx| this.on_unit(w, cx, commands::defer)))
+            .on_action(
+                cx.listener(|this, _: &AddTask, w, cx| this.on_unit(w, cx, commands::add_task)),
+            )
+            .on_action(cx.listener(|this, _: &Close, w, cx| this.on_unit(w, cx, commands::close)))
+            .on_action(cx.listener(|this, _: &Start, w, cx| {
+                this.on_unit(w, cx, |s, w, cx| commands::start(&s, w, cx))
+            }))
+            .on_action(cx.listener(|this, _: &Surface, w, cx| {
+                this.on_unit(w, cx, |s, w, cx| commands::surface(&s, w, cx))
+            }))
             .child(self.list.clone())
     }
 }
