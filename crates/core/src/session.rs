@@ -27,6 +27,8 @@ use crate::{Error, Result, store};
 
 /// Every tmux session uplink owns starts with this.
 pub const PREFIX: &str = "uplink-";
+/// Uplink's own tmux server (`tmux -L uplink`), apart from the user's.
+pub const SOCKET: &str = "uplink";
 /// Hook wiring, written per session. Gitignored — it is machine state.
 pub const SESSIONS: &str = "sessions";
 const SETTINGS: &str = "settings.json";
@@ -224,6 +226,9 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
+    // Claude's fullscreen TUI scrolls on wheel events, which tmux passes to a
+    // pane only with the mouse on.
+    let _ = tmux(&["set-option", "-g", "mouse", "on"]);
     // tmux reports success for having *started* the pane, so a command that
     // exits on the spot — a bad flag, a missing binary — still looks fine
     // here. Check that the session outlived its own startup, or a dispatch
@@ -266,7 +271,7 @@ pub fn send_to(session: &str, text: &str) -> std::result::Result<(), String> {
     // Named per session so two sends to different sessions cannot trade text.
     let buffer = format!("{session}-send");
     let mut load = spawn::command("tmux", &Env::new())
-        .args(["load-buffer", "-b", &buffer, "-"])
+        .args(["-L", SOCKET, "load-buffer", "-b", &buffer, "-"])
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -324,6 +329,8 @@ pub fn attach_argv(space: &Space, slug: &str) -> Vec<String> {
 pub fn attach_argv_at(session: &str) -> Vec<String> {
     vec![
         "tmux".into(),
+        "-L".into(),
+        SOCKET.into(),
         "attach-session".into(),
         "-t".into(),
         exact(session),
@@ -439,6 +446,7 @@ fn pane(session: &str) -> String {
 
 fn tmux(args: &[&str]) -> Result<std::process::Output> {
     spawn::command("tmux", &Env::new())
+        .args(["-L", SOCKET])
         .args(args)
         .stdin(Stdio::null())
         .output()
