@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use uplink_api::core::note::Note;
 use uplink_api::core::workspace::NOTES;
 use uplink_api::{Host, Plugin};
@@ -58,6 +58,20 @@ pub fn create(host: &Host, ws: &str, title: &str, body: &str) -> Result<NoteView
 pub fn append(host: &Host, ws: &str, id: &str, body: &str) -> Result<NoteView> {
     let w = host.core(ws)?;
     Ok(view(w.append_note(id, body)?, &w.root().join(NOTES)))
+}
+
+/// Writes `text` over a note the editor loaded as `loaded`; refuses when the
+/// file has changed since, so an agent's append is never silently lost.
+pub fn save(host: &Host, ws: &str, id: &str, loaded: &str, text: &str) -> Result<NoteView> {
+    let w = host.core(ws)?;
+    if read(host, ws, id)? != loaded {
+        bail!("{id} changed on disk; reload it to see the change");
+    }
+    Ok(view(w.save_note(id, text)?, &w.root().join(NOTES)))
+}
+
+pub fn delete(host: &Host, ws: &str, id: &str) -> Result<()> {
+    Ok(host.core(ws)?.delete_note(id)?)
 }
 
 fn view(n: Note, base: &std::path::Path) -> NoteView {
