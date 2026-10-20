@@ -733,6 +733,21 @@ impl Workspace {
         Note::read(&n.path)
     }
 
+    /// Replaces a note's whole text: the person editing it in the app.
+    pub fn save_note(&self, id: &str, text: &str) -> Result<Note> {
+        let n = self.note(id)?;
+        store::write(&n.path, text)?;
+        Note::read(&n.path)
+    }
+
+    pub fn delete_note(&self, id: &str) -> Result<()> {
+        let n = self.note(id)?;
+        std::fs::remove_file(&n.path).map_err(|source| Error::Write {
+            path: n.path,
+            source,
+        })
+    }
+
     /// Repoints note links whose path has rotted. Only the directory part can
     /// rot — the stem is the id — so a moved note is found again by name and
     /// every unit that pointed at it keeps working.
