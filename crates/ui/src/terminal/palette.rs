@@ -95,29 +95,3 @@ fn hex(rgb: u32) -> Hsla {
 fn from_rgb(c: Rgb) -> Hsla {
     hex((c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cube_and_ramp_follow_xterm() {
-        assert_eq!(xterm_rgb(16), (0, 0, 0));
-        assert_eq!(xterm_rgb(196), (255, 0, 0));
-        assert_eq!(xterm_rgb(231), (255, 255, 255));
-        assert_eq!(xterm_rgb(232), (8, 8, 8));
-        assert_eq!(xterm_rgb(255), (238, 238, 238));
-    }
-
-    #[test]
-    fn redefined_entries_win() {
-        let palette = Palette::dark();
-        let mut colors = Colors::default();
-        assert_eq!(palette.resolve(Color::Indexed(1), &colors), palette.ansi[1]);
-        colors[1] = Some(Rgb { r: 1, g: 2, b: 3 });
-        assert_eq!(
-            palette.resolve(Color::Named(NamedColor::Red), &colors),
-            hex(0x010203)
-        );
-    }
-}

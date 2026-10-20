@@ -136,7 +136,7 @@ impl Host {
         self.bus.publish(event);
     }
 
-    pub(crate) fn each(&self) -> impl Iterator<Item = (&str, &Workspace)> {
+    pub fn each(&self) -> impl Iterator<Item = (&str, &Workspace)> {
         self.workspaces
             .iter()
             .map(|w| (w.view.name.as_str(), &w.core))

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/md", "crates/core", "crates/api", "crates/ui", "apps/uplink"]
+members = ["crates/md", "crates/core", "crates/api", "crates/ui", "apps/cli", "apps/app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,9 +11,10 @@ rust-version = "1.85"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
-# Zed v1.24.4. `version` picks crates/gpui over a lint fixture of the same name in that repo.
-gpui = { version = "0.2.2", git = "https://github.com/zed-industries/zed", rev = "aed37547d8543000494fb69101c05daec5891068" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "aed37547d8543000494fb69101c05daec5891068", features = ["font-kit", "runtime_shaders"] }
+# GPUI is the snapshot gpui-kit pins, so the two are one copy.
+gpui = { package = "gpui-pre", version = "=0.3.9" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = ["font-kit", "runtime_shaders"] }
+gpui-kit = "0.8.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,15 +1,14 @@
-//! A terminal attached to a tmux session: a pty running `tmux attach`, an
+//! A terminal: a pty running a command (usually `tmux attach`), an
 //! `alacritty_terminal` grid it feeds, and the element that paints the grid.
 //!
-//! Dropping a [`Terminal`] kills only the `tmux attach` client, so the session
-//! and the agent in it carry on.
+//! Dropping a [`Terminal`] kills the command; for an attach that is only the
+//! client, so the session and the agent in it carry on.
 
 pub mod element;
 pub mod keys;
 pub mod palette;
 
 use std::io::{Read, Write};
-use std::process::Command;
 use std::sync::mpsc;
 
 use alacritty_terminal::event::{Event, EventListener};
@@ -33,7 +32,7 @@ const READ_CHUNK: usize = 64 * 1024;
 // ===========================================================================
 
 pub struct Terminal {
-    session: String,
+    title: String,
     term: Term<Events>,
     parser: Processor,
     events: mpsc::Receiver<Event>,
@@ -51,15 +50,23 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Attach to `session` on the tmux server at `-L socket`.
-    pub fn attach(socket: &str, session: &str, cx: &mut App) -> Result<Entity<Self>> {
-        // Claude's fullscreen TUI scrolls on wheel events, which tmux forwards
-        // to a pane only with mouse on.
-        tmux(socket, &["set-option", "-g", "mouse", "on"]);
+    /// Runs `argv` with `env` in a new pty. `title` names it when it ends.
+    pub fn spawn(
+        title: &str,
+        argv: &[String],
+        env: &[(String, String)],
+        cx: &mut App,
+    ) -> Result<Entity<Self>> {
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| anyhow::anyhow!("nothing to run"))?;
         let grid = Grid { cols: 80, rows: 24 };
         let pair = native_pty_system().openpty(grid.pty_size())?;
-        let mut cmd = CommandBuilder::new("tmux");
-        cmd.args(["-L", socket, "attach-session", "-t", &format!("={session}")]);
+        let mut cmd = CommandBuilder::new(program);
+        cmd.args(args);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         let child = pair.slave.spawn_command(cmd)?;
@@ -95,7 +102,7 @@ impl Terminal {
                 });
             });
             Self {
-                session: session.into(),
+                title: title.into(),
                 term,
                 parser: Processor::new(),
                 events,
@@ -110,10 +117,6 @@ impl Terminal {
                 _reader: reader,
             }
         }))
-    }
-
-    pub fn session(&self) -> &str {
-        &self.session
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -199,13 +202,6 @@ impl Terminal {
     }
 }
 
-/// Session names on the tmux server at `-L socket`.
-pub fn sessions(socket: &str) -> Vec<String> {
-    tmux(socket, &["list-sessions", "-F", "#{session_name}"])
-        .map(|out| out.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
 // ===========================================================================
 // Trait impls
 // ===========================================================================
@@ -232,7 +228,7 @@ impl Render for Terminal {
                         .items_center()
                         .justify_center()
                         .text_color(palette.foreground)
-                        .child(format!("{} ended", self.session))
+                        .child(format!("{} ended", self.title))
                 } else {
                     el.child(TerminalElement::new(cx.entity(), focused))
                 }
@@ -289,16 +285,4 @@ impl Dimensions for Grid {
     fn columns(&self) -> usize {
         self.cols as usize
     }
-}
-
-fn tmux(socket: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("tmux")
-        .arg("-L")
-        .arg(socket)
-        .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }

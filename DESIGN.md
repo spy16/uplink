@@ -29,7 +29,7 @@ Decisions below are taken, not proposed — veto anything you disagree with. `UN
 
 **Taken from Blume:** the look. Calm, few controls, one decision per screen.
 
-**Taken from Zeron, as reference:** how it puts `alacritty_terminal` in GPUI, how it reads PRs, review threads, checks and mergeability through `gh api graphql`, No code is copied from it or any other app; Uplink's own code is written fresh, and libraries (`gpui`, `alacritty_terminal`) are dependencies.
+**Taken from Zeron, as reference:** how it puts `alacritty_terminal` in GPUI, how it reads PRs, review threads, checks and mergeability through `gh api graphql`, No code is copied from it or any other app; Uplink's own code is written fresh, and libraries (`gpui-kit`, `alacritty_terminal`) are dependencies.
 
 **Taken from Waku, as shape:** the desktop as a client of an engine that could run as a daemon, deferred.
 
@@ -44,7 +44,7 @@ Decisions below are taken, not proposed — veto anything you disagree with. `UN
 | Decision | Choice | Why |
 | --- | --- | --- |
 | Language | Rust, edition 2024 | `uplink-md` and `uplink-core` are Rust and tested; one language, no FFI, no webview |
-| UI | Zed's GPUI, pinned to a Zed release; widgets are Uplink's own in `crates/ui` | GPU-drawn, one frame per change, native menu bar and window; the reference apps prove the feel |
+| UI | GPUI through `gpui-kit` (Longbridge, Apache-2.0), which pins a crates.io snapshot of Zed's GPUI; behaviour from its `gpui-base`, styled pieces from its `gpui-component` where they fit; Uplink's own look (glass over the backdrop) in `crates/ui` | GPU-drawn, one frame per change, native menu bar and window; the reference apps prove the feel |
 | Terminal | Uplink's own GPUI element over `alacritty_terminal`, running `tmux attach` | the centre of the app; a GPUI view like any other, so no overlay and no focus hand-off |
 | Agents | Claude Code's TUI in tmux, `uplink-core`'s `session.rs` and hooks | sessions outlive the app; `uplink attach` from any terminal is the same session; remote mode works |
 | State | files are truth; one `Workspace` actor per workspace owns writes | the core's rule |
@@ -267,7 +267,7 @@ pub trait Module: Send + Sync {
 - **Four screens.** Board, Unit, Reviews with the PR page, Schedules. Settings is a sheet.
 - **Unit page.** The agent's terminal fills the centre and has focus on arrival. The side pane (`⌘]` toggles, `⌘⇧]` cycles its tabs) holds the brief, the session tail, and a shell in the unit's checkout. The strip above shows progress, the next task, PR chips, checkouts and, when the agent is asking, the question itself.
 - **Keys in the terminal.** Everything goes to the pty except ⌘ chords the keymap names, which the terminal view hands to the same resolver as every other view. No token, no second table.
-- **Lists** are `crates/ui`'s list: `j`/`k`/`g`/`G`, type-ahead, a header per lane, selection kept by id as rows change.
+- **Lists** are a `gpui-kit` virtual list styled in `crates/ui`: `j`/`k`/`g`/`G`, type-ahead, a header per lane, selection kept by id as rows change.
 - **Menu bar item** with the *Your turn* count across workspaces and the top five. Notifications for a turn ending, a question or permission (with its text), a deferral back, a verdict, a failed schedule; clicking opens the item and focuses the terminal.
 - **Palette** (`⌘K`): the open screen's commands first, then global, then units, PRs and workspaces; *Send to control* (`⌘↵`) and *New unit* with what you typed, always last.
 - **Keys** are `uplink-core`'s keymap — actions, contexts, chord spelling, `[keys]` layering — loaded from core and installed as the native menu too. Defaults: `⌘K` palette · `⌘N` new unit · `⌘0` control · `⌘1`–`⌘3` screens · `⌘⇧W` workspace · `⌘⇧J` next on you · `⌘]` side pane · `j k ↵ d t c x` move, open, defer, task, close, tick · `a r o` on a PR · `space r /` on lists · `⌘/` every key here.
