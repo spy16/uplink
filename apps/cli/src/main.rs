@@ -73,9 +73,32 @@ enum Cmd {
         repo: String,
         label: Option<String>,
     },
+    /// The workspace's notes.
+    Note {
+        #[command(subcommand)]
+        cmd: NoteCmd,
+    },
     /// What an agent hook reports: agent, asking or you.
     #[command(hide = true)]
     Turn { slug: String, phase: String },
+}
+
+#[derive(Subcommand)]
+enum NoteCmd {
+    Ls,
+    /// Prints the new note's id and path.
+    New {
+        title: Vec<String>,
+    },
+    /// Appends Markdown to a note.
+    Add {
+        id: String,
+        body: Vec<String>,
+    },
+    /// A note, or one section of it as `id#heading`.
+    Read {
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -161,6 +184,7 @@ fn exec(cli: Cli) -> Result<()> {
             let c = units.checkout(&slug, &repo, label.as_deref())?;
             println!("{}", c.path.display());
         }
+        Cmd::Note { cmd } => note(&host, &name, cmd)?,
         Cmd::Turn { slug, phase } => units.report(&slug, &phase)?,
     }
     Ok(())
@@ -220,6 +244,26 @@ fn show(units: &Units, slug: &str) -> Result<()> {
             c.branch,
             c.path.display()
         );
+    }
+    Ok(())
+}
+
+fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
+    use uplink_notes::api;
+    match cmd {
+        NoteCmd::Ls => {
+            for n in api::list(host, ws)? {
+                println!("{:<32} {}", n.id, n.title);
+            }
+        }
+        NoteCmd::New { title } => {
+            let n = api::create(host, ws, &title.join(" "), "")?;
+            println!("{}\t{}", n.id, n.path.display());
+        }
+        NoteCmd::Add { id, body } => {
+            api::append(host, ws, &id, &body.join(" "))?;
+        }
+        NoteCmd::Read { id } => print!("{}", api::read(host, ws, &id)?),
     }
     Ok(())
 }

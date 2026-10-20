@@ -3,7 +3,9 @@
 //! palette.
 
 pub mod api;
+#[cfg(feature = "ui")]
 mod ui;
 
 pub use api::Control;
+#[cfg(feature = "ui")]
 pub use ui::ControlUi;

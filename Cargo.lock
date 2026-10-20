@@ -6860,6 +6860,7 @@ version = "0.1.0"
 dependencies = [
  "uplink-api",
  "uplink-control",
+ "uplink-notes",
  "uplink-reviews",
  "uplink-schedules",
  "uplink-ui",
@@ -6872,6 +6873,7 @@ dependencies = [
  "anyhow",
  "clap",
  "uplink-api",
+ "uplink-notes",
 ]
 
 [[package]]
@@ -6899,6 +6901,17 @@ dependencies = [
 [[package]]
 name = "uplink-md"
 version = "0.1.0"
+
+[[package]]
+name = "uplink-notes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "gpui-pre",
+ "uplink-api",
+ "uplink-ui",
+]
 
 [[package]]
 name = "uplink-reviews"
