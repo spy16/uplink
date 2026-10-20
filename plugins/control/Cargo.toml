@@ -1,0 +1,15 @@
+[package]
+name = "uplink-control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow = "1"
+gpui = { workspace = true }
+gpui-kit = { workspace = true }
+uplink-api = { path = "../../crates/api" }
+uplink-ui = { path = "../../crates/ui" }
+
+[lints]
+workspace = true

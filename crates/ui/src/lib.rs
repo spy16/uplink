@@ -2,7 +2,7 @@
 //! their agents), and widgets plugins share. Talks to the backend only
 //! through `uplink_api` views and commands.
 
-mod ctx;
+pub mod ctx;
 pub mod list;
 mod palette;
 mod plugin;
