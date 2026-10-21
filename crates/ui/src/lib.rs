@@ -2,6 +2,7 @@
 //! their agents), and widgets plugins share. Talks to the backend only
 //! through `uplink_api` views and commands.
 
+pub mod appearance;
 pub mod ctx;
 pub mod fmt;
 pub mod list;
@@ -13,13 +14,14 @@ mod shell;
 pub mod terminal;
 pub mod theme;
 mod units;
+pub mod widgets;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
-    WindowOptions, actions, point, prelude::*, px, size,
+    WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use uplink_api::Host;
@@ -71,6 +73,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     gpui_kit::component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
     cx.set_global(terminal::palette::Palette::dark());
+    appearance::init(&host.config().appearance, cx);
     let workspace = host.resolve(None).unwrap_or_default();
     cx.set_global(Ctx {
         host,
@@ -105,7 +108,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
             titlebar: Some(TitlebarOptions {
                 title: Some("Uplink".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(18.), px(18.))),
+                traffic_light_position: Some(shell::traffic_lights(cx)),
             }),
             ..Default::default()
         },

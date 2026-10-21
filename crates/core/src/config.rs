@@ -7,7 +7,7 @@
 //! ```
 //!
 //! The workspace layer wins, because the two barely overlap: one holds
-//! secrets and machine paths, the other holds behaviour. Three keys can only
+//! secrets and machine paths, the other holds behaviour. Some keys can only
 //! ever come from the base layer, and a committed file that tries is ignored
 //! with a warning rather than obeyed:
 //!
@@ -15,7 +15,8 @@
 //!   token,
 //! - **`workspace`**, because it is the thing that *locates* the tracked file,
 //! - **`paths`** and **`workspaces`**, because a location is true of a
-//!   machine, not of a repository.
+//!   machine, not of a repository,
+//! - **`appearance`**, because a look is one person's taste.
 //!
 //! A toggle flipped in the UI writes to the base layer too. Flipping a switch
 //! should not produce a commit.
@@ -38,7 +39,7 @@ pub const ENV_ROOT: &str = "UPLINK_WORKSPACE";
 const DEFAULT_TICK_MS: i64 = 30_000;
 const MIN_TICK_MS: i64 = 5_000;
 /// Keys the committed layer may not set.
-const BASE_ONLY: &[&str] = &["workspace", "workspaces", "slack", "paths"];
+const BASE_ONLY: &[&str] = &["workspace", "workspaces", "slack", "paths", "appearance"];
 
 // ===== public types =====
 
@@ -61,6 +62,8 @@ pub struct Config {
     /// Chord bindings, layered over the shipped ones. Kept as a raw table
     /// because its shape is contexts all the way down, not a fixed record.
     pub keys: toml::Table,
+    /// How the app looks; the app reads it, so its shape lives there.
+    pub appearance: toml::Table,
     /// Anything a committed layer tried to set that it may not. Reported, not
     /// obeyed.
     #[serde(skip)]

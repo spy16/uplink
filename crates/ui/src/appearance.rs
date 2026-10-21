@@ -1,0 +1,721 @@
+//! The look: a painted backdrop under a scrim, and panels floating over it.
+//! Every number and colour a view paints with comes from here. The tokens
+//! ship in `assets/appearance/`; the `[appearance]` section of the base config
+//! picks a frame style and a backdrop.
+
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
+    SharedString, Styled, point, px, relative, rgb,
+};
+use serde::{Deserialize, Deserializer};
+
+// ===== constants =====
+
+const BASE: &str = include_str!("../assets/appearance/base.toml");
+const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
+const FRAMES: [(&str, &str); 3] = [
+    (
+        "rounded",
+        include_str!("../assets/appearance/frame-rounded.toml"),
+    ),
+    (
+        "tight",
+        include_str!("../assets/appearance/frame-tight.toml"),
+    ),
+    (
+        "flush",
+        include_str!("../assets/appearance/frame-flush.toml"),
+    ),
+];
+const IMAGES: [(&str, &[u8]); 5] = [
+    (
+        "orbit",
+        include_bytes!("../assets/appearance/backdrops/orbit.jpg"),
+    ),
+    (
+        "horizon",
+        include_bytes!("../assets/appearance/backdrops/horizon.jpg"),
+    ),
+    (
+        "nebula",
+        include_bytes!("../assets/appearance/backdrops/nebula.jpg"),
+    ),
+    (
+        "dusk",
+        include_bytes!("../assets/appearance/backdrops/dusk.jpg"),
+    ),
+    (
+        "aurora",
+        include_bytes!("../assets/appearance/backdrops/aurora.jpg"),
+    ),
+];
+const DEFAULT_FRAME: &str = "tight";
+const FALLBACK_UI: &str = ".SystemUIFont";
+const FALLBACK_MONO: [&str; 2] = ["SF Mono", "Menlo"];
+
+// ===== public types =====
+
+pub struct Appearance {
+    pub frame: Frame,
+    pub base: Base,
+    pub accent: Accent,
+    pub backdrop: ImageSource,
+    pub density: Density,
+    pub scrim_boost: f32,
+    /// The token fonts, or the system's when they are not installed.
+    pub font: SharedString,
+    pub mono: SharedString,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Sidebar,
+    Toolbar,
+    Card,
+    Reading,
+    Terminal,
+    HintBar,
+    Overlay,
+}
+
+/// The backdrop's accent and what the design derives from it.
+#[derive(Debug, Clone, Copy)]
+pub struct Accent {
+    pub accent: Hsla,
+    pub soft: Hsla,
+    pub line: Hsla,
+    pub glow: Hsla,
+    /// Text on an accent fill.
+    pub ink: Hsla,
+}
+
+/// A colour, written `"#RRGGBB"` or `{ color = "#RRGGBB", alpha = .5 }`.
+#[derive(Debug, Clone, Copy)]
+pub struct Color(pub Hsla);
+
+// ----- frame-<id>.toml -----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Frame {
+    pub layout: Layout,
+    pub radius: Radius,
+    pub panel: PanelStyle,
+    pub surface_alpha: SurfaceAlpha,
+    pub scrim: Scrim,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Layout {
+    pub window_inset: f32,
+    pub panel_gap: f32,
+    pub sidebar_width: f32,
+    /// Top, right, bottom, left.
+    pub sidebar_padding: [f32; 4],
+    pub panel_padding_x: f32,
+    pub separator: Separator,
+    pub nav_active: NavActive,
+    pub toolbar_mode: ToolbarMode,
+    pub toolbar_height: f32,
+    pub toolbar_title_layout: TitleLayout,
+    pub toolbar_title_size: f32,
+    pub search_width: f32,
+    pub search_height: f32,
+    pub status_strip_height: f32,
+    pub tab_bar_height: f32,
+    pub tab_style: TabStyle,
+    pub hint_bar_height: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Separator {
+    Gap,
+    Hairline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavActive {
+    Fill,
+    EdgeBar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolbarMode {
+    Floating,
+    Panel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleLayout {
+    Stacked,
+    Inline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabStyle {
+    Pill,
+    Segment,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Radius {
+    pub panel: f32,
+    pub overlay: f32,
+    pub control: f32,
+    pub button: f32,
+    pub chip: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PanelStyle {
+    pub border_width: f32,
+    pub border: Color,
+    pub top_highlight: Color,
+    pub shadow: Shadow,
+    pub hairline: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Shadow {
+    pub offset_y: f32,
+    pub blur: f32,
+    pub color: Hex,
+    pub alpha: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SurfaceAlpha {
+    pub sidebar: f32,
+    pub toolbar: f32,
+    pub card: f32,
+    pub reading: f32,
+    pub terminal: f32,
+    pub hint_bar: f32,
+    pub overlay: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Scrim {
+    pub base_alpha: f32,
+    pub bands: bool,
+    pub band_top: Band,
+    pub band_bottom: Band,
+    pub band_left: Band,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Band {
+    pub alpha: f32,
+    pub length: f32,
+}
+
+// ----- base.toml -----
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Base {
+    pub font: Fonts,
+    #[serde(rename = "type")]
+    pub text_style: TypeScale,
+    pub space: Space,
+    pub icon: Icons,
+    pub text: Text,
+    pub surface: Surfaces,
+    pub fill: Fills,
+    pub status: Statuses,
+    pub lane: Lanes,
+    pub owner_tag: OwnerTags,
+    pub always_mine: AlwaysMine,
+    pub syntax: Syntax,
+    pub accent_derive: AccentDerive,
+    pub keycap: Keycap,
+    pub selection: Selection,
+    pub rows: Rows,
+    pub progress_pips: Pips,
+    pub switch: Switch,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Fonts {
+    pub ui: String,
+    pub mono: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TypeScale {
+    pub display: TextStyle,
+    pub title: TextStyle,
+    pub heading: TextStyle,
+    pub section: TextStyle,
+    pub row_title: TextStyle,
+    pub body: TextStyle,
+    pub meta: TextStyle,
+    pub label: TextStyle,
+    pub mono_meta: TextStyle,
+    pub code: TextStyle,
+    pub terminal: TextStyle,
+    pub prose: TextStyle,
+    pub editor: TextStyle,
+    pub keycap: TextStyle,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct TextStyle {
+    pub size: f32,
+    pub weight: f32,
+    /// A multiple of the size.
+    pub line: Option<f32>,
+    pub line_px: Option<f32>,
+    pub uppercase: bool,
+    /// `mono`, or the UI font when absent.
+    pub family: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Space {
+    pub xs: f32,
+    pub sm: f32,
+    pub md: f32,
+    pub lg: f32,
+    pub xl: f32,
+    pub xxl: f32,
+    pub section: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Icons {
+    pub size: f32,
+    pub size_small: f32,
+    pub tile: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Text {
+    pub primary: Color,
+    pub chrome: Color,
+    pub secondary: Color,
+    pub tertiary: Color,
+    pub disabled: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Surfaces {
+    pub sidebar: Color,
+    pub toolbar: Color,
+    pub card: Color,
+    pub reading: Color,
+    pub terminal: Color,
+    pub hint_bar: Color,
+    pub overlay: Color,
+    pub scrim: Color,
+    pub veil: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Fills {
+    pub raised: Color,
+    pub hover: Color,
+    pub inset_card: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Statuses {
+    pub ok: Status,
+    pub warn: Status,
+    pub danger: Status,
+    pub working: Status,
+    pub owed: Status,
+    pub deferred: Status,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Status {
+    pub color: Color,
+    pub tint_alpha: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Lanes {
+    pub your_turn: Color,
+    pub working: Color,
+    pub owed: Color,
+    pub deferred: Color,
+    pub ready: Color,
+    pub needs_you: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OwnerTags {
+    pub agent: Tag,
+    pub other: Tag,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Tag {
+    pub color: Color,
+    pub tint: Hex,
+    pub tint_alpha: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AlwaysMine {
+    pub background: Color,
+    pub border: Color,
+    pub title: Color,
+    pub text: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Syntax {
+    pub keyword: Color,
+    pub function: Color,
+    pub string: Color,
+    pub number: Color,
+    pub plain: Color,
+    pub line_number: Color,
+    pub md_marker: Color,
+    pub md_code: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccentDerive {
+    pub glow_alpha: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Keycap {
+    pub height: f32,
+    pub min_width: f32,
+    pub padding_x: f32,
+    pub border_width: f32,
+    pub border_bottom_width: f32,
+    pub fill: Color,
+    pub border: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Selection {
+    pub inactive_fill: Color,
+    pub inactive_border: Color,
+    pub show_enter_keycap: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Rows {
+    pub board_comfortable: RowMetric,
+    pub board_compact: RowMetric,
+    pub review: RowMetric,
+    pub review_queued: RowMetric,
+    pub palette_item: RowMetric,
+    pub rule_row: RowMetric,
+    pub nav_item: RowMetric,
+    pub pinned_item: RowMetric,
+    pub job_row: RowMetric,
+    pub note_item: RowMetric,
+    pub task_row: RowMetric,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(default)]
+pub struct RowMetric {
+    pub height: f32,
+    pub padding: f32,
+    pub padding_y: f32,
+    pub tile: f32,
+    pub two_line: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Pips {
+    pub width: f32,
+    pub height: f32,
+    pub gap: f32,
+    pub empty: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Switch {
+    pub width: f32,
+    pub height: f32,
+    pub off: SwitchOff,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SwitchOff {
+    pub track: Hex,
+    pub track_alpha: f32,
+    pub knob: Hex,
+    pub knob_alpha: f32,
+}
+
+/// An opaque `"#RRGGBB"`.
+#[derive(Debug, Clone, Copy)]
+pub struct Hex(pub Hsla);
+
+// ===== public API =====
+
+/// The look in force.
+pub fn get(cx: &App) -> Rc<Appearance> {
+    cx.global::<Current>().0.clone()
+}
+
+/// Builds the look `config` (the `[appearance]` table) asks for. A value it
+/// does not know falls back to the default, with a warning.
+pub fn init(config: &toml::Table, cx: &mut App) {
+    let settings: Settings = toml::Value::Table(config.clone())
+        .try_into()
+        .unwrap_or_else(|e| {
+            eprintln!("uplink: [appearance]: {e}");
+            Settings::default()
+        });
+    let base: Base = toml::from_str(BASE).expect("base.toml");
+    let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
+    let frame = settings.frame.as_deref().unwrap_or(DEFAULT_FRAME);
+    let frame = FRAMES
+        .iter()
+        .find(|(id, _)| *id == frame)
+        .unwrap_or_else(|| {
+            eprintln!("uplink: no frame style {frame:?}; using {DEFAULT_FRAME}");
+            &FRAMES[1]
+        })
+        .1;
+    let frame: Frame = toml::from_str(frame).expect("frame-*.toml");
+    let (backdrop, accent) = backdrop(&settings, &backdrops, &base);
+    let names = cx.text_system().all_font_names();
+    let installed = |name: &str| names.iter().any(|n| n == name);
+    let font = if installed(&base.font.ui) {
+        base.font.ui.clone()
+    } else {
+        FALLBACK_UI.into()
+    };
+    let mono = std::iter::once(base.font.mono.as_str())
+        .chain(FALLBACK_MONO)
+        .find(|f| installed(f))
+        .unwrap_or(FALLBACK_MONO[1])
+        .to_string();
+    cx.set_global(Current(Rc::new(Appearance {
+        frame,
+        base,
+        accent,
+        backdrop,
+        density: settings.density,
+        scrim_boost: settings.scrim_boost,
+        font: font.into(),
+        mono: mono.into(),
+    })));
+}
+
+impl Appearance {
+    /// A surface's colour at the frame's opacity for it.
+    pub fn surface(&self, surface: Surface) -> Hsla {
+        let (s, a) = (&self.base.surface, &self.frame.surface_alpha);
+        let (color, alpha) = match surface {
+            Surface::Sidebar => (s.sidebar, a.sidebar),
+            Surface::Toolbar => (s.toolbar, a.toolbar),
+            Surface::Card => (s.card, a.card),
+            Surface::Reading => (s.reading, a.reading),
+            Surface::Terminal => (s.terminal, a.terminal),
+            Surface::HintBar => (s.hint_bar, a.hint_bar),
+            Surface::Overlay => (s.overlay, a.overlay),
+        };
+        color.0.alpha(alpha)
+    }
+
+    pub fn hairline(&self) -> bool {
+        self.frame.layout.separator == Separator::Hairline
+    }
+
+    /// A panel's drop shadow and its top highlight; none in a hairline frame.
+    pub fn panel_shadow(&self) -> Vec<BoxShadow> {
+        if self.hairline() {
+            return Vec::new();
+        }
+        let p = &self.frame.panel;
+        vec![
+            BoxShadow {
+                color: p.shadow.color.0.alpha(p.shadow.alpha),
+                offset: point(px(0.), px(p.shadow.offset_y)),
+                blur_radius: px(p.shadow.blur),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: p.top_highlight.0,
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ]
+    }
+
+    /// Applies a type style: family, size, weight and line height.
+    pub fn text<E: Styled>(&self, el: E, t: &TextStyle) -> E {
+        let family = if t.family.as_deref() == Some("mono") {
+            self.mono.clone()
+        } else {
+            self.font.clone()
+        };
+        let line: Option<DefiniteLength> = t.line_px.map(|l| px(l).into()).or(t.line.map(relative));
+        let el = el
+            .font_family(family)
+            .text_size(px(t.size))
+            .font_weight(FontWeight(t.weight.max(100.)));
+        match line {
+            Some(l) => el.line_height(l),
+            None => el,
+        }
+    }
+
+    pub fn tint(&self, status: Status) -> Hsla {
+        status.color.0.alpha(status.tint_alpha)
+    }
+}
+
+impl TextStyle {
+    /// `s` as this style shows it.
+    pub fn case(&self, s: &str) -> String {
+        if self.uppercase {
+            s.to_uppercase()
+        } else {
+            s.to_string()
+        }
+    }
+}
+
+impl Color {
+    pub fn alpha(self, alpha: f32) -> Hsla {
+        self.0.alpha(alpha)
+    }
+}
+
+// ===== trait impls =====
+
+impl<'de> Deserialize<'de> for Color {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Hex(Hex),
+            Alpha { color: Hex, alpha: f32 },
+        }
+        Ok(Color(match Raw::deserialize(d)? {
+            Raw::Hex(h) => h.0,
+            Raw::Alpha { color, alpha } => color.0.alpha(alpha),
+        }))
+    }
+}
+
+impl<'de> Deserialize<'de> for Hex {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        hex(&s)
+            .map(Hex)
+            .ok_or_else(|| serde::de::Error::custom(format!("not #RRGGBB: {s}")))
+    }
+}
+
+// ===== private =====
+
+struct Current(Rc<Appearance>);
+
+impl Global for Current {}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Settings {
+    frame: Option<String>,
+    /// An id from backdrops.toml, or a path to an image.
+    backdrop: Option<String>,
+    /// Required with an image of your own.
+    accent: Option<String>,
+    density: Density,
+    scrim_boost: f32,
+}
+
+#[derive(Deserialize)]
+struct Backdrops {
+    default: String,
+    backdrop: Vec<Backdrop>,
+}
+
+#[derive(Deserialize)]
+struct Backdrop {
+    id: String,
+    accent: Hex,
+    ink: Hex,
+    soft_alpha: f32,
+    line_alpha: f32,
+}
+
+/// The image and its accent set: a shipped backdrop by id, or an image file
+/// with the accent from config.
+fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (ImageSource, Accent) {
+    let shipped = |id: &str| all.backdrop.iter().find(|b| b.id == id);
+    let default = shipped(&all.default).expect("default backdrop");
+    let accent = |b: &Backdrop, accent: Hsla| Accent {
+        accent,
+        soft: accent.alpha(b.soft_alpha),
+        line: accent.alpha(b.line_alpha),
+        glow: accent.alpha(base.accent_derive.glow_alpha),
+        ink: b.ink.0,
+    };
+    let embedded = |id: &str| {
+        let bytes = IMAGES.iter().find(|(i, _)| *i == id).map(|(_, b)| *b);
+        image(ImageFormat::Jpeg, bytes.unwrap_or(IMAGES[0].1).to_vec())
+    };
+    let fallback = || (embedded(&default.id), accent(default, default.accent.0));
+    let Some(want) = settings.backdrop.as_deref() else {
+        return fallback();
+    };
+    if let Some(b) = shipped(want) {
+        return (embedded(&b.id), accent(b, b.accent.0));
+    }
+    let path = uplink_api::core::config::expand(Path::new(want));
+    let format = match path.extension().and_then(|e| e.to_str()) {
+        Some("png") => ImageFormat::Png,
+        Some("webp") => ImageFormat::Webp,
+        _ => ImageFormat::Jpeg,
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let color = settings.accent.as_deref().and_then(hex);
+            (
+                image(format, bytes),
+                accent(default, color.unwrap_or(default.accent.0)),
+            )
+        }
+        Err(e) => {
+            eprintln!("uplink: backdrop {}: {e}", path.display());
+            fallback()
+        }
+    }
+}
+
+fn image(format: ImageFormat, bytes: Vec<u8>) -> ImageSource {
+    ImageSource::Image(Arc::new(Image::from_bytes(format, bytes)))
+}
+
+fn hex(s: &str) -> Option<Hsla> {
+    let s = s.strip_prefix('#')?;
+    (s.len() == 6)
+        .then(|| u32::from_str_radix(s, 16).ok())
+        .flatten()
+        .map(|n| rgb(n).into())
+}
