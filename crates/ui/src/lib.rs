@@ -42,6 +42,7 @@ gpui_kit::assets::icon_assets!(
     [
         Clock,
         GitPullRequest,
+        Image,
         Keyboard,
         Lock,
         MessageSquare,
@@ -149,6 +150,15 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         },
     )
     .expect("open window");
+    if let Some(every) = appearance::get(cx).rotate {
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(every).await;
+                cx.update(appearance::next_backdrop);
+            }
+        })
+        .detach();
+    }
     cx.activate(true);
 }
 
