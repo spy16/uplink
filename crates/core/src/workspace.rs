@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use uplink_md::{Actor, Config, Doc};
 
 use crate::checkout::{self, Checkout};
-use crate::config::Github;
+use crate::config::{self, Github};
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
@@ -51,7 +51,6 @@ const SEEN: &str = "seen.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
 const GITIGNORE: &str = ".gitignore";
-const REVIEW_SKILL: &str = "uplink-review";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
 /// are what an agent leaves in a unit's folder, and they carry whatever it
@@ -62,6 +61,7 @@ const IGNORED: &[&str] = &[
     "/.uplink/*.state.json",
     "/.uplink/checkouts/",
     "/.uplink/repos/",
+    "/.uplink/reviews/",
     "/.claude/settings.local.json",
     "*.log",
 ];
@@ -76,6 +76,7 @@ pub struct Workspace {
     agent: Agent,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
+    reviews: config::Reviews,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -95,6 +96,7 @@ impl Workspace {
             config: Config::default(),
             agent: Agent::default(),
             github: Github::default(),
+            reviews: config::Reviews::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
         })
@@ -145,6 +147,11 @@ impl Workspace {
 
     pub fn with_github(mut self, github: Github) -> Self {
         self.github = github;
+        self
+    }
+
+    pub fn with_reviews(mut self, reviews: config::Reviews) -> Self {
+        self.reviews = reviews;
         self
     }
 
@@ -216,6 +223,7 @@ impl Workspace {
                     .collect::<Vec<_>>()
             })
             .collect();
+        keys.extend(self.reviews().into_iter().map(|r| r.key));
         keys.sort();
         keys.dedup();
         let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
@@ -234,88 +242,58 @@ impl Workspace {
 
     // ----- reviews -----
 
-    /// Every review unit not yet closed.
-    pub fn reviews(&self) -> Vec<Unit> {
-        self.units()
-            .into_iter()
-            .filter(|u| u.review().is_some() && u.state() != State::Closed)
-            .collect()
-    }
-
-    /// The review unit for `pr` — a key, a link, or `repo#n` under the org —
-    /// opened and started when there is none. One unit per PR: asking again
-    /// returns the one there is. The flag says whether it is new.
-    pub fn review(&self, pr: &str) -> Result<(Unit, bool)> {
+    /// Hands `pr` — a link, `owner/repo#n`, or `repo#n` under the org — to the
+    /// reviewer: its record, made unless it has one. Returns the key and
+    /// whether it is new. The plugin's tick starts the run.
+    pub fn review(&self, pr: &str) -> Result<(github::Key, bool)> {
         let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
             what: "a PR".into(),
             value: pr.to_string(),
         })?;
-        if let Some(u) = self
-            .reviews()
-            .into_iter()
-            .find(|u| u.review() == Some(key.as_str()))
-        {
-            return Ok((u, false));
+        let internal = self.root.join(INTERNAL);
+        if review::read(&internal, &key).is_some() {
+            return Ok((key, false));
         }
         review::ensure_rules(&self.root)?;
-        let (repo, number) = key.rsplit_once('#').unwrap_or((&key, ""));
-        let url = format!("https://github.com/{repo}/pull/{number}");
-        let brief = format!(
-            "Review [{key}]({url}) with `{REVIEW_SKILL}`. The draft goes in `{}` and the approach in `{}`; the person submits it.\n\n## PRs\n\n- [{key}]({url})",
-            review::DRAFT,
-            review::APPROACH
-        );
-        let front = format!("{}: \"{key}\"\n{}: 1\n", unit::REVIEW, unit::ROUND);
-        let u = self.open_unit(&format!("Review {key}"), &brief, &front)?;
-        self.prompt(&u.slug, &round_prompt(&key, 1))?;
+        let record = review::Record {
+            key: key.clone(),
+            round: 1,
+            ..review::Record::default()
+        };
+        review::write(&internal, &record)?;
         let _ = self.refresh_prs(true);
-        Ok((self.unit(&u.slug)?, true))
+        Ok((key, true))
     }
 
-    /// Records that the person submitted this round's review at `head`.
-    pub fn mark_submitted(&self, slug: &str, head: &str) -> Result<Unit> {
-        let head = head.to_string();
-        self.update(slug, move |d| d.set_front(unit::SUBMITTED, head))
+    /// Every PR under review.
+    pub fn reviews(&self) -> Vec<review::Record> {
+        review::list(&self.root.join(INTERNAL))
     }
 
-    /// Moves each review unit on from what GitHub last said. A merged or
-    /// closed PR closes its unit. New commits past your submitted review,
-    /// with every thread resolved, start the next round — at most
-    /// [`review::MAX_ROUNDS`] in all, then the unit hands the PR to you.
-    /// Returns the units it moved.
-    pub fn review_rounds(&self) -> Result<Vec<String>> {
-        let cache = self.prs();
-        let mut moved = Vec::new();
-        for u in self.reviews() {
-            let Some(key) = u.review() else { continue };
-            let Some(pr) = cache.prs.get(key) else {
-                continue;
-            };
-            if matches!(pr.state.as_str(), "merged" | "closed") {
-                self.close(&u.slug, &format!("PR {}", pr.state))?;
-                moved.push(u.slug.clone());
-                continue;
+    pub fn forget_review(&self, key: &str) {
+        review::delete(&self.root.join(INTERNAL), key);
+    }
+
+    /// Clears a failed run's error, so a run asked for by hand starts clean.
+    pub fn clear_review_failure(&self, key: &str) -> Result<()> {
+        let internal = self.root.join(INTERNAL);
+        match review::read(&internal, key) {
+            Some(mut r) if r.failed.is_some() => {
+                r.failed = None;
+                review::write(&internal, &r)
             }
-            let Some(at) = u.submitted() else { continue };
-            if pr.head.is_empty() || pr.head == at || pr.unresolved > 0 {
-                continue;
-            }
-            let round = u.round() + 1;
-            self.update(&u.slug, move |d| {
-                d.remove_front(unit::SUBMITTED);
-                if round <= review::MAX_ROUNDS {
-                    d.set_front(unit::ROUND, round.to_string());
-                }
-            })?;
-            if round <= review::MAX_ROUNDS {
-                self.prompt(&u.slug, &round_prompt(key, round))?;
-            } else {
-                let task = format!("review the new commits on {key} yourself");
-                self.add_task(&u.slug, Actor::You, &task)?;
-            }
-            moved.push(u.slug.clone());
+            _ => Ok(()),
         }
-        Ok(moved)
+    }
+
+    /// What runs a review round, owned so it can run on its own thread.
+    pub fn reviewer(&self) -> review::Runner {
+        review::Runner {
+            root: self.root.clone(),
+            env: self.space.env.clone(),
+            command: self.agent.command.clone(),
+            cfg: self.reviews.clone(),
+        }
     }
 
     /// Hands each unit's waiting PR events to its agent, if it can take them
@@ -435,10 +413,6 @@ impl Workspace {
     /// A unit whose body starts with `brief` under its title — for a unit uplink
     /// opens on its own, like a review, where it already knows the plan.
     pub fn new_unit_with(&self, title: &str, brief: &str) -> Result<Unit> {
-        self.open_unit(title, brief, "")
-    }
-
-    fn open_unit(&self, title: &str, brief: &str, front: &str) -> Result<Unit> {
         let title = title.trim();
         let base = unit::slugify(title);
         if base.is_empty() {
@@ -453,7 +427,7 @@ impl Workspace {
                 return Err(Error::SlugTaken(base));
             }
         }
-        self.write_unit(&slug, title, brief, front)
+        self.write_unit(&slug, title, brief, "")
     }
 
     /// The only mutation path. Re-reads before applying, so an agent's
@@ -1025,8 +999,7 @@ impl Workspace {
         let candidates: Vec<Unit> = self
             .units()
             .into_iter()
-            // A review unit only watches; its rounds come from `review_rounds`.
-            .filter(|u| u.state() != State::Closed && u.review().is_none() && names(u))
+            .filter(|u| u.state() != State::Closed && names(u))
             .collect();
         candidates
             .iter()
@@ -1099,17 +1072,6 @@ pub fn is_workspace(root: &Path) -> bool {
 /// Enough of a command's output to see what happened, from the end.
 /// What a resumed agent is told. It knows the unit already; it needs to know
 /// time has passed, and why it was put down.
-/// What starts a review round.
-fn round_prompt(key: &str, round: u32) -> String {
-    if round == 1 {
-        format!("Review {key}. Follow `{REVIEW_SKILL}`.")
-    } else {
-        format!(
-            "Round {round}: {key} has new commits since your last review, and every thread is resolved. Review again with `{REVIEW_SKILL}`."
-        )
-    }
-}
-
 fn back_prompt(because: &str) -> String {
     match because.trim() {
         "" => "Back from a deferral. Pick up where you left off.".to_string(),

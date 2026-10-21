@@ -100,14 +100,6 @@ impl<'a> Units<'a> {
         Ok(u.slug)
     }
 
-    /// The review unit for `pr`, opened and started if it has none; returns
-    /// its slug.
-    pub fn review(&self, pr: &str) -> Result<String> {
-        let (u, _) = self.ws.review(pr)?;
-        self.changed();
-        Ok(u.slug)
-    }
-
     pub fn add_task(&self, slug: &str, who: &str, what: &str) -> Result<()> {
         self.ws.add_task(slug, Actor::parse(who), what)?;
         self.changed();

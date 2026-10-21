@@ -1,27 +1,23 @@
-//! One review unit's PR: what it does and how it did against your rules and
-//! the agent's comments on the left; the round and what you can do on the
-//! right.
+//! One PR under review: what it does and the draft's comments on the left;
+//! the round and what you can do on the right.
 
 use std::collections::BTreeSet;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, Hsla,
-    ScrollHandle, SharedString, Task, Window, div, point, prelude::*, px, relative,
+    AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, ScrollHandle, SharedString,
+    Task, Window, div, point, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
 use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
-use uplink_ui::{
-    Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, unit_route, widgets,
-};
+use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Amend, Approve, NextComment, OpenAgent, OpenOnGitHub, PrevComment, Submit, ToggleComment,
+    Again, Amend, Approve, Forget, NextComment, OpenOnGitHub, PrevComment, Submit, ToggleComment,
     list_route,
 };
 use crate::api::{self, PrView, Section};
@@ -29,7 +25,6 @@ use crate::api::{self, PrView, Section};
 // ===== constants =====
 
 const VERDICT_WIDTH: f32 = 300.;
-const RULE_NAME_WIDTH: f32 = 120.;
 /// The comment body and excerpt sit under the path, past the checkbox.
 const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
@@ -77,7 +72,7 @@ impl PrScreen {
         let host = ctx::host(cx);
         match api::pr(&host, &ctx::workspace(cx), &self.key) {
             Ok(pr) => {
-                let draft = |p: &PrView| p.current().map(|r| (r.round, r.reviewed_at.clone()));
+                let draft = |p: &PrView| p.draft.as_ref().map(|d| d.at.clone());
                 if self.pr.as_ref().map(draft) != Some(draft(&pr)) {
                     self.dropped.clear();
                     self.at = None;
@@ -93,8 +88,8 @@ impl PrScreen {
     fn comments(&self) -> &[Comment] {
         self.pr
             .as_ref()
-            .and_then(|p| p.current())
-            .map_or(&[], |r| &r.comments)
+            .and_then(|p| p.draft.as_ref())
+            .map_or(&[], |d| &d.comments)
     }
 
     fn kept(&self) -> Vec<&Comment> {
@@ -188,9 +183,21 @@ impl PrScreen {
         );
     }
 
-    fn open_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(pr) = &self.pr {
-            navigate(unit_route(&pr.slug), window, cx);
+    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = ctx::host(cx);
+        report(
+            api::again(&host, &ctx::workspace(cx), &self.key),
+            window,
+            cx,
+        );
+        self.reload(cx);
+    }
+
+    fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = ctx::host(cx);
+        match api::forget(&host, &ctx::workspace(cx), &self.key) {
+            Ok(()) => navigate(list_route(), window, cx),
+            Err(e) => report(Err(e), window, cx),
         }
     }
 
@@ -212,16 +219,17 @@ impl PrScreen {
                 None => "no checks".into(),
             },
         ];
-        let body: AnyElement = match &pr.approach {
+        let approach = pr.draft.as_ref().map(|d| d.approach.clone());
+        let body: AnyElement = match approach.filter(|t| !t.trim().is_empty()) {
             Some(text) => div()
                 .id("approach")
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(TextView::markdown("approach-md", text.clone()))
+                .child(TextView::markdown("approach-md", text))
                 .into_any_element(),
             None => div()
                 .text_color(a.base.text.secondary.0)
-                .child("The agent has not written it yet.")
+                .child("Not written yet.")
                 .into_any_element(),
         };
         card(cx)
@@ -231,137 +239,13 @@ impl PrScreen {
             .child(body)
     }
 
-    fn render_rules(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
-        let s = &a.base.status;
-        let el = card(cx).child(header(a, "Rules", None, None));
-        if let Some(e) = &pr.unreadable {
-            return el.child(
-                div()
-                    .text_color(s.warn.color.0)
-                    .child(format!("The reviewer's result would not read: {e}")),
-            );
-        }
-        let review = pr.current();
-        if pr.section() == Section::Reviewing {
-            let names: Vec<String> = review
-                .map(|r| r.rules.iter().map(|rule| rule.name.clone()).collect())
-                .unwrap_or_default();
-            let waiting = div().text_color(s.working.color.0).child(reading(pr));
-            if names.is_empty() {
-                return el.child(waiting);
-            }
-            return el.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .children(names.into_iter().map(|name| {
-                        rule_row(
-                            Icon::new(IconName::LoaderCircle).text_color(s.working.color.0),
-                            &name,
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .child(
-                                    div().w(px(120.)).h(px(8.)).rounded_full().bg(a
-                                        .base
-                                        .text
-                                        .chrome
-                                        .alpha(0.07)),
-                                )
-                                .child(div().flex_1())
-                                .child(div().text_color(s.working.color.0).child("reading")),
-                            None,
-                            a,
-                        )
-                    })),
-            );
-        }
-        let Some(r) = review else { return el };
-        if r.rules.iter().all(|rule| rule.ok) {
-            return el.child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .children(r.rules.iter().map(|rule| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(a.base.rows.rule_row.height))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(a.frame.radius.control))
-                            .bg(s.ok.color.alpha(0.08))
-                            .border_1()
-                            .border_color(s.ok.color.alpha(0.16))
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .size(px(14.))
-                                    .text_color(s.ok.color.0),
-                            )
-                            .child(div().truncate().child(rule.name.clone()))
-                    })),
-            );
-        }
-        let passed: Vec<&str> = r
-            .rules
-            .iter()
-            .filter(|rule| rule.ok)
-            .map(|rule| rule.name.as_str())
-            .collect();
-        el.child(div().flex().flex_col().gap(px(4.)).children(
-            r.rules.iter().filter(|rule| !rule.ok).map(|rule| {
-                rule_row(
-                    Icon::new(IconName::X).text_color(s.warn.color.0),
-                    &rule.name,
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(a.base.text.secondary.0)
-                        .child(rule.note.clone()),
-                    Some(s.warn.color.0),
-                    a,
-                )
-            }),
-        ))
-        .when(!passed.is_empty(), |el| {
-            el.child(
-                a.text(div(), &a.base.text_style.meta)
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(12.))
-                    .children(passed.into_iter().map(|name| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .text_color(s.ok.color.0)
-                            .child(Icon::new(IconName::Check).size(px(12.)))
-                            .child(
-                                div()
-                                    .text_color(a.base.text.secondary.0)
-                                    .child(name.to_string()),
-                            )
-                    })),
-            )
-        })
-    }
-
     fn render_comments(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let comments = self.comments().to_vec();
         let n = comments.len();
         let aside = (n > 0).then(|| format!("{n} · {} in your review", n - self.dropped.len()));
         let body: AnyElement = if n == 0 {
             let (icon, message) = if pr.section() == Section::Reviewing {
-                (
-                    IconName::Clock,
-                    "The agent has not written this round's draft yet.",
-                )
+                (IconName::Clock, "No draft yet.")
             } else {
                 (IconName::MessageSquare, "Nothing to comment on.")
             };
@@ -470,41 +354,29 @@ impl PrScreen {
     fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let s = &a.base.status;
         let verdict = Verdict::of(pr);
-        let review = pr.current();
+        let draft = pr.draft.as_ref();
         let (icon, color, title) = match verdict {
             Verdict::Reviewing => (IconName::LoaderCircle, s.working.color.0, "Reviewing"),
-            Verdict::Ready => (IconName::CircleCheck, s.ok.color.0, "Draft: looks good"),
-            Verdict::NeedsYou => (
+            Verdict::Failed => (IconName::CircleX, s.danger.color.0, "The run failed"),
+            Verdict::Clean => (IconName::CircleCheck, s.ok.color.0, "Draft: looks good"),
+            Verdict::Blocking => (
                 IconName::CircleAlert,
                 s.warn.color.0,
                 "Draft: needs changes",
             ),
-            Verdict::Mine => (IconName::Lock, s.warn.color.0, "Yours to review"),
             Verdict::Submitted => (IconName::Clock, a.base.lane.owed.0, "With the author"),
         };
         let reason = match verdict {
             Verdict::Reviewing => reading(pr),
-            Verdict::Ready => "Every rule passed and nothing blocks.".into(),
-            Verdict::Mine => format!(
-                "It touches {}.",
-                review.and_then(|r| r.manual.clone()).unwrap_or_default()
-            ),
-            Verdict::NeedsYou if pr.unreadable.is_some() => "The draft would not read.".into(),
-            Verdict::NeedsYou => {
-                let failed = pr.failed();
-                if failed.is_empty() {
-                    "A comment blocks.".into()
-                } else {
-                    format!(
-                        "{} rule{} failed: {}.",
-                        failed.len(),
-                        if failed.len() == 1 { "" } else { "s" },
-                        failed.join(", ")
-                    )
-                }
-            }
+            Verdict::Failed => pr
+                .failed
+                .as_ref()
+                .map(|f| f.error.clone())
+                .unwrap_or_default(),
+            Verdict::Clean => "Nothing blocks.".into(),
+            Verdict::Blocking => "A comment blocks.".into(),
             Verdict::Submitted if pr.round >= MAX_ROUNDS => {
-                "This was the last round. New commits come to you.".into()
+                "That was the last round. Press R for one more.".into()
             }
             Verdict::Submitted => format!(
                 "Round {} starts when the author pushes and resolves every thread.",
@@ -518,12 +390,12 @@ impl PrScreen {
             Some(other) => (other.to_string(), s.working.color.0),
             None => ("none".to_string(), a.base.text.secondary.0),
         };
-        let reviewed = review.map(|r| {
-            let ago = time::from_rfc3339(&r.reviewed_at).map(fmt::ago);
+        let drafted = draft.map(|d| {
+            let ago = time::from_rfc3339(&d.at).map(fmt::ago);
             format!(
                 "{} · {}",
                 ago.unwrap_or_default(),
-                &r.head[..r.head.len().min(7)]
+                &d.head[..d.head.len().min(7)]
             )
         });
         let diff = div()
@@ -555,14 +427,22 @@ impl PrScreen {
                     format!("{} of {n} kept", n - self.dropped.len())
                 }),
             ),
-            ("Drafted", div().child(reviewed.unwrap_or("not yet".into()))),
+            ("Drafted", div().child(drafted.unwrap_or("not yet".into()))),
+            (
+                "Cost",
+                div().child(if pr.cost_usd > 0. {
+                    format!("${:.2}", pr.cost_usd)
+                } else {
+                    "—".into()
+                }),
+            ),
         ];
         let button =
             |id: &'static str, label: &str, key: &str, primary: bool, cx: &mut Context<Self>| {
                 widgets::button(id, label, key, primary, cx)
             };
-        let submit = |cx: &mut Context<Self>| {
-            button("submit", "Submit review", "S", true, cx)
+        let submit = |primary, cx: &mut Context<Self>| {
+            button("submit", "Submit review", "S", primary, cx)
                 .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx)))
         };
         let approve = |primary, cx: &mut Context<Self>| {
@@ -573,25 +453,32 @@ impl PrScreen {
             button("amend", "Amend draft", "M", false, cx)
                 .on_click(cx.listener(|this, _, w, cx| this.amend(w, cx)))
         };
-        let agent = |cx: &mut Context<Self>| {
-            button("agent", "Open agent", "T", false, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.open_agent(w, cx)))
+        let again = |cx: &mut Context<Self>| {
+            button("again", "Review again", "R", false, cx)
+                .on_click(cx.listener(|this, _, w, cx| this.again(w, cx)))
         };
         let github = |cx: &mut Context<Self>| {
             button("github", "Open on GitHub", "O", false, cx)
                 .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
         };
         let buttons = match verdict {
-            Verdict::Reviewing => vec![agent(cx), github(cx)],
-            Verdict::Ready => vec![approve(true, cx), amend(cx), agent(cx), github(cx)],
-            Verdict::NeedsYou | Verdict::Mine => vec![
-                submit(cx),
-                approve(false, cx),
+            Verdict::Reviewing => vec![github(cx)],
+            Verdict::Failed => vec![again(cx), github(cx)],
+            Verdict::Clean => vec![
+                approve(true, cx),
+                submit(false, cx),
                 amend(cx),
-                agent(cx),
+                again(cx),
                 github(cx),
             ],
-            Verdict::Submitted => vec![github(cx), agent(cx), approve(false, cx)],
+            Verdict::Blocking => vec![
+                submit(true, cx),
+                approve(false, cx),
+                amend(cx),
+                again(cx),
+                github(cx),
+            ],
+            Verdict::Submitted => vec![github(cx), again(cx), approve(false, cx)],
         };
         let hairline = a.frame.panel.hairline.0;
         widgets::panel(Surface::Card, cx)
@@ -677,7 +564,7 @@ impl Screen for PrScreen {
     }
 
     fn live(&self, _: &App) -> bool {
-        self.pr.as_ref().is_some_and(|p| p.live)
+        self.pr.as_ref().is_some_and(|p| p.running.is_some())
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -687,7 +574,8 @@ impl Screen for PrScreen {
             Hint::new("M", "Amend"),
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
-            Hint::new("T", "Agent"),
+            Hint::new("R", "Again"),
+            Hint::new("X", "Stop watching"),
             Hint::new("O", "GitHub"),
         ]
     }
@@ -711,7 +599,8 @@ impl Render for PrScreen {
             .on_action(cx.listener(|this, _: &Submit, w, cx| this.submit(w, cx)))
             .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
             .on_action(cx.listener(|this, _: &Amend, w, cx| this.amend(w, cx)))
-            .on_action(cx.listener(|this, _: &OpenAgent, w, cx| this.open_agent(w, cx)))
+            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
+            .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
@@ -725,14 +614,10 @@ impl Render for PrScreen {
                     .child(self.error.clone().unwrap_or_default()),
             );
         };
-        let manual = pr.current().and_then(|r| r.manual.clone());
-        let mut left = Vec::new();
-        if let Some(m) = manual {
-            left.push(banner(&m, &a, cx));
-        }
-        left.push(self.render_approach(&pr, &a, cx));
-        left.push(self.render_rules(&pr, &a, cx));
-        left.push(self.render_comments(&pr, &a, cx));
+        let left = vec![
+            self.render_approach(&pr, &a, cx),
+            self.render_comments(&pr, &a, cx),
+        ];
         root.child(widgets::stack(left, cx).flex_1().min_w_0())
             .child(self.render_verdict(&pr, &a, cx))
     }
@@ -743,30 +628,30 @@ impl Render for PrScreen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Reviewing,
-    Ready,
-    NeedsYou,
-    Mine,
+    Failed,
+    Clean,
+    Blocking,
     Submitted,
 }
 
 impl Verdict {
     fn of(pr: &PrView) -> Self {
-        match (pr.section(), pr.current()) {
+        match (pr.section(), &pr.draft) {
+            (Section::Reviewing, _) if pr.running.is_none() && pr.failed.is_some() => Self::Failed,
             (Section::Reviewing, _) => Self::Reviewing,
             (Section::Submitted, _) => Self::Submitted,
-            (Section::Draft, Some(r)) if r.manual.is_some() => Self::Mine,
-            (Section::Draft, Some(r)) if r.passed() => Self::Ready,
-            (Section::Draft, _) => Self::NeedsYou,
+            (Section::Draft, Some(d)) if d.blocking() => Self::Blocking,
+            (Section::Draft, _) => Self::Clean,
         }
     }
 }
 
 /// What a round still being drafted is waiting on.
 fn reading(pr: &PrView) -> String {
-    match (pr.live, pr.round) {
-        (false, _) => "The agent stopped before it wrote a draft. Open it with T.".into(),
-        (true, 1) => "The agent is reading the PR.".into(),
-        (true, n) => format!("Round {n}: the agent is reading the new commits."),
+    match (pr.running, pr.round) {
+        (None, _) => "The next tick starts the run.".into(),
+        (Some(_), 1) => "The agent is reading the PR.".into(),
+        (Some(_), n) => format!("Round {n}: the agent is reading the new commits."),
     }
 }
 
@@ -803,67 +688,6 @@ fn header(a: &Appearance, label: &str, tag: Option<Div>, aside: Option<String>) 
                 .text_color(a.base.text.secondary.0)
                 .child(s)
         }))
-}
-
-fn rule_row(icon: Icon, name: &str, rest: Div, tint: Option<Hsla>, a: &Appearance) -> Div {
-    div()
-        .h(px(a.base.rows.rule_row.height))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .rounded(px(a.frame.radius.control))
-        .when_some(tint, |el, t| {
-            el.bg(t.alpha(0.08)).border_1().border_color(t.alpha(0.18))
-        })
-        .child(div().w(px(20.)).child(icon.size(px(16.))))
-        .child(
-            div()
-                .w(px(RULE_NAME_WIDTH))
-                .flex_shrink_0()
-                .truncate()
-                .font_weight(FontWeight::MEDIUM)
-                .child(name.to_string()),
-        )
-        .child(rest)
-}
-
-/// The PR touches something you always review yourself.
-fn banner(what: &str, a: &Appearance, cx: &App) -> Div {
-    let m = &a.base.always_mine;
-    div()
-        .flex_shrink_0()
-        .py(px(14.))
-        .px(px(18.))
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .rounded(px(a.frame.radius.panel))
-        .bg(m.background.0)
-        .border_1()
-        .border_color(m.border.0)
-        .child(widgets::tile(
-            IconName::Lock,
-            a.base.status.warn.color.0,
-            38.,
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(m.title.0)
-                        .child(format!("Always mine · {what}")),
-                )
-                .child(div().text_size(px(12.5)).text_color(m.text.0).child(
-                    "You review this kind of change yourself, so it never counts as ready.",
-                )),
-        )
 }
 
 /// The lines around a comment, numbered, its own line marked.

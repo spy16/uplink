@@ -31,7 +31,7 @@ use crate::{Error, Result, store, time};
 pub const DEFAULT_POLL_SECS: u64 = 300;
 /// Bumped when the cache's shape changes: a cache from another version is
 /// read as nothing seen yet, so an upgrade cannot replay old activity.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// Timeline items per PR per refresh. More than this between two polls is
 /// summarised from what fits.
 const TIMELINE: u32 = 50;
@@ -76,6 +76,17 @@ pub struct Pr {
     /// Review threads not yet resolved.
     #[serde(default)]
     pub unresolved: u32,
+    /// Your latest submitted review.
+    #[serde(default)]
+    pub mine: Option<Mine>,
+}
+
+/// A review you submitted: its state and the commit it was made at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mine {
+    /// `APPROVED` · `CHANGES_REQUESTED` · `COMMENTED` · `DISMISSED`.
+    pub state: String,
+    pub commit: String,
 }
 
 /// A line comment in a submitted review.
@@ -198,7 +209,7 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
     }
     let viewer = login(env)?;
     let base = previous.baseline(&viewer);
-    let body = graphql(&query(keys, base), env)?;
+    let body = graphql(&query(keys, base, &viewer), env)?;
     // GitHub answers a rejected query, a rate limit or a bad token with only
     // `errors`. Taking that as "no PRs" would forget every cursor.
     if body["data"].is_null() {
@@ -319,7 +330,7 @@ fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
     })
 }
 
-fn query(keys: &[Key], base: Option<&Cache>) -> String {
+fn query(keys: &[Key], base: Option<&Cache>, viewer: &str) -> String {
     let mut q = String::from("query {");
     for (i, k) in keys.iter().enumerate() {
         let Some((owner, name, number)) = split(k) else {
@@ -340,6 +351,8 @@ fn query(keys: &[Key], base: Option<&Cache>) -> String {
             " p{i}: repository(owner: {owner:?}, name: {name:?}) {{ pullRequest(number: {number}) \
              {{ state isDraft title reviewDecision url updatedAt headRefOid additions deletions \
              author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved }} }} \
+             mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
+             {{ nodes {{ state commit {{ oid }} }} }} \
              commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{timeline} }} }}"
         ));
     }
@@ -388,6 +401,12 @@ fn read_pr(
             .flatten()
             .filter(|t| t["isResolved"].as_bool() == Some(false))
             .count() as u32,
+        mine: node["mine"]["nodes"][0]["state"]
+            .as_str()
+            .map(|state| Mine {
+                state: state.into(),
+                commit: str_of(&node["mine"]["nodes"][0]["commit"]["oid"]),
+            }),
     };
     let Some(old) = old else {
         pr.cursor = str_of(&node["updatedAt"]);
