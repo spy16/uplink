@@ -83,7 +83,7 @@ impl<'a> Units<'a> {
                     dirty: c.dirty,
                 })
                 .collect(),
-            body: u.body().to_string(),
+            brief: u.brief().trim().to_string(),
             activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
             turn,
         })

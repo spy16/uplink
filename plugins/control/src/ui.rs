@@ -1,12 +1,13 @@
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use gpui_kit::component::IconName;
+use uplink_ui::appearance::{self, Surface};
 use uplink_ui::terminal::Terminal;
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
-    theme,
+    widgets,
 };
 
 use crate::api::{self, ID};
@@ -127,20 +128,18 @@ impl Focusable for ControlScreen {
 }
 
 impl Render for ControlScreen {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        widgets::panel(Surface::Terminal, cx)
             .track_focus(&self.focus_handle)
             .size_full()
-            .p(px(12.))
+            .overflow_hidden()
+            .py(px(14.))
+            .px(px(18.))
             .child(match &self.terminal {
-                Some(t) => div()
-                    .size_full()
-                    .rounded(px(8.))
-                    .overflow_hidden()
-                    .child(t.clone())
-                    .into_any_element(),
+                Some(t) => t.clone().into_any_element(),
                 None => div()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(a.base.text.secondary.0)
                     .child(self.error.clone().unwrap_or_default())
                     .into_any_element(),
             })
