@@ -11,12 +11,14 @@ use gpui::{
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::TextView;
 use uplink_api::Host;
-use uplink_ui::{ctx, report};
+use uplink_ui::{appearance, ctx, report};
 
 use crate::api;
 
 const SAVE_AFTER: Duration = Duration::from_millis(600);
-const MEASURE: f32 = 780.;
+/// The column widths of the rendered note and of its Markdown.
+const PROSE: f32 = 620.;
+const SOURCE: f32 = 660.;
 
 actions!(notes, [Save]);
 
@@ -32,7 +34,7 @@ pub struct Doc {
     pub conflict: bool,
     pub preview: bool,
     save: Task<()>,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 impl Doc {
@@ -55,6 +57,8 @@ impl Doc {
                 this.schedule_save(window, cx);
             }
         });
+        // The caret moving changes the footer.
+        let caret = cx.observe(&editor, |_, _, cx| cx.notify());
         Self {
             id,
             host,
@@ -65,7 +69,7 @@ impl Doc {
             conflict: false,
             preview: false,
             save: Task::ready(()),
-            _sub: sub,
+            _subs: [sub, caret],
         }
     }
 
@@ -155,29 +159,74 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.preview {
-            div()
-                .id("note-preview")
-                .size_full()
-                .overflow_y_scroll()
-                .child(TextView::markdown("note-md", self.text.clone()))
-                .into_any_element()
-        } else {
-            Editor::new(&self.editor)
-                .h_full()
-                .appearance(false)
-                .bordered(false)
-                .into_any_element()
-        };
-        div()
+        let a = appearance::get(cx);
+        let root = div()
             .key_context("NoteEditor")
             .size_full()
             .flex()
-            .justify_center()
-            .px(px(24.))
-            .pt(px(16.))
-            .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .child(div().w_full().max_w(px(MEASURE)).h_full().child(body))
+            .flex_col()
+            .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)));
+        if self.preview {
+            return root.child(
+                div()
+                    .id("note-preview")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pt(px(44.))
+                    .pb(px(32.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        a.text(div(), &a.base.text_style.prose)
+                            .w_full()
+                            .max_w(px(PROSE))
+                            .px(px(24.))
+                            .child(TextView::markdown("note-md", self.text.clone())),
+                    ),
+            );
+        }
+        let at = self.editor.read(cx).cursor_position();
+        let words = self.text.split_whitespace().count();
+        let editor = &a.base.text_style.editor;
+        root.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .pt(px(24.))
+                .flex()
+                .justify_center()
+                .child(
+                    div().w_full().max_w(px(SOURCE)).px(px(24.)).h_full().child(
+                        Editor::new(&self.editor)
+                            .h_full()
+                            .appearance(false)
+                            .bordered(false)
+                            .font_family(a.mono.clone())
+                            .text_size(px(editor.size))
+                            .line_height(px(editor.line_px.unwrap_or(27.))),
+                    ),
+                ),
+        )
+        .child(
+            a.text(div(), &a.base.text_style.mono_meta)
+                .h(px(34.))
+                .flex_shrink_0()
+                .px(px(18.))
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(a.frame.panel.hairline.0)
+                .text_color(a.base.text.tertiary.0)
+                .child(format!(
+                    "Ln {}, Col {} · {words} word{}",
+                    at.line + 1,
+                    at.character + 1,
+                    if words == 1 { "" } else { "s" }
+                ))
+                .child(div().flex_1())
+                .child("markdown"),
+        )
     }
 }
 
