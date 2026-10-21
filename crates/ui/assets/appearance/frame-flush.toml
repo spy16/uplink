@@ -1,0 +1,58 @@
+# Uplink frame style: FLUSH
+# Docked, edge-to-edge panels with square corners, split by 1px hairlines (IDE-like).
+# The art shows only *through* panels, so surfaces are a little more translucent.
+# Every frame-*.toml has exactly the same keys. Units are logical px (points).
+
+[meta]
+id = "flush"
+label = "Flush"
+description = "Docked square panels split by hairlines. Densest; no gaps."
+
+[layout]
+window_inset = 0
+panel_gap = 0
+sidebar_width = 236
+sidebar_padding = [12, 0, 10, 0]   # nav rows run full width; inner rows pad 16 on the left
+panel_padding_x = 16
+separator = "hairline"
+nav_active = "edge_bar"
+toolbar_mode = "panel"
+toolbar_height = 52
+toolbar_title_layout = "inline"
+toolbar_title_size = 16
+search_width = 280
+search_height = 32
+status_strip_height = 44
+tab_bar_height = 40
+tab_style = "segment"
+hint_bar_height = 34
+
+[radius]
+panel = 0
+overlay = 8                  # floating overlays keep a small radius so they read as floating
+control = 0
+button = 6                   # buttons and the search field stay slightly rounded (pressable)
+chip = 4
+
+[panel]
+border_width = 0
+border = { color = "#FFFFFF", alpha = 0.0 }
+top_highlight = { color = "#FFFFFF", alpha = 0.0 }
+shadow = { offset_y = 0, blur = 0, color = "#000000", alpha = 0.0 }
+hairline = { color = "#FFFFFF", alpha = 0.08 }
+
+[surface_alpha]
+sidebar = 0.82
+toolbar = 0.50
+card = 0.80
+reading = 0.90
+terminal = 0.86
+hint_bar = 0.90
+overlay = 0.97
+
+[scrim]
+base_alpha = 0.10
+bands = false
+band_top = { alpha = 0.62, length = 150 }
+band_bottom = { alpha = 0.66, length = 160 }
+band_left = { alpha = 0.52, length = 380 }
