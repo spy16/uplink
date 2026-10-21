@@ -191,3 +191,28 @@ pub fn pill(text: impl Into<SharedString>, color: Hsla, tint: Hsla, cx: &App) ->
         .text_color(color)
         .child(text.into())
 }
+
+/// An on/off switch: the accent when on.
+pub fn switch(on: bool, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    let s = &a.base.switch;
+    let knob = s.height - 4.;
+    div()
+        .w(px(s.width))
+        .h(px(s.height))
+        .flex_shrink_0()
+        .p(px(2.))
+        .flex()
+        .rounded_full()
+        .when(on, |el| el.justify_end())
+        .bg(if on {
+            a.accent.accent
+        } else {
+            s.off.track.0.alpha(s.off.track_alpha)
+        })
+        .child(div().size(px(knob)).rounded_full().bg(if on {
+            a.accent.ink
+        } else {
+            s.off.knob.0.alpha(s.off.knob_alpha)
+        }))
+}
