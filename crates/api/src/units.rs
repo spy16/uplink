@@ -200,12 +200,18 @@ impl<'a> Units<'a> {
         let u = &e.unit;
         let turn = turn(u, e.turn == uplink_core::Turn::Agent);
         let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
-        let context = match &turn {
-            Turn::Agent => self.activity(u).unwrap_or_else(|| "Working".to_string()),
-            Turn::Asking => "Asking".to_string(),
-            Turn::Waiting(name) => format!("Waiting on {name}"),
-            Turn::Deferred => u.because().unwrap_or("Deferred").to_string(),
-            Turn::You | Turn::Done => next.unwrap_or_else(|| "No open tasks".to_string()),
+        let (context, detail) = match &turn {
+            Turn::Agent => (
+                self.activity(u).unwrap_or_else(|| "Working".to_string()),
+                next,
+            ),
+            Turn::Asking => ("Asking".to_string(), next),
+            Turn::Waiting(name) => (format!("Waiting on {name}"), next),
+            Turn::Deferred => (u.because().unwrap_or("Deferred").to_string(), next),
+            Turn::You | Turn::Done => (
+                next.unwrap_or_else(|| "No open tasks".to_string()),
+                self.activity(u),
+            ),
         };
         let (done, total) = u.progress();
         Row {
@@ -213,6 +219,7 @@ impl<'a> Units<'a> {
             lane: lane(e.lane),
             title: u.title().to_string(),
             context,
+            detail,
             who: match &turn {
                 Turn::Agent | Turn::Asking => "agent".to_string(),
                 Turn::Waiting(name) => name.clone(),
