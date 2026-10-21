@@ -2,10 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::px;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Task,
-    Window, div, prelude::*, relative,
+    Window, div, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -15,6 +14,9 @@ use super::{AddTask, Close, Defer, Open, Start, Surface, commands, unit_route};
 use crate::appearance::{self, Density};
 use crate::list::{List, Row, Section};
 use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
+
+/// Above and below a card's lines.
+const CARD_PADDING_Y: f32 = 12.;
 
 pub struct BoardScreen {
     list: Entity<List<BoardRow>>,
@@ -27,7 +29,8 @@ struct BoardRow(ApiRow);
 
 impl BoardScreen {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let list = cx.new(List::new);
+        let cards = appearance::get(cx).density == Density::Comfortable;
+        let list = cx.new(|cx| List::new(cx).cards(cards));
         let events = ctx::subscribe(cx, |this, event, cx| {
             if ctx::concerns(event, cx) {
                 this.reload(cx);
@@ -186,19 +189,12 @@ impl Row for BoardRow {
     fn render(&self, selected: bool, _: &mut Window, cx: &mut App) -> AnyElement {
         let a = appearance::get(cx);
         let r = &self.0;
-        let compact = a.density == Density::Compact;
-        let metric = if compact {
-            a.base.rows.board_compact
-        } else {
-            a.base.rows.board_comfortable
-        };
         let types = &a.base.text_style;
         let text = &a.base.text;
-        let deferred = r.lane == Lane::Deferred;
         let title = a
             .text(div(), &types.row_title)
-            .when(compact, |el| el.text_size(px(13.5)).max_w(relative(0.64)))
-            .text_color(if deferred {
+            .min_w_0()
+            .text_color(if r.lane == Lane::Deferred {
                 text.primary.alpha(0.74)
             } else {
                 text.primary.0
@@ -215,46 +211,80 @@ impl Row for BoardRow {
             })
             .truncate()
             .child(r.context.clone());
-        let words = if compact {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(title)
-                .child(context)
-        } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(title)
-                .child(context)
-        };
-        div()
-            .h(px(metric.height))
-            .py(px(metric.padding_y))
-            .px(px(10.))
+        let age = a
+            .text(div(), &types.mono_meta)
+            .w(px(70.))
+            .flex_shrink_0()
             .flex()
             .items_center()
+            .justify_end()
+            .gap(px(6.))
+            .text_color(text.tertiary.0)
+            .when(selected, |el| el.child(enter_keycap(cx)))
+            .children(r.since.map(fmt::ago));
+        let progress = div()
+            .w(px(84.))
+            .flex_shrink_0()
+            .children(r.progress.map(|(d, t)| progress(d, t, cx)));
+        if a.density == Density::Compact {
+            let m = a.base.rows.board_compact;
+            return div()
+                .h(px(m.height))
+                .py(px(m.padding_y))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(tile(r, m.tile, selected, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(title.text_size(px(13.5)).max_w(relative(0.64)))
+                        .child(context),
+                )
+                .child(div().w(px(160.)).child(who(&r.who, cx)))
+                .child(progress)
+                .child(age)
+                .into_any_element();
+        }
+        let m = a.base.rows.board_comfortable;
+        div()
+            .py(px(CARD_PADDING_Y))
+            .px(px(14.))
+            .flex()
+            .items_start()
             .gap(px(12.))
-            .child(tile(r, metric.tile, selected, cx))
-            .child(words.flex_1().min_w_0())
-            .child(div().w(px(160.)).child(who(&r.who, cx)))
+            .child(tile(r, m.tile, selected, cx))
             .child(
                 div()
-                    .w(px(84.))
-                    .children(r.progress.map(|(d, t)| progress(d, t, cx))),
-            )
-            .child(
-                a.text(div(), &types.mono_meta)
-                    .w(px(70.))
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(6.))
-                    .text_color(text.tertiary.0)
-                    .when(selected, |el| el.child(enter_keycap(cx)))
-                    .children(r.since.map(fmt::ago)),
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .h(px(m.tile))
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(title.text_size(px(15.5)).flex_1())
+                            .child(who(&r.who, cx))
+                            .child(progress)
+                            .child(age),
+                    )
+                    .child(context.text_size(px(13.5)))
+                    .children(r.detail.clone().map(|d| {
+                        a.text(div(), &types.meta)
+                            .min_w_0()
+                            .truncate()
+                            .text_color(text.tertiary.0)
+                            .child(d)
+                    })),
             )
             .into_any_element()
     }

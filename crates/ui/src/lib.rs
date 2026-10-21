@@ -20,12 +20,11 @@ use std::sync::Arc;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
-    WindowOptions, actions, prelude::*, size,
+    WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use uplink_api::Host;
 
-pub use appearance::px;
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, UiPlugin};
 pub use prompt::prompt;
@@ -94,14 +93,12 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         background: a.base.surface.terminal.0,
         cursor: a.accent.accent.alpha(0.7),
         font_family: a.mono.clone(),
-        font_size: term.size * appearance::scale(),
+        font_size: term.size,
         line_height: term.line_px.map_or(1.4, |l| l / term.size),
         ..terminal::palette::Palette::dark()
     });
     let kit = Theme::global_mut(cx);
     kit.font_family = a.font.clone();
-    kit.font_size *= appearance::scale();
-    kit.mono_font_size *= appearance::scale();
     kit.mono_font_family = a.mono.clone();
     kit.caret = a.accent.accent;
     kit.selection = a.accent.accent.alpha(0.3);
@@ -135,7 +132,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         MenuItem::action("Quit Uplink", Quit),
     ])]);
 
-    let bounds = Bounds::centered(None, size(gpui::px(1320.), gpui::px(860.)), cx);
+    let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

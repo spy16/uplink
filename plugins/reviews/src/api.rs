@@ -129,6 +129,7 @@ impl Plugin for Reviews {
             },
             title: format!("{} {} waiting on your review", prs.len(), plural(prs.len())),
             context: format!("{ready} ready · {needs} need you · {pending} pre-reviewing"),
+            detail: None,
             who: String::new(),
             progress: None,
             since: None,
