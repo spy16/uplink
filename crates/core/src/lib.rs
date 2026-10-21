@@ -23,6 +23,7 @@ pub mod github;
 pub mod keymap;
 pub mod note;
 pub mod queue;
+pub mod review;
 pub mod schedule;
 pub mod session;
 pub mod skills;

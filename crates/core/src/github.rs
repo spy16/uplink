@@ -16,7 +16,9 @@
 //! agent's own reply.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::Path;
+use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 
@@ -73,13 +75,30 @@ pub struct Pr {
 }
 
 /// A PR someone asked you to review.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requested {
     pub key: Key,
     pub title: String,
     pub url: String,
     pub author: String,
     pub updated: String,
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub additions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+}
+
+/// A line comment in a submitted review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LineComment {
+    pub path: String,
+    /// In the new file.
+    pub line: u32,
+    pub body: String,
 }
 
 /// The cache: every PR last fetched, and when the fetch ran.
@@ -230,48 +249,55 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
     Ok((next, events))
 }
 
-/// Submits a review on the PR at `url` as the logged-in account: an
-/// approval, or a request for changes with `body`.
-pub fn submit(url: &str, approve: bool, body: &str, env: &Env) -> Result<()> {
-    let verdict = if approve {
-        "--approve"
-    } else {
-        "--request-changes"
-    };
-    let mut cmd = spawn::command("gh", env);
-    cmd.args(["pr", "review", url, verdict]);
-    if !body.is_empty() {
-        cmd.args(["--body", body]);
+/// Submits a review on `key` as the logged-in account, pinned to `head`: an
+/// approval, or a request for changes, with `body` and `comments` on lines.
+pub fn submit(
+    key: &str,
+    head: &str,
+    approve: bool,
+    body: &str,
+    comments: &[LineComment],
+    env: &Env,
+) -> Result<()> {
+    let (owner, name, number) = split(key).ok_or_else(|| Error::Invalid {
+        what: "a PR".into(),
+        value: key.to_string(),
+    })?;
+    let comments: Vec<serde_json::Value> = comments
+        .iter()
+        .map(|c| serde_json::json!({"path": c.path, "line": c.line, "side": "RIGHT", "body": c.body}))
+        .collect();
+    let review = serde_json::json!({
+        "commit_id": head,
+        "event": if approve { "APPROVE" } else { "REQUEST_CHANGES" },
+        "body": body,
+        "comments": comments,
+    });
+    let mut child = spawn::command("gh", env)
+        .args(["api", "-X", "POST", "--input", "-"])
+        .arg(format!("repos/{owner}/{name}/pulls/{number}/reviews"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Invalid {
+            what: "gh".into(),
+            value: e.to_string(),
+        })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(review.to_string().as_bytes());
     }
-    let out = cmd.output().map_err(|e| Error::Invalid {
+    let out = child.wait_with_output().map_err(|e| Error::Invalid {
         what: "gh".into(),
         value: e.to_string(),
     })?;
     if !out.status.success() {
         return Err(Error::Invalid {
-            what: "gh pr review".into(),
+            what: "gh api reviews".into(),
             value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
     }
     Ok(())
-}
-
-/// The PR's diff, as `gh pr diff` prints it.
-pub fn diff(url: &str, env: &Env) -> Result<String> {
-    let out = spawn::command("gh", env)
-        .args(["pr", "diff", url, "--color", "never"])
-        .output()
-        .map_err(|e| Error::Invalid {
-            what: "gh".into(),
-            value: e.to_string(),
-        })?;
-    if !out.status.success() {
-        return Err(Error::Invalid {
-            what: "gh pr diff".into(),
-            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        });
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 // ===== private =====
@@ -313,8 +339,8 @@ fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
 fn query(keys: &[Key], base: Option<&Cache>) -> String {
     let mut q = format!(
         "query {{ requested: search(query: {REQUESTED_QUERY:?}, type: ISSUE, first: {REQUESTED_MAX}) \
-         {{ nodes {{ ... on PullRequest {{ number title url updatedAt author {{ login }} \
-         repository {{ nameWithOwner }} }} }} }}"
+         {{ nodes {{ ... on PullRequest {{ number title url updatedAt body headRefOid additions deletions \
+         author {{ login }} repository {{ nameWithOwner }} }} }} }}"
     );
     for (i, k) in keys.iter().enumerate() {
         let Some((owner, name, number)) = split(k) else {
@@ -459,6 +485,10 @@ fn requested(nodes: &serde_json::Value) -> Vec<Requested> {
                 url: str_of(&n["url"]),
                 author: str_of(&n["author"]["login"]),
                 updated: str_of(&n["updatedAt"]),
+                head: str_of(&n["headRefOid"]),
+                body: str_of(&n["body"]),
+                additions: n["additions"].as_u64().unwrap_or_default() as u32,
+                deletions: n["deletions"].as_u64().unwrap_or_default() as u32,
             })
         })
         .collect()
