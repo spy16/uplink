@@ -18,8 +18,8 @@ use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Forget, NextComment, OpenOnGitHub, PrevComment, Submit, ToggleComment,
-    list_route,
+    Again, Amend, Approve, Forget, NextComment, OpenOnGitHub, PrevComment, ShowActivity,
+    ShowComments, ShowSummary, Submit, ToggleComment, list_route,
 };
 use crate::api::{self, PrView, Section};
 
@@ -29,8 +29,6 @@ const VERDICT_WIDTH: f32 = 300.;
 /// The comment body and excerpt sit under the path, past the checkbox.
 const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
-/// The summary panel's share of the left column, at most.
-const SUMMARY_SHARE: f32 = 0.45;
 /// How often the page redraws while a run is going: its steps are in memory,
 /// so nothing on disk changes to tell it.
 const POLL: Duration = Duration::from_secs(1);
@@ -47,6 +45,7 @@ pub struct PrScreen {
     dropped: BTreeSet<usize>,
     scroll: ScrollHandle,
     activity: ScrollHandle,
+    tab: Tab,
     polling: bool,
     focus_handle: FocusHandle,
     _events: Task<()>,
@@ -67,6 +66,7 @@ impl PrScreen {
             dropped: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             activity: ScrollHandle::new(),
+            tab: Tab::Summary,
             polling: false,
             focus_handle: cx.focus_handle(),
             _events: events,
@@ -87,6 +87,12 @@ impl PrScreen {
                 }
                 if self.pr.as_ref().map(|p| p.steps.len()) != Some(pr.steps.len()) {
                     self.activity.scroll_to_bottom();
+                }
+                let was = self.pr.as_ref().is_some_and(|p| p.running.is_some());
+                match (was, pr.running.is_some()) {
+                    (false, true) => self.tab = Tab::Activity,
+                    (true, false) => self.tab = Tab::Summary,
+                    _ => {}
                 }
                 if pr.running.is_some() {
                     self.poll(cx);
@@ -159,7 +165,13 @@ impl PrScreen {
             None => 0,
         };
         self.at = Some(at);
+        self.tab = Tab::Comments;
         self.scroll.scroll_to_item(at);
+        cx.notify();
+    }
+
+    fn show(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
         cx.notify();
     }
 
@@ -248,7 +260,7 @@ impl PrScreen {
         cx.open_url(&url);
     }
 
-    fn render_summary(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
+    fn render_summary(&self, pr: &PrView, a: &Appearance, cx: &App) -> (String, AnyElement) {
         let facts = [
             pr.size(),
             match pr.checks.as_deref() {
@@ -256,53 +268,50 @@ impl PrScreen {
                 None => "no checks".into(),
             },
         ];
-        let overview = pr.draft.as_ref().map(|d| d.overview.clone());
-        let body: AnyElement = match overview.filter(|t| !t.trim().is_empty()) {
-            Some(text) => div()
-                .id("overview")
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(TextView::markdown("overview-md", text))
-                .into_any_element(),
-            None => div()
-                .text_color(a.base.text.secondary.0)
-                .child("Not written yet.")
-                .into_any_element(),
+        let Some(draft) = pr.draft.as_ref().filter(|d| !d.overview.trim().is_empty()) else {
+            let body = empty(IconName::FileText, "Not written yet.", a, cx);
+            return (facts.join(" · "), body);
         };
-        let kinds = pr.draft.as_ref().map(|d| {
-            div()
-                .flex()
-                .gap(px(6.))
-                .children(d.kinds.iter().map(|k| badge(k, a, cx)))
-        });
-        card(cx)
-            .flex_shrink(1.)
-            .max_h(relative(SUMMARY_SHARE))
-            .child(header(a, "Summary", kinds, Some(facts.join(" · "))))
-            .child(body)
+        let body = div()
+            .id("overview")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when(!draft.kinds.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .gap(px(6.))
+                        .children(draft.kinds.iter().map(|k| badge(k, a, cx))),
+                )
+            })
+            .child(TextView::markdown("overview-md", draft.overview.clone()))
+            .into_any_element();
+        (facts.join(" · "), body)
     }
 
-    fn render_comments(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
+    fn render_comments(
+        &self,
+        pr: &PrView,
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> (String, AnyElement) {
         let comments = self.comments().to_vec();
         let n = comments.len();
-        let aside = (n > 0).then(|| format!("{n} · {} in your review", n - self.dropped.len()));
+        let aside = if n > 0 {
+            format!("{} of {n} in your review", n - self.dropped.len())
+        } else {
+            String::new()
+        };
         let body: AnyElement = if n == 0 {
-            let (icon, message) = if pr.section() == Section::Reviewing {
-                (IconName::Clock, "No draft yet.")
+            if pr.section() == Section::Reviewing {
+                empty(IconName::Clock, "No draft yet.", a, cx)
             } else {
-                (IconName::MessageSquare, "Nothing to comment on.")
-            };
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(10.))
-                .text_color(a.base.text.secondary.0)
-                .child(widgets::tile(icon, a.base.text.secondary.0, 36., cx))
-                .child(message)
-                .into_any_element()
+                empty(IconName::MessageSquare, "Nothing to comment on.", a, cx)
+            }
         } else {
             div()
                 .id("comments")
@@ -321,11 +330,7 @@ impl PrScreen {
                 )
                 .into_any_element()
         };
-        card(cx)
-            .flex_1()
-            .min_h_0()
-            .child(header(a, "Comments", None, aside))
-            .child(body)
+        (aside, body)
     }
 
     fn render_comment(
@@ -395,7 +400,7 @@ impl PrScreen {
     }
 
     /// What the run has done so far, newest last.
-    fn render_activity(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
+    fn render_activity(&self, pr: &PrView, a: &Appearance) -> (String, AnyElement) {
         let s = &a.base.status;
         let n = pr.steps.len();
         let took = pr.running.unwrap_or_default().as_secs();
@@ -440,28 +445,103 @@ impl PrScreen {
                 })
                 .child(div().flex_1().min_w_0().truncate().child(step.what.clone()))
         });
+        let body = div()
+            .id("activity")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.activity)
+            .flex()
+            .flex_col()
+            .when(n == 0, |el| {
+                el.child(
+                    div()
+                        .text_color(a.base.text.secondary.0)
+                        .child("Starting the agent…"),
+                )
+            })
+            .children(rows)
+            .into_any_element();
+        (aside, body)
+    }
+
+    /// Summary, comments and, while a run goes, its activity: one at a time.
+    fn render_tabs(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
+        let n = self.comments().len();
+        let mut tabs = vec![
+            (Tab::Summary, "Summary".to_string()),
+            (
+                Tab::Comments,
+                if n > 0 {
+                    format!("Comments {n}")
+                } else {
+                    "Comments".into()
+                },
+            ),
+        ];
+        if pr.running.is_some() {
+            tabs.push((Tab::Activity, "Activity".into()));
+        }
+        let tab = if self.tab == Tab::Activity && pr.running.is_none() {
+            Tab::Summary
+        } else {
+            self.tab
+        };
+        let (aside, body) = match tab {
+            Tab::Summary => self.render_summary(pr, a, cx),
+            Tab::Comments => self.render_comments(pr, a, cx),
+            Tab::Activity => self.render_activity(pr, a),
+        };
+        let bar = a
+            .text(div(), &a.base.text_style.meta)
+            .p(px(3.))
+            .flex()
+            .rounded(px(a.frame.radius.button))
+            .bg(a.base.surface.terminal.alpha(0.5))
+            .text_color(a.base.text.secondary.0)
+            .children(tabs.into_iter().enumerate().map(|(i, (t, label))| {
+                div()
+                    .id(("tab", i))
+                    .h(px(26.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(a.frame.radius.chip))
+                    .cursor_pointer()
+                    .when(t == tab, |el| {
+                        el.bg(a.base.fill.raised.0)
+                            .text_color(a.base.text.primary.0)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab = t;
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .child(
+                        div()
+                            .text_color(a.base.text.tertiary.0)
+                            .child((i + 1).to_string()),
+                    )
+            }));
         card(cx)
             .flex_1()
             .min_h_0()
-            .child(header(a, "Activity", None, Some(aside)))
             .child(
                 div()
-                    .id("activity")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.activity)
                     .flex()
-                    .flex_col()
-                    .when(n == 0, |el| {
-                        el.child(
-                            div()
-                                .text_color(a.base.text.secondary.0)
-                                .child("Starting the agent…"),
-                        )
-                    })
-                    .children(rows),
+                    .items_center()
+                    .gap(px(8.))
+                    .child(bar)
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(a.base.text.secondary.0)
+                            .child(aside),
+                    ),
             )
+            .child(body)
     }
 
     fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
@@ -685,6 +765,7 @@ impl Screen for PrScreen {
             Hint::new("S", "Submit"),
             Hint::new("A", "Approve"),
             Hint::new("M", "Amend"),
+            Hint::new("1 2 3", "Tabs"),
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
             Hint::new("R", "Again"),
@@ -717,7 +798,10 @@ impl Render for PrScreen {
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &ToggleComment, _, cx| this.toggle(cx)));
+            .on_action(cx.listener(|this, _: &ToggleComment, _, cx| this.toggle(cx)))
+            .on_action(cx.listener(|this, _: &ShowSummary, _, cx| this.show(Tab::Summary, cx)))
+            .on_action(cx.listener(|this, _: &ShowComments, _, cx| this.show(Tab::Comments, cx)))
+            .on_action(cx.listener(|this, _: &ShowActivity, _, cx| this.show(Tab::Activity, cx)));
         let Some(pr) = self.pr.clone() else {
             return root.child(
                 widgets::panel(Surface::Card, cx)
@@ -727,18 +811,19 @@ impl Render for PrScreen {
                     .child(self.error.clone().unwrap_or_default()),
             );
         };
-        let below = if pr.running.is_some() {
-            self.render_activity(&pr, &a, cx)
-        } else {
-            self.render_comments(&pr, &a, cx)
-        };
-        let left = vec![self.render_summary(&pr, &a, cx), below];
-        root.child(widgets::stack(left, cx).flex_1().min_w_0())
+        root.child(self.render_tabs(&pr, &a, cx).flex_1().min_w_0())
             .child(self.render_verdict(&pr, &a, cx))
     }
 }
 
 // ===== private =====
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Summary,
+    Comments,
+    Activity,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
@@ -782,27 +867,19 @@ fn card(cx: &App) -> Div {
         .gap(px(10.))
 }
 
-/// A panel's label with an optional tag, and what it says about itself on
-/// the right.
-fn header(a: &Appearance, label: &str, tag: Option<Div>, aside: Option<String>) -> Div {
-    let l = &a.base.text_style.label;
+/// A tab with nothing to show yet.
+fn empty(icon: IconName, message: &'static str, a: &Appearance, cx: &App) -> AnyElement {
     div()
+        .flex_1()
         .flex()
+        .flex_col()
         .items_center()
-        .gap(px(8.))
-        .child(
-            a.text(div(), l)
-                .text_color(a.base.text.tertiary.0)
-                .child(l.case(label)),
-        )
-        .children(tag)
-        .child(div().flex_1())
-        .children(aside.map(|s| {
-            div()
-                .text_size(px(12.))
-                .text_color(a.base.text.secondary.0)
-                .child(s)
-        }))
+        .justify_center()
+        .gap(px(10.))
+        .text_color(a.base.text.secondary.0)
+        .child(widgets::tile(icon, a.base.text.secondary.0, 36., cx))
+        .child(message)
+        .into_any_element()
 }
 
 /// A kind of change, coloured by what it asks of a reviewer.

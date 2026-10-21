@@ -23,6 +23,9 @@ actions!(
         NextComment,
         PrevComment,
         ToggleComment,
+        ShowSummary,
+        ShowComments,
+        ShowActivity,
     ]
 );
 
@@ -128,6 +131,9 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("x", Forget, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
             KeyBinding::new("space", ToggleComment, pr),
+            KeyBinding::new("1", ShowSummary, pr),
+            KeyBinding::new("2", ShowComments, pr),
+            KeyBinding::new("3", ShowActivity, pr),
             KeyBinding::new("j", NextComment, pr),
             KeyBinding::new("k", PrevComment, pr),
             KeyBinding::new("down", NextComment, pr),

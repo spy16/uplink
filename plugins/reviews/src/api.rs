@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use uplink_api::core::Workspace;
 use uplink_api::core::github::{self, LineComment, Mine, Pr};
 use uplink_api::core::review::{self, Ask, Draft, Failed, MAX_ROUNDS, Step};
-use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
+use uplink_api::{Event, Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
@@ -184,8 +184,8 @@ pub fn hand(host: &Host, ws: &str, pr: &str) -> Result<(String, bool)> {
 pub fn review(host: &Host, ws: &str, pr: &str) -> Result<String> {
     let w = host.core(ws)?;
     let (key, new) = w.review(pr)?;
-    if new {
-        start(w, &key, Ask::Review);
+    if new && start(w, &key, Ask::Review) {
+        started(host, ws);
     }
     Ok(key)
 }
@@ -249,8 +249,19 @@ fn run(host: &Host, ws: &str, key: &str, ask: Ask) -> Result<()> {
         bail!("{} is already being reviewed", short(key));
     }
     w.clear_review_failure(key)?;
-    start(w, key, ask);
+    if start(w, key, ask) {
+        started(host, ws);
+    }
     Ok(())
+}
+
+/// Tells the screens a run began: it lives in memory, so no file changes to
+/// say so.
+fn started(host: &Host, ws: &str) {
+    host.publish(Event::Plugin {
+        workspace: ws.to_string(),
+        plugin: ID,
+    });
 }
 
 /// Runs `ask` on its own thread unless a run for `key` is going. Returns
