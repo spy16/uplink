@@ -12,7 +12,6 @@ mod prompt;
 mod screen;
 mod shell;
 pub mod terminal;
-pub mod theme;
 mod units;
 pub mod widgets;
 
@@ -87,9 +86,17 @@ pub fn run(host: Arc<Host>, plugins: impl FnOnce() -> Vec<Rc<dyn UiPlugin>> + 's
 fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     gpui_kit::component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
-    cx.set_global(terminal::palette::Palette::dark());
     appearance::init(&host.config().appearance, cx);
     let a = appearance::get(cx);
+    let term = &a.base.text_style.terminal;
+    cx.set_global(terminal::palette::Palette {
+        background: a.base.surface.terminal.0,
+        cursor: a.accent.accent.alpha(0.7),
+        font_family: a.mono.clone(),
+        font_size: term.size,
+        line_height: term.line_px.map_or(1.4, |l| l / term.size),
+        ..terminal::palette::Palette::dark()
+    });
     let kit = Theme::global_mut(cx);
     kit.font_family = a.font.clone();
     kit.mono_font_family = a.mono.clone();

@@ -219,7 +219,6 @@ impl Render for Terminal {
         div()
             .id("terminal")
             .size_full()
-            .bg(palette.background)
             .key_context("Terminal")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
