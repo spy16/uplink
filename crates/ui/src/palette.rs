@@ -14,14 +14,12 @@ use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets
 
 actions!(palette, [Up, Down]);
 
-const WIDTH: f32 = 600.;
-/// From the window's top: it hangs just under the edge.
-const TOP: f32 = 8.;
-/// Kept clear under the palette, so it never reaches the window's bottom.
-const BOTTOM: f32 = 48.;
-/// About fifteen commands; more scroll.
-const MAX_HEIGHT: f32 = 480.;
-const ITEM_HEIGHT: f32 = 26.;
+const WIDTH: f32 = 680.;
+/// Kept clear above and below it in a short window.
+const MARGIN: f32 = 48.;
+/// Its height, fixed so it stays put while the list narrows.
+const HEIGHT: f32 = 520.;
+const ITEM_HEIGHT: f32 = 34.;
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -131,7 +129,7 @@ fn matches(query: &str, text: &str) -> bool {
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
-        let tallest = (window.viewport_size().height - px(TOP + BOTTOM)).min(px(MAX_HEIGHT));
+        let height = (window.viewport_size().height - px(2. * MARGIN)).min(px(HEIGHT));
         let types = &a.base.text_style;
         let mut rows = Vec::new();
         for (i, c) in self.shown.iter().enumerate() {
@@ -152,7 +150,7 @@ impl Render for Palette {
                 }
                 (None, Some(lane)) => Some(
                     a.text(div(), &types.meta)
-                        .text_size(px(11.5))
+                        .text_size(px(13.))
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -171,7 +169,7 @@ impl Render for Palette {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .text_size(px(13.))
+                    .text_size(px(15.))
                     .rounded(px(a.frame.radius.chip))
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -181,7 +179,7 @@ impl Render for Palette {
                         el.bg(a.accent.soft).border_color(a.accent.line)
                     })
                     .when_some(c.icon, |el, icon| {
-                        el.child(Icon::new(icon).size(px(a.base.icon.size_small)).text_color(
+                        el.child(Icon::new(icon).size(px(a.base.icon.size)).text_color(
                             if selected {
                                 a.accent.accent
                             } else {
@@ -215,26 +213,25 @@ impl Render for Palette {
             .size_full()
             .flex()
             .justify_center()
-            .items_start()
-            .pt(px(TOP))
+            .items_center()
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .child(
                 widgets::panel(Surface::Overlay, cx)
                     .rounded(px(a.frame.radius.button.max(6.)))
                     .w(px(WIDTH))
-                    .max_h(tallest)
+                    .h(height)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .child(
                         div().p(px(6.)).child(
                             div()
-                                .h(px(30.))
+                                .h(px(38.))
                                 .px(px(8.))
                                 .flex()
                                 .items_center()
-                                .text_size(px(13.5))
+                                .text_size(px(16.))
                                 .rounded(px(a.frame.radius.chip))
                                 .bg(a.base.surface.terminal.alpha(0.8))
                                 .border_1()
