@@ -107,59 +107,38 @@ impl Plugin for Reviews {
         asked || delivered
     }
 
+    /// One row for every PR waiting on you, so a long queue does not crowd
+    /// the board.
     fn rows(&self, ws: &Workspace) -> Vec<Row> {
         let prs = views(ws);
+        if prs.is_empty() {
+            return Vec::new();
+        }
         let count = |s| prs.iter().filter(|p| p.section() == s).count();
-        let row = |id: String, lane, kind, title: String, context: String, key: String| Row {
-            id: format!("{ID}:{id}"),
-            lane,
-            title,
-            context,
+        let (ready, needs, pending) = (
+            count(Section::Ready),
+            count(Section::NeedsYou),
+            count(Section::PreReviewing),
+        );
+        vec![Row {
+            id: format!("{ID}:summary"),
+            lane: if ready + needs > 0 {
+                Lane::YourTurn
+            } else {
+                Lane::Working
+            },
+            title: format!("{} {} waiting on your review", prs.len(), plural(prs.len())),
+            context: format!("{ready} ready · {needs} need you · {pending} pre-reviewing"),
             who: String::new(),
             progress: None,
             since: None,
             asking: false,
-            kind,
-            target: Target::Plugin { plugin: ID, key },
-        };
-        let mut out: Vec<Row> = prs
-            .iter()
-            .filter(|p| p.section() == Section::NeedsYou)
-            .map(|p| Row {
-                who: p.author.clone(),
-                ..row(
-                    p.key.clone(),
-                    Lane::YourTurn,
-                    Kind::Pr,
-                    format!("{} · {}", short(&p.key), p.title),
-                    needs(p),
-                    format!("pr/{}", p.key),
-                )
-            })
-            .collect();
-        let ready = count(Section::Ready);
-        if ready > 0 {
-            out.push(row(
-                "ready".into(),
-                Lane::YourTurn,
-                Kind::Ready,
-                format!("{ready} {} ready to approve", plural(ready)),
-                "every rule passed".into(),
-                "list".into(),
-            ));
-        }
-        let pending = count(Section::PreReviewing);
-        if pending > 0 {
-            out.push(row(
-                "pre-reviewing".into(),
-                Lane::Working,
-                Kind::Pr,
-                format!("Pre-reviewing {pending} {}", plural(pending)),
-                "the reviewer is checking them against your rules".into(),
-                "list".into(),
-            ));
-        }
-        out
+            kind: Kind::Pr,
+            target: Target::Plugin {
+                plugin: ID,
+                key: "list".into(),
+            },
+        }]
     }
 }
 
@@ -221,29 +200,6 @@ pub fn reviewer_slug() -> &'static str {
 pub fn reviewer_live(host: &Host, ws: &str) -> bool {
     host.core(ws)
         .is_ok_and(|w| w.unit(REVIEWER).is_ok_and(|u| w.live(&u)))
-}
-
-/// What a needs-you PR is waiting on you for.
-pub fn needs(p: &PrView) -> String {
-    if p.unreadable.is_some() {
-        return "result unreadable".into();
-    }
-    let Some(r) = &p.review else {
-        return String::new();
-    };
-    let mut parts = Vec::new();
-    if let Some(m) = &r.manual {
-        parts.push(format!("always mine: {m}"));
-    }
-    let failed = p.failed();
-    if !failed.is_empty() {
-        parts.push(format!("✗ {}", failed.join(", ")));
-    }
-    if !r.comments.is_empty() {
-        let n = r.comments.len();
-        parts.push(format!("{n} comment{}", if n == 1 { "" } else { "s" }));
-    }
-    parts.join(" · ")
 }
 
 /// `api#1253` for `acme/api#1253`.
