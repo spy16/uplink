@@ -69,6 +69,21 @@ impl UiPlugin for ControlUi {
         ]
     }
 
+    fn fallback(&self, text: &str, _: &App) -> Vec<Command> {
+        let text = text.to_string();
+        vec![
+            Command::new(
+                "Control",
+                format!("Send “{text}”"),
+                move |window, cx| {
+                    let host = ctx::host(cx);
+                    report(api::tell(&host, &ctx::workspace(cx), &text), window, cx);
+                },
+            )
+            .icon(gpui_kit::assets::IconName::SquarePen),
+        ]
+    }
+
     fn bindings(&self) -> Vec<KeyBinding> {
         vec![KeyBinding::new("cmd-0", OpenControl, None)]
     }

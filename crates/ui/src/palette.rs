@@ -88,6 +88,15 @@ impl Palette {
             .partition(|c| label(c).contains(query.trim()));
         near.extend(far);
         self.shown = near.into_iter().cloned().collect();
+        let text = self.input.read(cx).value().trim().to_string();
+        if self.shown.is_empty() && !text.is_empty() {
+            let plugins = cx.global::<Plugins>().clone();
+            self.shown = plugins
+                .0
+                .iter()
+                .flat_map(|p| p.fallback(&text, cx))
+                .collect();
+        }
         self.selected = 0;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
