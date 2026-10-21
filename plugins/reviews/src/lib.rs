@@ -1,6 +1,6 @@
-//! Reviews: PRs waiting on your review, pre-reviewed by the reviewer agent
-//! (the pinned `reviews` unit), and feedback on the PRs your units own
-//! handed to their agents.
+//! Reviews: PRs you hand over, each drafted by one headless agent run per
+//! round for you to submit; and feedback on the PRs your units own handed to
+//! their agents.
 
 pub mod api;
 #[cfg(feature = "ui")]

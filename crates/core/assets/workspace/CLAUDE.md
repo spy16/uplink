@@ -4,7 +4,7 @@ You are one of the agents in an uplink workspace.
 
 - A **unit** is one piece of committed work: `units/<slug>/README.md`, one agent session. If your working directory is `units/<slug>/`, that unit is yours and `<slug>` is its name.
 - **Control** is the agent in the workspace root, with no unit. It takes whatever the person says before they decide where it belongs.
-- A **pinned** unit stands: it is never closed, and is on the person's board only when it asks for them. `reviews` is the one uplink makes.
+- A **pinned** unit stands: it is never closed, and is on the person's board only when it asks for them.
 - **Notes** (`notes/**/*.md`) are durable thinking. You organise them; the person never does.
 
 ## The one rule
@@ -67,8 +67,7 @@ uplink close <slug> -m <what happened>    # stops the agent, moves the unit to c
 uplink send <slug> <text…>                # hand another unit's agent something
 uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
 uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
-uplink prs [--refresh]                    # what GitHub says about every PR
-uplink review [<owner/repo#n>…]           # hand the reviews unit PRs, or every waiting one
+uplink review <PR link|owner/repo#n>      # hand a PR to the reviewer; the app runs it
 uplink slack reply <channel> <thread> <text…>   # answer a [slack · …] message
 uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
 ```
@@ -80,7 +79,6 @@ uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
 | open or update a PR | `uplink-pr` |
 | act on a `[github · …]` message | `uplink-pr-feedback` |
 | review someone else's PR | `uplink-review` |
-| work as the `reviews` unit | `uplink-reviewer` |
 | keep a finding | `uplink-note` |
 | sort out something said to control | `uplink-triage` |
 

@@ -200,10 +200,11 @@ fn another_tools_units_folder_is_not_a_workspace() {
 fn a_pinned_unit_is_on_you_only_when_it_asks() {
     let root = scratch("pinned");
     let ws = Workspace::create(&root).unwrap();
-    let u = ws.reviewer().unwrap();
-    assert_eq!(u.slug, uplink_core::workspace::REVIEWER);
+    let u = ws.new_unit("Standing").unwrap();
+    let u = ws
+        .update(&u.slug, |d| d.set_front(uplink_core::unit::PINNED, "true"))
+        .unwrap();
     assert!(u.pinned());
-    assert_eq!(ws.reviewer().unwrap().file(), u.file(), "made once");
 
     let q = ws.queue(|_| false);
     assert!(q.on_you.is_empty());

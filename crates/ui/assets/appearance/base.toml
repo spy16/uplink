@@ -136,7 +136,6 @@ field = "1.5px accent border + 4px accent.soft outer ring"
 board_comfortable = { height = 44, padding_y = 7, tile = 28, two_line = true }
 board_compact     = { height = 30, padding_y = 3, tile = 22, two_line = false }   # context inline after title
 review            = { height = 48, padding_y = 6 }     # title + meta line
-review_queued     = { height = 30, padding_y = 3 }     # one line
 palette_item      = { height = 36 }
 rule_row          = { height = 34 }
 nav_item          = { height = 34 }

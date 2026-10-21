@@ -9,7 +9,7 @@ Decide, act, and say in one line what you did.
 
 | It is… | Do |
 | --- | --- |
-| a question about the work | Answer it from `uplink ls`, `uplink show <slug>`, `uplink prs`, the notes. No unit. |
+| a question about the work | Answer it from `uplink ls`, `uplink show <slug>`, the notes. No unit. |
 | about an existing unit | `uplink send <slug> <what they said, in their words>` — the unit's agent owns it. |
 | new work | `uplink new <title>` (it prints the slug), write the brief and first tasks into its README, then `uplink send <slug> <the ask>` to start its agent. |
 | a thought, not work | `uplink note new <title>` + `uplink note add <id> <body>`, or append to the note it belongs in. |
