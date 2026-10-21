@@ -2,6 +2,7 @@
 //! the round and what you can do on the right.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, ScrollHandle, SharedString,
@@ -30,6 +31,9 @@ const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
 /// The approach panel's share of the left column, at most.
 const APPROACH_SHARE: f32 = 0.45;
+/// How often the page redraws while a run is going: its steps are in memory,
+/// so nothing on disk changes to tell it.
+const POLL: Duration = Duration::from_secs(1);
 
 // ===== public types =====
 
@@ -42,6 +46,8 @@ pub struct PrScreen {
     /// Comments left out of your review, by index.
     dropped: BTreeSet<usize>,
     scroll: ScrollHandle,
+    activity: ScrollHandle,
+    polling: bool,
     focus_handle: FocusHandle,
     _events: Task<()>,
 }
@@ -60,6 +66,8 @@ impl PrScreen {
             at: None,
             dropped: BTreeSet::new(),
             scroll: ScrollHandle::new(),
+            activity: ScrollHandle::new(),
+            polling: false,
             focus_handle: cx.focus_handle(),
             _events: events,
         };
@@ -77,12 +85,41 @@ impl PrScreen {
                     self.dropped.clear();
                     self.at = None;
                 }
+                if self.pr.as_ref().map(|p| p.steps.len()) != Some(pr.steps.len()) {
+                    self.activity.scroll_to_bottom();
+                }
+                if pr.running.is_some() {
+                    self.poll(cx);
+                }
                 self.pr = Some(pr);
                 self.error = None;
             }
             Err(e) => self.error = Some(format!("{e:#}").into()),
         }
         cx.notify();
+    }
+
+    /// Reloads every [`POLL`] until the run ends.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let going = this.update(cx, |this, cx| {
+                    this.reload(cx);
+                    let going = this.pr.as_ref().is_some_and(|p| p.running.is_some());
+                    this.polling = going;
+                    going
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn comments(&self) -> &[Comment] {
@@ -351,6 +388,76 @@ impl PrScreen {
             .into_any_element()
     }
 
+    /// What the run has done so far, newest last.
+    fn render_activity(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
+        let s = &a.base.status;
+        let n = pr.steps.len();
+        let took = pr.running.unwrap_or_default().as_secs();
+        let aside = format!(
+            "{n} step{} · {}:{:02}",
+            if n == 1 { "" } else { "s" },
+            took / 60,
+            took % 60
+        );
+        let rows = pr.steps.iter().enumerate().map(|(i, step)| {
+            let last = i + 1 == n;
+            div()
+                .flex_shrink_0()
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_color(if last {
+                    a.base.text.primary.0
+                } else {
+                    a.base.text.secondary.0
+                })
+                .child(div().w(px(16.)).flex().justify_center().child(if last {
+                    gpui_kit::component::Icon::new(IconName::LoaderCircle)
+                        .size(px(14.))
+                        .text_color(s.working.color.0)
+                        .into_any_element()
+                } else {
+                    div()
+                        .size(px(5.))
+                        .rounded_full()
+                        .bg(a.base.text.tertiary.0)
+                        .into_any_element()
+                }))
+                .when(!step.tool.is_empty(), |el| {
+                    el.child(
+                        a.text(div(), &a.base.text_style.mono_meta)
+                            .flex_shrink_0()
+                            .text_color(a.base.text.tertiary.0)
+                            .child(step.tool.clone()),
+                    )
+                })
+                .child(div().flex_1().min_w_0().truncate().child(step.what.clone()))
+        });
+        card(cx)
+            .flex_1()
+            .min_h_0()
+            .child(header(a, "Activity", None, Some(aside)))
+            .child(
+                div()
+                    .id("activity")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.activity)
+                    .flex()
+                    .flex_col()
+                    .when(n == 0, |el| {
+                        el.child(
+                            div()
+                                .text_color(a.base.text.secondary.0)
+                                .child("Starting the agent…"),
+                        )
+                    })
+                    .children(rows),
+            )
+    }
+
     fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let s = &a.base.status;
         let verdict = Verdict::of(pr);
@@ -614,10 +721,12 @@ impl Render for PrScreen {
                     .child(self.error.clone().unwrap_or_default()),
             );
         };
-        let left = vec![
-            self.render_approach(&pr, &a, cx),
-            self.render_comments(&pr, &a, cx),
-        ];
+        let below = if pr.running.is_some() {
+            self.render_activity(&pr, &a, cx)
+        } else {
+            self.render_comments(&pr, &a, cx)
+        };
+        let left = vec![self.render_approach(&pr, &a, cx), below];
         root.child(widgets::stack(left, cx).flex_1().min_w_0())
             .child(self.render_verdict(&pr, &a, cx))
     }
@@ -650,7 +759,7 @@ impl Verdict {
 fn reading(pr: &PrView) -> String {
     match (pr.running, pr.round) {
         (None, _) => "The next tick starts the run.".into(),
-        (Some(_), 1) => "The agent is reading the PR.".into(),
+        (Some(_), 1) => "The agent is reading the PR. Its steps show on the left.".into(),
         (Some(_), n) => format!("Round {n}: the agent is reading the new commits."),
     }
 }

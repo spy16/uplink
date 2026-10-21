@@ -9,8 +9,10 @@
 //! What you submitted is GitHub's to say ([`crate::github::Pr::mine`]), so
 //! the record never tracks it.
 
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,7 @@ const SKILL: &str = "uplink-review";
 const DEFAULT_BUDGET_USD: f64 = 2.0;
 /// `--max-budget-usd` bounds tokens, not a hung call.
 const TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// How often a run's timeout is checked while its stream is quiet.
 const POLL: Duration = Duration::from_millis(500);
 /// Read-only `gh`. `gh api` cannot be held to GET by a pattern; the skill
 /// forbids writes.
@@ -126,6 +129,14 @@ pub struct Runner {
     /// The agent's command; its interactive flags do not apply.
     pub command: String,
     pub cfg: config::Reviews,
+}
+
+/// One thing the agent did, as its stream reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The tool, or empty for something it said.
+    pub tool: String,
+    pub what: String,
 }
 
 /// What one run returned.
@@ -232,18 +243,21 @@ pub fn prompt(record: &Record, pr: Option<&Pr>, ask: &Ask) -> String {
 }
 
 /// One headless agent run in `root`: reads the PR with `gh`, returns its
-/// draft on stdout, keeps no conversation. Blocks until it ends.
+/// draft, keeps no conversation. Blocks until it ends, handing each step to
+/// `on_step` as it happens.
 pub fn run(
     root: &Path,
     env: &Env,
     command: &str,
     cfg: &config::Reviews,
     prompt: &str,
+    mut on_step: impl FnMut(Step),
 ) -> std::result::Result<Outcome, String> {
     let budget = cfg.budget_usd.unwrap_or(DEFAULT_BUDGET_USD).to_string();
     let mut cmd = spawn::command(command, env);
     cmd.current_dir(root)
-        .args(["-p", "--output-format", "json", "--no-session-persistence"])
+        .args(["-p", "--output-format", "stream-json", "--verbose"])
+        .arg("--no-session-persistence")
         .args(["--json-schema", SCHEMA])
         .args(["--permission-prompts", "none"])
         .args(["--max-budget-usd", &budget])
@@ -260,33 +274,57 @@ pub fn run(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{command}: {e}"))?;
+    let (tx, lines) = mpsc::channel();
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut stderr = child.stderr.take().ok_or("no stderr")?;
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
     let started = Instant::now();
+    let mut result = None;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > TIMEOUT => {
+        match lines.recv_timeout(POLL) {
+            Ok(line) => {
+                if line.contains(r#""type":"result""#) {
+                    result = Some(line);
+                } else {
+                    steps(&line).into_iter().for_each(&mut on_step);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if started.elapsed() > TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("stopped after {} minutes", TIMEOUT.as_secs() / 60));
             }
-            Ok(None) => std::thread::sleep(POLL),
-            Err(e) => return Err(e.to_string()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    parse(&out.stdout).map_err(|e| {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        match stderr.trim() {
-            "" => e,
-            s => format!("{e}: {s}"),
-        }
-    })
+    let _ = child.wait();
+    let stderr = errors.join().unwrap_or_default();
+    let result = result.ok_or_else(|| match stderr.trim() {
+        "" => "no result from the agent".to_string(),
+        s => s.to_string(),
+    })?;
+    parse(result.as_bytes())
 }
 
-/// The draft in a `--output-format json` result.
-pub fn parse(stdout: &[u8]) -> std::result::Result<Outcome, String> {
+/// The draft in a run's final `result` event.
+pub fn parse(result: &[u8]) -> std::result::Result<Outcome, String> {
     let v: serde_json::Value =
-        serde_json::from_slice(stdout).map_err(|_| "no result from the agent".to_string())?;
+        serde_json::from_slice(result).map_err(|_| "no result from the agent".to_string())?;
     if v["is_error"].as_bool() == Some(true) || v["structured_output"].is_null() {
         let why = v["result"]
             .as_str()
@@ -304,18 +342,72 @@ pub fn parse(stdout: &[u8]) -> std::result::Result<Outcome, String> {
     })
 }
 
+/// The steps in one line of the agent's stream: each tool it calls, named by
+/// its own description where it gave one, and each thing it says.
+pub fn steps(line: &str) -> Vec<Step> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Vec::new();
+    };
+    if v["type"] != "assistant" {
+        return Vec::new();
+    }
+    let first_line = |s: &str| s.trim().lines().next().unwrap_or_default().to_string();
+    v["message"]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| match c["type"].as_str()? {
+            "tool_use" if c["name"] == "StructuredOutput" => Some(Step {
+                tool: String::new(),
+                what: "Writing the draft".into(),
+            }),
+            "tool_use" => {
+                let input = &c["input"];
+                let what = ["description", "command", "file_path", "pattern"]
+                    .iter()
+                    .find_map(|k| input[*k].as_str())
+                    .unwrap_or_default();
+                Some(Step {
+                    tool: c["name"].as_str()?.to_string(),
+                    what: first_line(what),
+                })
+            }
+            "text" => Some(first_line(c["text"].as_str()?))
+                .filter(|t| !t.is_empty())
+                .map(|what| Step {
+                    tool: String::new(),
+                    what,
+                }),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Runner {
     /// Runs `ask` on `key`'s record and stores what came of it: the draft, or
     /// the failure at `pr`'s head. A re-review that succeeds is the next
-    /// round. Blocks for the length of the run; a record forgotten meanwhile
-    /// stays forgotten.
-    pub fn run(&self, key: &str, pr: Option<&Pr>, ask: &Ask) -> Result<()> {
+    /// round. Blocks for the length of the run, handing each step to
+    /// `on_step`; a record forgotten meanwhile stays forgotten.
+    pub fn run(
+        &self,
+        key: &str,
+        pr: Option<&Pr>,
+        ask: &Ask,
+        on_step: impl FnMut(Step),
+    ) -> Result<()> {
         let internal = self.root.join(INTERNAL);
         let Some(record) = read(&internal, key) else {
             return Ok(());
         };
         let text = prompt(&record, pr, ask);
-        let result = run(&self.root, &self.env, &self.command, &self.cfg, &text);
+        let result = run(
+            &self.root,
+            &self.env,
+            &self.command,
+            &self.cfg,
+            &text,
+            on_step,
+        );
         let Some(mut record) = read(&internal, key) else {
             return Ok(());
         };
@@ -453,5 +545,29 @@ mod tests {
         assert_eq!(o.turns, 7);
         let budget = br#"{"type":"result","subtype":"error_max_budget_usd","is_error":true}"#;
         assert_eq!(parse(budget).err().unwrap(), "error_max_budget_usd");
+    }
+
+    #[test]
+    fn steps_name_each_tool_call_and_each_thing_said() {
+        let line = r#"{"type":"assistant","message":{"content":[
+            {"type":"text","text":"Reading the diff.\nMore."},
+            {"type":"tool_use","name":"Bash","input":{"command":"gh pr diff 1","description":"Fetch the diff"}},
+            {"type":"tool_use","name":"Read","input":{"file_path":"src/x.rs"}},
+            {"type":"tool_use","name":"StructuredOutput","input":{}}]}}"#;
+        let got = steps(line);
+        let what: Vec<(&str, &str)> = got
+            .iter()
+            .map(|s| (s.tool.as_str(), s.what.as_str()))
+            .collect();
+        assert_eq!(
+            what,
+            [
+                ("", "Reading the diff."),
+                ("Bash", "Fetch the diff"),
+                ("Read", "src/x.rs"),
+                ("", "Writing the draft"),
+            ]
+        );
+        assert!(steps(r#"{"type":"user","message":{}}"#).is_empty());
     }
 }

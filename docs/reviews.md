@@ -32,12 +32,14 @@ A PR with a record is not handed over again.
 `uplink-review` skill and `review.md` (your standing instructions) apply:
 
 ```sh
-claude -p --output-format json --no-session-persistence --json-schema <draft schema> \
+claude -p --output-format stream-json --verbose --no-session-persistence --json-schema <draft schema> \
   --permission-prompts none --max-budget-usd <budget> --allowedTools <read-only gh, Read, Grep, Glob> \
   [--model <model>] -- "<prompt>"
 ```
 
-The draft comes back as `structured_output`. No conversation is kept, so a
+Each tool call in the stream becomes a step, kept in memory while the run
+goes: the PR page shows them as Activity and the list shows the latest. The
+draft comes back as `structured_output` in the final `result` event. No conversation is kept, so a
 re-review or an amend is a new run, and its prompt carries the last draft. A
 run is stopped after 20 minutes.
 

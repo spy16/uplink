@@ -1,5 +1,7 @@
 //! Every PR under review, by where its current round stands.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
     prelude::*, px,
@@ -13,9 +15,13 @@ use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, pr_route
 use crate::api::{self, PrView, Section};
 use uplink_api::core::review::MAX_ROUNDS;
 
+/// How often the list redraws while a run is going, for its latest step.
+const POLL: Duration = Duration::from_secs(2);
+
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
     prs: Vec<PrView>,
+    polling: bool,
     _events: Task<()>,
 }
 
@@ -32,6 +38,7 @@ impl ReviewsScreen {
         let mut screen = Self {
             list,
             prs: Vec::new(),
+            polling: false,
             _events: events,
         };
         screen.reload(cx);
@@ -65,7 +72,36 @@ impl ReviewsScreen {
             ),
         ];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
+        if self.running() {
+            self.poll(cx);
+        }
         cx.notify();
+    }
+
+    fn running(&self) -> bool {
+        self.prs.iter().any(|p| p.running.is_some())
+    }
+
+    /// Reloads every [`POLL`] while a run is going.
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(POLL).await;
+                let going = this.update(cx, |this, cx| {
+                    this.reload(cx);
+                    this.polling = this.running();
+                    this.polling
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn selected(&self, cx: &App) -> Option<&PrView> {
@@ -262,7 +298,10 @@ fn facts(p: &PrView) -> String {
     let comments = |n: usize| format!("{n} comment{}", if n == 1 { "" } else { "s" });
     parts.push(match (p.section(), &p.draft) {
         (Section::Reviewing, _) => match (p.running, &p.failed) {
-            (Some(t), _) => format!("reviewing {}m", t.as_secs() / 60),
+            (Some(t), _) => match p.steps.last() {
+                Some(step) => format!("{}m · {}", t.as_secs() / 60, step.what),
+                None => format!("{}m · starting", t.as_secs() / 60),
+            },
             (None, Some(f)) => format!("failed: {}", f.error),
             (None, None) => "waiting for the next tick".into(),
         },
