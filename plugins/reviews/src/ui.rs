@@ -11,8 +11,8 @@ use uplink_api::core::review::Comment;
 use uplink_api::core::time;
 use uplink_ui::list::{List, Row, Section as ListSection};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, fmt, navigate, prompt, report,
-    theme, toast, unit_route,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, appearance, ctx, fmt, navigate,
+    prompt, report, theme, toast, unit_route,
 };
 
 use crate::api::{self, ID, PrView, Section};
@@ -32,7 +32,6 @@ actions!(
     ]
 );
 
-const ROW_HEIGHT: f32 = 52.;
 const RULE_NAME_WIDTH: f32 = 150.;
 /// The PR page's children before the first comment: the summary, the rules
 /// and the comments' heading.
@@ -129,7 +128,7 @@ struct Item(PrView);
 
 impl ReviewsScreen {
     fn new(cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(px(ROW_HEIGHT), cx));
+        let list = cx.new(List::new);
         let events = ctx::subscribe(cx, |this, event, cx| {
             if ctx::concerns(event, cx) {
                 this.reload(cx);
@@ -149,7 +148,8 @@ impl ReviewsScreen {
         self.prs = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
         let section = |title: &str, color: u32, s: Section| ListSection {
             title: title.to_string().into(),
-            color: Some(color),
+            color: Some(gpui::rgb(color).into()),
+            aside: None,
             rows: self
                 .prs
                 .iter()
@@ -216,19 +216,25 @@ impl Screen for ReviewsScreen {
         "Reviews".into()
     }
 
-    fn subtitle(&self, _: &App) -> Option<SharedString> {
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
         if self.prs.is_empty() {
-            return Some("nothing waiting on your review".into());
+            return vec![Span::text("nothing waiting on your review")];
         }
-        Some(
-            format!(
-                "{} ready · {} need you · {} pre-reviewing",
-                self.count(Section::Ready),
-                self.count(Section::NeedsYou),
-                self.count(Section::PreReviewing)
-            )
-            .into(),
-        )
+        let lane = &appearance::get(cx).base.lane;
+        vec![
+            Span::dot(
+                lane.ready.0,
+                format!("{} ready", self.count(Section::Ready)),
+            ),
+            Span::dot(
+                lane.needs_you.0,
+                format!("{} need you", self.count(Section::NeedsYou)),
+            ),
+            Span::dot(
+                lane.working.0,
+                format!("{} pre-reviewing", self.count(Section::PreReviewing)),
+            ),
+        ]
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -706,18 +712,23 @@ impl Screen for PrScreen {
             .unwrap_or_else(|| self.key.clone().into())
     }
 
-    fn subtitle(&self, _: &App) -> Option<SharedString> {
-        let p = self.pr.as_ref()?;
-        let mut s = format!("{} · by {}", p.key, p.author);
+    fn subtitle(&self, _: &App) -> Vec<Span> {
+        let Some(p) = self.pr.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = vec![
+            Span::mono(p.key.clone()),
+            Span::text(format!("· by {}", p.author)),
+        ];
         if let Some(r) = &p.review {
             let ago = time::from_rfc3339(&r.reviewed_at).map(fmt::ago);
-            s.push_str(&format!(
-                " · reviewed {} at {}",
-                ago.map_or("".into(), |a| format!("{a} ago")),
-                &r.head[..r.head.len().min(7)]
-            ));
+            out.push(Span::text(format!(
+                "· reviewed {} at",
+                ago.map_or("".into(), |a| format!("{a} ago"))
+            )));
+            out.push(Span::mono(r.head[..r.head.len().min(7)].to_string()));
         }
-        Some(s.into())
+        out
     }
 
     fn hints(&self) -> Vec<Hint> {

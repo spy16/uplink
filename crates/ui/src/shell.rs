@@ -355,12 +355,29 @@ impl Shell {
                     .text_ellipsis()
                     .child(title),
             )
-            .when_some(subtitle, |el, s| {
+            .when(!subtitle.is_empty(), |el| {
                 el.child(
-                    a.text(div(), &a.base.text_style.meta)
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
                         .text_color(a.base.text.secondary.0)
                         .whitespace_nowrap()
-                        .child(s),
+                        .children(subtitle.into_iter().map(|s| {
+                            let style = if s.mono {
+                                &a.base.text_style.mono_meta
+                            } else {
+                                &a.base.text_style.meta
+                            };
+                            a.text(div(), style)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .when_some(s.dot, |el, c| {
+                                    el.child(div().size(px(8.)).rounded_full().bg(c))
+                                })
+                                .child(s.text)
+                        })),
                 )
             });
         let bar = if floating {

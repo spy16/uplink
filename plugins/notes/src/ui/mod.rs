@@ -7,7 +7,8 @@ use gpui::{
 use gpui_kit::component::IconName;
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, navigate, prompt, report, theme,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
+    theme,
 };
 
 use crate::api::{self, ID, NoteView};
@@ -76,7 +77,7 @@ struct Item(NoteView);
 impl NotesScreen {
     /// Opens on `note`, in its editor, when it names one.
     fn new(note: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(px(44.), cx));
+        let list = cx.new(List::new);
         cx.observe_in(&list, window, |this, _, window, cx| {
             this.show_selected(window, cx)
         })
@@ -123,6 +124,7 @@ impl NotesScreen {
                 _ => sections.push(Section {
                     title,
                     color: None,
+                    aside: None,
                     rows: vec![Item(note.clone())],
                 }),
             }
@@ -242,7 +244,7 @@ impl Screen for NotesScreen {
         "Notes".into()
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
         let state = self.doc.as_ref().map(|d| d.read(cx)).map(|d| {
             if d.conflict {
                 " · changed on disk, ⌘K to resolve"
@@ -252,7 +254,11 @@ impl Screen for NotesScreen {
                 " · saved"
             }
         });
-        Some(format!("{} notes{}", self.notes.len(), state.unwrap_or_default()).into())
+        vec![Span::text(format!(
+            "{} notes{}",
+            self.notes.len(),
+            state.unwrap_or_default()
+        ))]
     }
 
     fn hints(&self) -> Vec<Hint> {

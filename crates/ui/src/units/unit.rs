@@ -9,7 +9,7 @@ use gpui_kit::component::text::TextView;
 use uplink_api::{Turn, UnitView};
 
 use crate::terminal::Terminal;
-use crate::{Hint, Screen, ctx, theme};
+use crate::{Hint, Screen, Span, ctx, theme};
 
 actions!(unit, [ToggleInspector, NextTab, StartAgent]);
 
@@ -341,8 +341,12 @@ impl Screen for UnitScreen {
             .unwrap_or_else(|| self.slug.clone().into())
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
-        Some(format!("{} · {}", self.slug, ctx::workspace(cx)).into())
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
+        vec![Span::mono(format!(
+            "{} · {}",
+            self.slug,
+            ctx::workspace(cx)
+        ))]
     }
 
     fn hints(&self) -> Vec<Hint> {

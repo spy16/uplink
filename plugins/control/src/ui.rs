@@ -5,7 +5,8 @@ use gpui::{
 use gpui_kit::component::IconName;
 use uplink_ui::terminal::Terminal;
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, navigate, prompt, report, theme,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
+    theme,
 };
 
 use crate::api::{self, ID};
@@ -99,8 +100,11 @@ impl Screen for ControlScreen {
         "control".into()
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
-        Some(format!("The standing agent · {}", ctx::workspace(cx)).into())
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
+        vec![Span::text(format!(
+            "The standing agent · {}",
+            ctx::workspace(cx)
+        ))]
     }
 
     fn hints(&self) -> Vec<Hint> {

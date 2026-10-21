@@ -29,13 +29,16 @@ use uplink_api::Host;
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, UiPlugin};
 pub use prompt::prompt;
-pub use screen::{AnyScreen, Screen};
+pub use screen::{AnyScreen, Screen, Span};
 pub use shell::{Plugins, current_screen_commands, dismiss, navigate, overlay, switch_workspace};
 pub use units::unit_route;
 
 use shell::Shell;
 
 actions!(uplink, [Quit]);
+
+// The icons the screens use beyond gpui-kit's own.
+gpui_kit::assets::icon_assets!(Icons, [Clock, GitPullRequest, Keyboard, Lock, Terminal]);
 
 /// Runs `f` in the focused window, for app-wide actions that need one. It
 /// runs once the current dispatch is over: until then the window is busy.
@@ -65,7 +68,7 @@ pub fn toast(message: impl Into<gpui::SharedString>, window: &mut gpui::Window, 
 /// whatever `plugins` returns, made once the application is up.
 pub fn run(host: Arc<Host>, plugins: impl FnOnce() -> Vec<Rc<dyn UiPlugin>> + 'static) {
     gpui_platform::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(Assets)
         .run(move |cx| open(host, plugins(), cx));
 }
 
@@ -119,4 +122,22 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     )
     .expect("open window");
     cx.activate(true);
+}
+
+/// gpui-kit's assets and the extra icons.
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match Icons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut all = gpui_kit::assets::Assets.list(path)?;
+        all.extend(Icons.list(path)?);
+        Ok(all)
+    }
 }

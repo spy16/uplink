@@ -1,15 +1,15 @@
 //! A screen is what fills the content area: a GPUI view the shell can ask
 //! for its title, its keys and its palette entries.
 
-use gpui::{AnyView, App, Entity, Focusable, Render, SharedString, Window};
+use gpui::{AnyView, App, Entity, Focusable, Hsla, Render, SharedString, Window};
 
 use crate::{Command, Hint};
 
 pub trait Screen: Render + Focusable {
     fn title(&self, cx: &App) -> SharedString;
 
-    fn subtitle(&self, _cx: &App) -> Option<SharedString> {
-        None
+    fn subtitle(&self, _cx: &App) -> Vec<Span> {
+        Vec::new()
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -22,11 +22,44 @@ pub trait Screen: Render + Focusable {
     }
 }
 
+/// A piece of a toolbar subtitle: words, an id in mono, or a count after a
+/// status dot.
+#[derive(Debug, Clone)]
+pub struct Span {
+    pub text: SharedString,
+    pub mono: bool,
+    pub dot: Option<Hsla>,
+}
+
+impl Span {
+    pub fn text(text: impl Into<SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            mono: false,
+            dot: None,
+        }
+    }
+
+    pub fn mono(text: impl Into<SharedString>) -> Self {
+        Self {
+            mono: true,
+            ..Self::text(text)
+        }
+    }
+
+    pub fn dot(color: impl Into<Hsla>, text: impl Into<SharedString>) -> Self {
+        Self {
+            dot: Some(color.into()),
+            ..Self::text(text)
+        }
+    }
+}
+
 /// A screen of any type, as the shell holds it.
 pub trait AnyScreen {
     fn view(&self) -> AnyView;
     fn title(&self, cx: &App) -> SharedString;
-    fn subtitle(&self, cx: &App) -> Option<SharedString>;
+    fn subtitle(&self, cx: &App) -> Vec<Span>;
     fn hints(&self, cx: &App) -> Vec<Hint>;
     fn commands(&self, cx: &App) -> Vec<Command>;
     fn focus(&self, window: &mut Window, cx: &mut App);
@@ -41,7 +74,7 @@ impl<T: Screen> AnyScreen for Entity<T> {
         self.read(cx).title(cx)
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
         self.read(cx).subtitle(cx)
     }
 
