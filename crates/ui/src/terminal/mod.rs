@@ -29,9 +29,9 @@ use element::TerminalElement;
 use palette::Palette;
 
 const READ_CHUNK: usize = 64 * 1024;
-/// The app's keys a terminal leaves to the app; every other one is the
-/// program's while a terminal has focus.
-const APP_KEYS: [&str; 2] = ["cmd-k", "cmd-q"];
+/// Keys gpui-kit binds window-wide (to move focus) that a terminal's
+/// program needs: completion, and ⇧Tab in agents.
+const PROGRAM_KEYS: [&str; 2] = ["tab", "shift-tab"];
 /// What ends a URL in a line of text, besides whitespace.
 const URL_STOPS: &[char] = &['"', '\'', '`', '<', '>', '(', ')', '[', ']', '{', '}'];
 
@@ -252,25 +252,11 @@ impl Terminal {
     }
 }
 
-/// Bindings that hand every key the app binds, but [`APP_KEYS`], to a
-/// focused terminal. Install them after every other binding.
-pub fn bindings(cx: &App) -> Vec<KeyBinding> {
-    let keymap = cx.key_bindings();
-    let keymap = keymap.borrow();
-    let mut keys: Vec<String> = keymap
-        .bindings()
-        .map(|b| {
-            b.keystrokes()
-                .iter()
-                .map(|k| k.unparse())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|k| !APP_KEYS.contains(&k.as_str()))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys.iter()
+/// Bindings that hand [`PROGRAM_KEYS`] to a focused terminal. The app's own
+/// shortcuts still win; any key nothing binds reaches the program anyway.
+pub fn bindings() -> Vec<KeyBinding> {
+    PROGRAM_KEYS
+        .iter()
         .map(|k| KeyBinding::new(k, NoAction, Some("Terminal")))
         .collect()
 }
