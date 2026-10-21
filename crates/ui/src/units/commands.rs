@@ -5,7 +5,7 @@ use gpui::{App, Window};
 use gpui_kit::assets::IconName;
 use uplink_api::units::Units;
 
-use super::unit_route;
+use super::{board_route, unit_route};
 use crate::{Command, ctx, navigate, prompt, report};
 
 /// Runs `f` on the workspace on show, toasting any error.
@@ -68,7 +68,14 @@ pub fn close(slug: String, window: &mut Window, cx: &mut App) {
         format!("Close {slug}"),
         "What came of it?",
         move |conclusion, window, cx| {
-            with_units(window, cx, |u| u.close(&slug, &conclusion));
+            let host = ctx::host(cx);
+            let result = host
+                .units(&ctx::workspace(cx))
+                .and_then(|u| u.close(&slug, &conclusion));
+            if result.is_ok() {
+                navigate(board_route(), window, cx);
+            }
+            report(result, window, cx);
         },
         window,
         cx,
