@@ -148,7 +148,6 @@ fn exec(cli: Cli) -> Result<()> {
     let name = match &cli.root {
         Some(root) => host
             .at(root)
-            .or_else(|| host.resolve(None).ok())
             .ok_or_else(|| anyhow::anyhow!("no workspace at {}", root.display()))?,
         None => host.resolve(cli.workspace.as_deref())?,
     };
