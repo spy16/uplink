@@ -1,0 +1,45 @@
+# The look
+
+A painted backdrop under a scrim, with translucent panels over it. The
+design handoff's tokens ship in `crates/ui/assets/appearance/`; every
+number and colour a view uses comes from them. `docs/ui-layout.md` is the
+screen-by-screen spec, written against those tokens.
+
+## Config
+
+In `~/.uplink/config.toml` only (a workspace's config may not set it). Read
+when the app starts.
+
+```toml
+[appearance]
+frame = "tight"           # tight | rounded | flush
+backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | /path/to/image.jpg
+# accent = "#FFC86B"      # with an image of your own
+density = "comfortable"   # comfortable | compact: board and reviews rows
+scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
+```
+
+## Code
+
+- `appearance.rs`: the tokens as types, and the `Appearance` global
+  (`appearance::get(cx)`).
+- `widgets.rs`: panel, stack, keycap, hint, tile, button, checkbox, pill,
+  switch.
+- `list.rs`: sections as panels, rows with the selection treatment.
+- `shell.rs`: backdrop, scrim, sidebar, toolbar, hint bar.
+
+Frame styles differ by the enums in `[layout]` (`separator`, `nav_active`,
+`toolbar_mode`, `toolbar_title_layout`, `tab_style`); branch on those, never on
+the frame's id.
+
+## Where the app departs from the spec
+
+- **Fonts.** Geist and Geist Mono are used when installed; otherwise the
+  system font, then SF Mono or Menlo.
+- **Floating toolbar title.** It has no text shadow, because GPUI cannot
+  draw one. The scrim band carries it.
+- **Pre-reviewing.** Every queued PR is listed; the list has no "N more
+  queued" footer.
+- **Data the app does not have.** Design-doc chips, avatar images,
+  stdout/stderr columns in job output and the palette's group context are
+  left out.
