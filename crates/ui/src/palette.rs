@@ -1,26 +1,33 @@
 //! ⌘K: the screen's commands first, then every plugin's, filtered as you
 //! type. Enter runs, arrows move, Escape leaves.
 
-use gpui::{App, Context, Entity, KeyBinding, Subscription, Window, actions, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Window, actions, div, point,
+    prelude::*, px,
+};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
+use crate::shell::Dismiss;
 use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets};
 
 actions!(palette, [Up, Down]);
 
-/// Rows shown at once.
-const SHOWN: usize = 14;
 const WIDTH: f32 = 640.;
 /// From the window's top.
 const TOP: f32 = 92.;
+/// Kept clear under the palette, so it never reaches the window's bottom.
+const BOTTOM: f32 = 48.;
+/// About ten commands; more scroll.
+const MAX_HEIGHT: f32 = 520.;
 
 pub struct Palette {
     input: Entity<InputState>,
     all: Vec<Command>,
     shown: Vec<Command>,
     selected: usize,
+    scroll: ScrollHandle,
     _sub: Subscription,
 }
 
@@ -32,6 +39,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", Down, Some("Palette > Input")),
         KeyBinding::new("ctrl-p", Up, Some("Palette")),
         KeyBinding::new("ctrl-n", Down, Some("Palette")),
+        // ⌘K again puts it away.
+        KeyBinding::new("cmd-k", Dismiss, Some("Palette")),
+        KeyBinding::new("cmd-k", Dismiss, Some("Palette > Input")),
     ]
 }
 
@@ -57,6 +67,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
             shown: Vec::new(),
             all,
             selected: 0,
+            scroll: ScrollHandle::new(),
             _sub: sub,
         };
         palette.filter(cx);
@@ -77,8 +88,9 @@ impl Palette {
             .filter(|c| matches(&query, &c.title.to_lowercase()))
             .partition(|c| c.title.to_lowercase().contains(query.trim()));
         near.extend(far);
-        self.shown = near.into_iter().take(SHOWN).cloned().collect();
+        self.shown = near.into_iter().cloned().collect();
         self.selected = 0;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
@@ -96,6 +108,13 @@ impl Palette {
         }
         let n = self.shown.len() as isize;
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
+        // Each group's label is a row of its own above its commands.
+        let labels = self.shown[..=self.selected]
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| *i == 0 || self.shown[i - 1].group != c.group)
+            .count();
+        self.scroll.scroll_to_item(self.selected + labels);
         cx.notify();
     }
 }
@@ -110,8 +129,9 @@ fn matches(query: &str, text: &str) -> bool {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
+        let tallest = (window.viewport_size().height - px(TOP + BOTTOM)).min(px(MAX_HEIGHT));
         let types = &a.base.text_style;
         let hairline = a.frame.panel.hairline.0;
         let mut rows = Vec::new();
@@ -204,6 +224,7 @@ impl Render for Palette {
                 widgets::panel(Surface::Overlay, cx)
                     .rounded(px(a.frame.radius.overlay))
                     .w(px(WIDTH))
+                    .max_h(tallest)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -227,10 +248,15 @@ impl Render for Palette {
                                     .text_size(px(17.))
                                     .child(Input::new(&self.input).appearance(false)),
                             )
-                            .child(widgets::keycap("esc", cx)),
+                            .child(widgets::keycap("⌘K", cx)),
                     )
                     .child(
                         div()
+                            .id("palette-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
                             .py(px(6.))
                             .flex()
                             .flex_col()
@@ -250,7 +276,7 @@ impl Render for Palette {
                             .child(widgets::hint("↑ ↓", "Move", cx))
                             .child(widgets::hint("↵", "Run", cx))
                             .child(div().flex_1())
-                            .child(widgets::hint("esc", "Close", cx)),
+                            .child(widgets::hint("⌘K", "Close", cx)),
                     ),
             )
     }
