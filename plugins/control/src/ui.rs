@@ -56,11 +56,13 @@ impl UiPlugin for ControlUi {
                     window,
                     cx,
                 )
-            }),
+            })
+            .icon(gpui_kit::assets::IconName::SquarePen),
             Command::new("Control", "Open control", |window, cx| {
                 navigate(route(), window, cx)
             })
-            .key("⌘0"),
+            .key("⌘0")
+            .icon(IconName::SquareTerminal),
         ]
     }
 

@@ -46,8 +46,9 @@ impl UiPlugin for NotesUi {
         vec![
             Command::new("Go to", "Notes", |window, cx| {
                 navigate(route(None), window, cx)
-            }),
-            Command::new("Notes", "New note…", new_note),
+            })
+            .icon(IconName::BookOpen),
+            Command::new("Notes", "New note…", new_note).icon(IconName::Plus),
         ]
     }
 
@@ -233,9 +234,12 @@ impl NotesScreen {
         f: fn(&mut Doc, &mut Window, &mut Context<Doc>),
     ) -> Option<Command> {
         let doc = self.doc.clone()?;
-        Some(Command::new("This note", title, move |window, cx| {
-            doc.update(cx, |d, cx| f(d, window, cx))
-        }))
+        Some(
+            Command::new("This note", title, move |window, cx| {
+                doc.update(cx, |d, cx| f(d, window, cx))
+            })
+            .icon(IconName::FileText),
+        )
     }
 }
 

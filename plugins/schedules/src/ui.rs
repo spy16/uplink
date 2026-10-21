@@ -46,9 +46,12 @@ impl UiPlugin for SchedulesUi {
     }
 
     fn commands(&self, _: &App) -> Vec<Command> {
-        vec![Command::new("Go to", "Schedules", |window, cx| {
-            navigate(route(), window, cx)
-        })]
+        vec![
+            Command::new("Go to", "Schedules", |window, cx| {
+                navigate(route(), window, cx)
+            })
+            .icon(IconName::Calendar),
+        ]
     }
 
     fn bindings(&self) -> Vec<KeyBinding> {

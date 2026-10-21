@@ -38,7 +38,10 @@ use shell::Shell;
 actions!(uplink, [Quit]);
 
 // The icons the screens use beyond gpui-kit's own.
-gpui_kit::assets::icon_assets!(Icons, [Clock, GitPullRequest, Keyboard, Lock, Terminal]);
+gpui_kit::assets::icon_assets!(
+    Icons,
+    [Clock, GitPullRequest, Keyboard, Lock, SquarePen, Terminal]
+);
 
 /// Runs `f` in the focused window, for app-wide actions that need one. It
 /// runs once the current dispatch is over: until then the window is busy.
@@ -77,6 +80,15 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     cx.set_global(terminal::palette::Palette::dark());
     appearance::init(&host.config().appearance, cx);
+    let a = appearance::get(cx);
+    let kit = Theme::global_mut(cx);
+    kit.font_family = a.font.clone();
+    kit.mono_font_family = a.mono.clone();
+    kit.caret = a.accent.accent;
+    kit.selection = a.accent.accent.alpha(0.3);
+    kit.ring = a.accent.line;
+    kit.foreground = a.base.text.primary.0;
+    kit.muted_foreground = a.base.text.tertiary.0;
     let workspace = host.resolve(None).unwrap_or_default();
     cx.set_global(Ctx {
         host,
