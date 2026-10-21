@@ -17,6 +17,7 @@ backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | /path/to/
 # accent = "#FFC86B"      # with an image of your own
 density = "comfortable"   # comfortable | compact: board and reviews rows
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
+scale = 1.0               # 0.8 .. 1.6: text, rows and spacing together
 ```
 
 ## Code

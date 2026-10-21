@@ -1,9 +1,10 @@
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*, px,
+    prelude::*,
 };
 use gpui_kit::component::IconName;
 use uplink_ui::appearance::{self, Surface};
+use uplink_ui::px;
 use uplink_ui::terminal::Terminal;
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,

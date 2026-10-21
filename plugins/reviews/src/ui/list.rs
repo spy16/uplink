@@ -3,12 +3,13 @@
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
-    prelude::*, px, relative,
+    prelude::*, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
+use uplink_ui::px;
 use uplink_ui::{Hint, Screen, Span, ctx, navigate, report, toast, widgets};
 
 use super::{Approve, OpenOnGitHub, OpenPr, ReviewAgain, ReviewAll, pr_route};
