@@ -12,6 +12,7 @@ use gpui::{
     SharedString, Styled, point, px, relative, rgb,
 };
 use serde::{Deserialize, Deserializer};
+use uplink_api::Lane;
 
 // ===== constants =====
 
@@ -580,6 +581,16 @@ impl Appearance {
         match line {
             Some(l) => el.line_height(l),
             None => el,
+        }
+    }
+
+    pub fn lane(&self, lane: Lane) -> Hsla {
+        let l = &self.base.lane;
+        match lane {
+            Lane::YourTurn => l.your_turn.0,
+            Lane::Working => l.working.0,
+            Lane::Owed => l.owed.0,
+            Lane::Deferred | Lane::Pinned => l.deferred.0,
         }
     }
 

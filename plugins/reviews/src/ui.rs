@@ -81,14 +81,16 @@ impl UiPlugin for ReviewsUi {
         vec![
             Command::new("Go to", "Reviews", |window, cx| {
                 navigate(list_route(), window, cx)
-            }),
+            })
+            .icon(IconName::Github),
             Command::new("Reviews", "Edit review rules", |window, cx| {
                 let host = ctx::host(cx);
                 match api::rules(&host, &ctx::workspace(cx)) {
                     Ok(path) => cx.open_url(&format!("file://{}", path.display())),
                     Err(e) => report(Err(e), window, cx),
                 }
-            }),
+            })
+            .icon(IconName::FileText),
         ]
     }
 

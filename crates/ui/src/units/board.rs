@@ -111,13 +111,7 @@ impl BoardScreen {
 }
 
 fn lane_color(lane: Lane, cx: &App) -> Hsla {
-    let l = &appearance::get(cx).base.lane;
-    match lane {
-        Lane::YourTurn => l.your_turn.0,
-        Lane::Working => l.working.0,
-        Lane::Owed => l.owed.0,
-        Lane::Deferred | Lane::Pinned => l.deferred.0,
-    }
+    appearance::get(cx).lane(lane)
 }
 
 impl Screen for BoardScreen {
