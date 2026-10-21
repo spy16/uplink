@@ -136,6 +136,12 @@ impl<'a> Units<'a> {
         Ok(())
     }
 
+    pub fn reopen(&self, slug: &str) -> Result<()> {
+        self.ws.reopen(slug)?;
+        self.changed();
+        Ok(())
+    }
+
     /// Starts the unit's agent, resuming its conversation; `false` if it was
     /// already running.
     pub fn start(&self, slug: &str) -> Result<bool> {

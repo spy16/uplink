@@ -53,6 +53,8 @@ enum Cmd {
         #[arg(short, long, default_value = "")]
         message: String,
     },
+    /// Bring a closed unit back, open.
+    Reopen { slug: String },
     /// Start a unit's agent, resuming its conversation.
     Start { slug: String },
     /// Attach this terminal to a unit's agent.
@@ -164,6 +166,7 @@ fn exec(cli: Cli) -> Result<()> {
         } => units.defer(&slug, when.as_deref().unwrap_or(""), &message)?,
         Cmd::Surface { slug } => units.surface(&slug)?,
         Cmd::Close { slug, message } => units.close(&slug, &message)?,
+        Cmd::Reopen { slug } => units.reopen(&slug)?,
         Cmd::Start { slug } => {
             if !units.start(&slug)? {
                 println!("{slug} is already running");
