@@ -1,11 +1,13 @@
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use gpui_kit::component::IconName;
+use uplink_ui::appearance::{self, Surface};
 use uplink_ui::terminal::Terminal;
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, navigate, prompt, report, theme,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
+    widgets,
 };
 
 use crate::api::{self, ID};
@@ -29,12 +31,14 @@ impl UiPlugin for ControlUi {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
         vec![Page {
             route: route(),
             title: "control".into(),
             icon: IconName::SquareTerminal,
             pinned: true,
+            badge: None,
+            live: Some(api::live(&ctx::host(cx), &ctx::workspace(cx))),
         }]
     }
 
@@ -55,11 +59,13 @@ impl UiPlugin for ControlUi {
                     window,
                     cx,
                 )
-            }),
+            })
+            .icon(gpui_kit::assets::IconName::SquarePen),
             Command::new("Control", "Open control", |window, cx| {
                 navigate(route(), window, cx)
             })
-            .key("⌘0"),
+            .key("⌘0")
+            .icon(IconName::SquareTerminal),
         ]
     }
 
@@ -99,8 +105,11 @@ impl Screen for ControlScreen {
         "control".into()
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
-        Some(format!("The standing agent · {}", ctx::workspace(cx)).into())
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
+        vec![Span::text(format!(
+            "The standing agent · {}",
+            ctx::workspace(cx)
+        ))]
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -121,20 +130,18 @@ impl Focusable for ControlScreen {
 }
 
 impl Render for ControlScreen {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        widgets::panel(Surface::Terminal, cx)
             .track_focus(&self.focus_handle)
             .size_full()
-            .p(px(12.))
+            .overflow_hidden()
+            .py(px(14.))
+            .px(px(18.))
             .child(match &self.terminal {
-                Some(t) => div()
-                    .size_full()
-                    .rounded(px(8.))
-                    .overflow_hidden()
-                    .child(t.clone())
-                    .into_any_element(),
+                Some(t) => t.clone().into_any_element(),
                 None => div()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(a.base.text.secondary.0)
                     .child(self.error.clone().unwrap_or_default())
                     .into_any_element(),
             })

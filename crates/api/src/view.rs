@@ -31,7 +31,18 @@ pub struct Row {
     /// Last change, in epoch ms.
     pub since: Option<i64>,
     pub asking: bool,
+    pub kind: Kind,
     pub target: Target,
+}
+
+/// What a row is about, for its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Unit,
+    Pr,
+    /// Something checked and found good.
+    Ready,
+    Failed,
 }
 
 /// What opening a row shows.
@@ -79,8 +90,8 @@ pub struct UnitView {
     pub tasks: Vec<TaskView>,
     pub prs: Vec<String>,
     pub checkouts: Vec<CheckoutView>,
-    /// The README below the frontmatter, as Markdown.
-    pub body: String,
+    /// The prose between the title and the first section, as Markdown.
+    pub brief: String,
     pub activity: Option<String>,
 }
 

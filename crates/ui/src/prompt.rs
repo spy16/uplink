@@ -3,10 +3,20 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, BoxShadow, Context, Entity, FontWeight, SharedString, Subscription, Window, div, point,
+    prelude::*, px,
+};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
-use crate::{dismiss, overlay, theme};
+use crate::appearance::{self, Surface};
+use crate::{dismiss, overlay, widgets};
+
+const WIDTH: f32 = 600.;
+/// From the window's top.
+const TOP: f32 = 236.;
 
 type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -54,37 +64,78 @@ pub fn prompt(
 }
 
 impl Render for Prompt {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
         div()
             .size_full()
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(140.))
+            .pt(px(TOP))
             .child(
-                div()
-                    .w(px(520.))
-                    .h_auto()
+                widgets::panel(Surface::Overlay, cx)
+                    .rounded(px(a.frame.radius.overlay))
+                    .w(px(WIDTH))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .rounded(px(12.))
-                    .bg(rgb(theme::OVERLAY))
-                    .border_1()
-                    .border_color(rgb(theme::CONTROL_EDGE))
-                    .shadow_lg()
+                    .gap(px(14.))
+                    .pt(px(18.))
+                    .px(px(18.))
+                    .pb(px(14.))
                     .child(
                         div()
-                            .text_color(rgb(theme::TEXT_STRONG))
-                            .child(self.title.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .size(px(28.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(a.frame.radius.button))
+                                    .bg(a.accent.soft)
+                                    .child(
+                                        Icon::new(IconName::SquarePen)
+                                            .size(px(a.base.icon.size))
+                                            .text_color(a.accent.accent),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.title.clone()),
+                            )
+                            .child(widgets::keycap("esc", cx)),
                     )
-                    .child(Input::new(&self.input))
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child("↵ Done · esc Cancel"),
+                            .h(px(46.))
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(15.))
+                            .rounded(px(a.frame.radius.button))
+                            .bg(a.base.surface.terminal.alpha(0.80))
+                            .border(px(1.5))
+                            .border_color(a.accent.accent)
+                            .shadow(vec![BoxShadow {
+                                color: a.accent.soft,
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(4.),
+                                inset: false,
+                            }])
+                            .child(Input::new(&self.input).appearance(false)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(20.))
+                            .child(widgets::hint("↵", "Done", cx))
+                            .child(widgets::hint("esc", "Cancel", cx)),
                     ),
             )
     }

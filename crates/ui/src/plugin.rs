@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui::{App, KeyBinding, SharedString, Window};
 use gpui_kit::component::IconName;
+use uplink_api::Lane;
 
 use crate::AnyScreen;
 
@@ -16,12 +17,17 @@ pub struct Route {
 }
 
 /// A sidebar entry.
+#[derive(Clone)]
 pub struct Page {
     pub route: Route,
     pub title: SharedString,
     pub icon: IconName,
     /// Listed under Pinned rather than with the screens.
     pub pinned: bool,
+    /// How many items there wait on you.
+    pub badge: Option<usize>,
+    /// Whether its agent is running, for a page that is one.
+    pub live: Option<bool>,
 }
 
 /// What a command does when chosen.
@@ -33,6 +39,9 @@ pub struct Command {
     pub group: SharedString,
     pub title: SharedString,
     pub key: Option<SharedString>,
+    pub icon: Option<gpui_kit::assets::IconName>,
+    /// Where an opened item sits on the board.
+    pub lane: Option<Lane>,
     pub run: Run,
 }
 
@@ -92,12 +101,24 @@ impl Command {
             group: group.into(),
             title: title.into(),
             key: None,
+            icon: None,
+            lane: None,
             run: Rc::new(run),
         }
     }
 
     pub fn key(mut self, key: impl Into<SharedString>) -> Self {
         self.key = Some(key.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: impl Into<gpui_kit::assets::IconName>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn lane(mut self, lane: Lane) -> Self {
+        self.lane = Some(lane);
         self
     }
 }

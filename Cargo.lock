@@ -6996,6 +6996,8 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "portable-pty",
+ "serde",
+ "toml 0.8.23",
  "uplink-api",
 ]
 

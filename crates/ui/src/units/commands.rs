@@ -2,6 +2,7 @@
 //! the palette.
 
 use gpui::{App, Window};
+use gpui_kit::assets::IconName;
 use uplink_api::units::Units;
 
 use super::unit_route;
@@ -94,19 +95,28 @@ pub fn for_unit(slug: &str) -> Vec<Command> {
         Command::new("This unit", "Start or resume agent", move |w, cx| {
             start(&a, w, cx)
         })
-        .key("⌘↵"),
+        .key("⌘↵")
+        .icon(IconName::Play),
         Command::new("This unit", "Add task…", move |w, cx| {
             add_task(b.clone(), w, cx)
-        }),
+        })
+        .key("T")
+        .icon(IconName::Plus),
         Command::new("This unit", "Defer…", move |w, cx| {
             defer(c.clone(), w, cx)
-        }),
+        })
+        .key("D")
+        .icon(IconName::Moon),
         Command::new("This unit", "Bring back now", move |w, cx| {
             surface(&d, w, cx)
-        }),
-        Command::new("This unit", "Stop agent", move |w, cx| stop(&e, w, cx)),
+        })
+        .icon(IconName::Undo2),
+        Command::new("This unit", "Stop agent", move |w, cx| stop(&e, w, cx))
+            .icon(IconName::Square),
         Command::new("This unit", "Close…", move |w, cx| {
             close(f.clone(), w, cx)
-        }),
+        })
+        .key("X")
+        .icon(IconName::Close),
     ]
 }

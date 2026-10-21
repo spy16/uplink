@@ -12,6 +12,8 @@ gpui = { workspace = true }
 gpui-kit = { workspace = true, features = ["tree-sitter-markdown-inline"] }
 gpui_platform = { workspace = true }
 portable-pty = "0.9"
+serde = { workspace = true }
+toml = { workspace = true }
 uplink-api = { path = "../api" }
 
 [lints]

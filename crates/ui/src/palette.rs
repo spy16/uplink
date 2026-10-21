@@ -1,17 +1,20 @@
 //! ⌘K: the screen's commands first, then every plugin's, filtered as you
 //! type. Enter runs, arrows move, Escape leaves.
 
-use gpui::{
-    App, Context, Entity, KeyBinding, Subscription, Window, actions, div, prelude::*, px, rgb,
-};
+use gpui::{App, Context, Entity, KeyBinding, Subscription, Window, actions, div, prelude::*, px};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon, IconName};
 
-use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, theme};
+use crate::appearance::{self, Surface};
+use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets};
 
 actions!(palette, [Up, Down]);
 
 /// Rows shown at once.
 const SHOWN: usize = 14;
+const WIDTH: f32 = 640.;
+/// From the window's top.
+const TOP: f32 = 92.;
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -108,54 +111,79 @@ fn matches(query: &str, text: &str) -> bool {
 
 impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        let types = &a.base.text_style;
+        let hairline = a.frame.panel.hairline.0;
         let mut rows = Vec::new();
         let mut group = None;
         for (i, c) in self.shown.iter().enumerate() {
             if group.as_ref() != Some(&c.group) {
                 group = Some(c.group.clone());
                 rows.push(
-                    div()
-                        .px(px(10.))
-                        .pt_2()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .child(c.group.clone())
+                    a.text(div(), &types.label)
+                        .pt(px(12.))
+                        .pb(px(6.))
+                        .px(px(20.))
+                        .text_color(a.base.text.tertiary.0)
+                        .child(types.label.case(&c.group))
                         .into_any_element(),
                 );
             }
             let selected = i == self.selected;
+            let right = match (&c.key, c.lane) {
+                (Some(k), _) => {
+                    let cap = widgets::keycaps(k, cx);
+                    Some(if selected {
+                        div().child(
+                            widgets::keycap(k, cx)
+                                .bg(a.accent.accent)
+                                .border_color(a.accent.accent)
+                                .text_color(a.accent.ink),
+                        )
+                    } else {
+                        cap
+                    })
+                }
+                (None, Some(lane)) => Some(
+                    a.text(div(), &types.meta)
+                        .text_size(px(11.5))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(a.base.text.secondary.0)
+                        .child(div().size(px(8.)).rounded_full().bg(a.lane(lane)))
+                        .child(lane.title()),
+                ),
+                (None, None) => None,
+            };
             rows.push(
                 div()
                     .id(i)
-                    .h(px(34.))
-                    .px(px(10.))
+                    .h(px(a.base.rows.palette_item.height))
+                    .mx(px(8.))
+                    .px(px(12.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .gap(px(10.))
+                    .rounded(px(a.frame.radius.control))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
                     .cursor_pointer()
-                    .when(selected, |el| el.bg(rgb(theme::SELECTION)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .text_color(rgb(if selected {
-                                theme::TEXT_STRONG
+                    .hover(|el| el.bg(a.base.fill.hover.0))
+                    .when(selected, |el| {
+                        el.bg(a.accent.soft).border_color(a.accent.line)
+                    })
+                    .when_some(c.icon, |el, icon| {
+                        el.child(Icon::new(icon).size(px(a.base.icon.size)).text_color(
+                            if selected {
+                                a.accent.accent
                             } else {
-                                theme::TEXT
-                            }))
-                            .child(c.title.clone()),
-                    )
-                    .children(c.key.clone().map(|k| {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if selected {
-                                theme::TEXT_ON_SELECTION
-                            } else {
-                                theme::TEXT_MUTED
-                            }))
-                            .child(k)
-                    }))
+                                a.base.text.secondary.0
+                            },
+                        ))
+                    })
+                    .child(div().flex_1().truncate().child(c.title.clone()))
+                    .children(right)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected = i;
                         this.run(window, cx);
@@ -169,39 +197,60 @@ impl Render for Palette {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(120.))
+            .pt(px(TOP))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .child(
-                div()
-                    .w(px(640.))
-                    .h_auto()
+                widgets::panel(Surface::Overlay, cx)
+                    .rounded(px(a.frame.radius.overlay))
+                    .w(px(WIDTH))
                     .flex()
                     .flex_col()
-                    .rounded(px(12.))
-                    .bg(rgb(theme::OVERLAY))
-                    .border_1()
-                    .border_color(rgb(theme::CONTROL_EDGE))
-                    .shadow_lg()
                     .overflow_hidden()
-                    .child(div().p_2().child(Input::new(&self.input)))
-                    .child(div().p(px(6.)).flex().flex_col().children(rows))
                     .child(
                         div()
-                            .h(px(32.))
-                            .px(px(14.))
+                            .h(px(58.))
+                            .px(px(20.))
                             .flex()
                             .items_center()
-                            .gap_4()
+                            .gap(px(12.))
+                            .border_b_1()
+                            .border_color(hairline)
+                            .child(
+                                Icon::new(IconName::Search)
+                                    .size(px(20.))
+                                    .text_color(a.accent.accent),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(17.))
+                                    .child(Input::new(&self.input).appearance(false)),
+                            )
+                            .child(widgets::keycap("esc", cx)),
+                    )
+                    .child(
+                        div()
+                            .py(px(6.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(rows),
+                    )
+                    .child(
+                        div()
+                            .h(px(42.))
+                            .px(px(20.))
+                            .flex()
+                            .items_center()
+                            .gap(px(20.))
                             .border_t_1()
-                            .border_color(rgb(theme::SEPARATOR))
-                            .bg(rgb(theme::SIDEBAR))
-                            .text_xs()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child("↑↓ Move")
-                            .child("↵ Run")
+                            .border_color(hairline)
+                            .bg(a.base.text.chrome.alpha(0.02))
+                            .child(widgets::hint("↑ ↓", "Move", cx))
+                            .child(widgets::hint("↵", "Run", cx))
                             .child(div().flex_1())
-                            .child("esc Close"),
+                            .child(widgets::hint("esc", "Close", cx)),
                     ),
             )
     }

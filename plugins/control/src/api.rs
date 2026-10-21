@@ -1,6 +1,7 @@
 use anyhow::Result;
 use uplink_api::core::Workspace;
 use uplink_api::core::control::{self, Source};
+use uplink_api::core::session;
 use uplink_api::{Attach, Host, Plugin};
 
 pub const ID: &str = "control";
@@ -21,6 +22,12 @@ impl Plugin for Control {
 /// Starts control if it is down; `true` if it did.
 pub fn up(host: &Host, ws: &str) -> Result<bool> {
     Ok(host.core(ws)?.control_up()?)
+}
+
+/// Whether control's session is up.
+pub fn live(host: &Host, ws: &str) -> bool {
+    host.core(ws)
+        .is_ok_and(|w| session::alive_at(&control::session(w.space())))
 }
 
 pub fn attach(host: &Host, ws: &str) -> Result<Attach> {
