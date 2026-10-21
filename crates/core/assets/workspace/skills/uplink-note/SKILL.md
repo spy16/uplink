@@ -5,7 +5,7 @@ description: Keep a finding that will matter after this unit closes — a system
 
 # Keep it as a note
 
-A unit's working files are deleted when it closes; notes are not.
+A closed unit moves to `closed/`, where nobody looks again; notes are what gets read.
 
 1. Find where it belongs: `uplink note ls`, then `uplink note read <id>`. Extend an existing note before starting a new one.
 2. Write it:
