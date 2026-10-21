@@ -13,8 +13,9 @@ when the app starts.
 ```toml
 [appearance]
 frame = "tight"           # tight | rounded | flush
-backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | /path/to/image.jpg
-# accent = "#FFC86B"      # with an image of your own
+backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them
+# accent = "#FFC86B"      # with images of your own
+# rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
 density = "comfortable"   # comfortable | compact: board and reviews rows
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 ```
