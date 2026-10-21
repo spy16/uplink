@@ -453,14 +453,18 @@ impl Shell {
             )
     }
 
-    fn render_hints(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The bar of keys, for a screen that lists some.
+    fn render_hints(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let a = appearance::get(cx);
         let hints = self
             .screen
             .as_ref()
             .map(|s| s.hints(cx))
             .unwrap_or_default();
-        widgets::panel(Surface::HintBar, cx)
+        if hints.is_empty() {
+            return None;
+        }
+        let bar = widgets::panel(Surface::HintBar, cx)
             .h(px(a.frame.layout.hint_bar_height))
             .flex_shrink_0()
             .flex()
@@ -473,7 +477,8 @@ impl Shell {
             })
             .children(hints.into_iter().map(|h| widgets::hint(h.key, h.label, cx)))
             .child(div().flex_1())
-            .child(widgets::hint("⌘K", "Commands", cx))
+            .child(widgets::hint("⌘K", "Commands", cx));
+        Some(bar)
     }
 }
 
@@ -609,7 +614,7 @@ impl Render for Shell {
                             .gap(px(l.panel_gap))
                             .child(self.render_toolbar(cx))
                             .child(div().flex_1().min_h_0().children(content))
-                            .child(self.render_hints(cx)),
+                            .children(self.render_hints(cx)),
                     ),
             )
             .when_some(self.overlay.clone(), |el, view| {

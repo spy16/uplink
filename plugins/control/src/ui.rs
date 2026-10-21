@@ -128,10 +128,7 @@ impl Screen for ControlScreen {
     }
 
     fn hints(&self) -> Vec<Hint> {
-        vec![
-            Hint::new("", "Typing goes to control"),
-            Hint::new("⌘[", "Back"),
-        ]
+        Vec::new()
     }
 }
 
