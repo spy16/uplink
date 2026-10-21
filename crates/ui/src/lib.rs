@@ -100,8 +100,8 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     });
     let kit = Theme::global_mut(cx);
     kit.font_family = a.font.clone();
-    kit.font_size = kit.font_size * appearance::scale();
-    kit.mono_font_size = kit.mono_font_size * appearance::scale();
+    kit.font_size *= appearance::scale();
+    kit.mono_font_size *= appearance::scale();
     kit.mono_font_family = a.mono.clone();
     kit.caret = a.accent.accent;
     kit.selection = a.accent.accent.alpha(0.3);
