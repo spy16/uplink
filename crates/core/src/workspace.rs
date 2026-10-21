@@ -16,6 +16,7 @@ use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
 use crate::note::{self, Note};
 use crate::queue::Queue;
+use crate::review;
 use crate::schedule::{self, RunState, Schedule, States};
 use crate::session::{self, Agent, Space};
 use crate::skills;
@@ -51,7 +52,7 @@ const GITIGNORE: &str = ".gitignore";
 /// The pinned unit every PR asked of your review goes to.
 pub const REVIEWER: &str = "reviews";
 const REVIEWER_TITLE: &str = "Reviews";
-const REVIEWER_BRIEF: &str = "Every PR someone asks you to review, triaged and pre-reviewed here — the trivial ones approved, the rest handed to you as tasks. Pick PRs on the Reviews page (⇧⌘P), run `uplink review`, or say \"review owner/repo#n\" in the terminal.\n\n## PRs\n";
+const REVIEWER_BRIEF: &str = "Every PR someone asks you to review, checked here against your rules in `review.md`. Each result lands in `prs/`; the Reviews page sorts PRs by it.\n\n## PRs\n";
 const REVIEWER_SKILL: &str = "uplink-reviewer";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
@@ -236,6 +237,7 @@ impl Workspace {
     /// The pinned unit that reviews what is asked of you, made the first time
     /// it is needed.
     pub fn reviewer(&self) -> Result<Unit> {
+        review::ensure_rules(&self.root)?;
         if let Ok(u) = self.unit(REVIEWER) {
             return Ok(u);
         }
@@ -285,25 +287,6 @@ impl Workspace {
         outbox.write(&path)?;
         self.deliver_feedback()?;
         Ok(u)
-    }
-
-    /// What the reviewer wrote against each PR in its ledger — the line after
-    /// the PR, e.g. `approved — config only`.
-    pub fn verdicts(&self) -> BTreeMap<github::Key, String> {
-        let Ok(u) = self.unit(REVIEWER) else {
-            return BTreeMap::new();
-        };
-        let src = u.doc.source();
-        u.prs()
-            .iter()
-            .filter_map(|p| {
-                let key = self.pr_key(&p.pr)?;
-                let line = &src[p.line.start..p.line.end];
-                let after = &line[(p.pr.span.end - p.line.start).min(line.len())..];
-                let verdict = after.trim_start_matches([' ', '—', '-', ':']).trim();
-                Some((key, verdict.to_string()))
-            })
-            .collect()
     }
 
     /// The PRs handed to the reviewer that it has not been given yet.
@@ -1211,7 +1194,7 @@ mod tests {
             title: String::new(),
             url: String::new(),
             author: "alex".into(),
-            updated: String::new(),
+            ..github::Requested::default()
         }
     }
 
@@ -1221,7 +1204,7 @@ mod tests {
         let ws = Workspace::create(&root).unwrap();
         let u = ws.reviewer().unwrap();
         let src = format!(
-            "{}- [acme/feed#3](https://github.com/acme/feed/pull/3) — approved\n",
+            "{}- [acme/feed#3](https://github.com/acme/feed/pull/3)\n",
             u.doc.source()
         );
         store::write(&u.file(), &src).unwrap();
@@ -1240,8 +1223,6 @@ mod tests {
 
         outbox.push(REVIEWER, ws.unhanded(&cache, &outbox).remove(0));
         assert!(ws.unhanded(&cache, &outbox).is_empty(), "queued once");
-
-        assert_eq!(ws.verdicts()["acme/feed#3"], "approved");
         std::fs::remove_dir_all(&root).ok();
     }
 }
