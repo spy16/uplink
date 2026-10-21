@@ -56,8 +56,7 @@ impl Queue {
         live: impl Fn(&Unit) -> bool,
     ) -> Self {
         let mut q = Queue::default();
-        // Review units are the Reviews page's to show.
-        for unit in units.into_iter().filter(|u| u.review().is_none()) {
+        for unit in units {
             let turn = unit.turn(live(&unit));
             let lane = match &turn {
                 Turn::Done => continue,

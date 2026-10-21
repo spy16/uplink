@@ -65,8 +65,8 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 40)]
         lines: u32,
     },
-    /// Open a review unit for a PR (a link, owner/repo#n, or repo#n), or
-    /// print the one it has; prints the slug.
+    /// Hand a PR (a link, owner/repo#n, or repo#n) to the reviewer; the app
+    /// runs the review. Prints the PR's key.
     Review { pr: String },
     /// Stop a unit's agent. Its conversation can be resumed.
     Kill { slug: String },
@@ -183,7 +183,15 @@ fn exec(cli: Cli) -> Result<()> {
         Cmd::Send { slug, text } => units.send(&slug, &text.join(" "))?,
         Cmd::Peek { slug, lines } => print!("{}", units.peek(&slug, lines)?),
         Cmd::Kill { slug } => units.kill(&slug)?,
-        Cmd::Review { pr } => println!("{}", units.review(&pr)?),
+        Cmd::Review { pr } => {
+            let (key, new) = uplink_reviews::api::hand(&host, &name, &pr)?;
+            let what = if new {
+                "handed to the reviewer"
+            } else {
+                "already under review"
+            };
+            println!("{key}: {what}");
+        }
         Cmd::Checkout { slug, repo, label } => {
             let c = units.checkout(&slug, &repo, label.as_deref())?;
             println!("{}", c.path.display());

@@ -1,4 +1,4 @@
-//! Every PR with a review unit, by where its current round stands.
+//! Every PR under review, by where its current round stands.
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
@@ -7,10 +7,11 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
-use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, navigate, report, widgets};
 
-use super::{NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
+use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
 use crate::api::{self, PrView, Section};
+use uplink_api::core::review::MAX_ROUNDS;
 
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
@@ -55,12 +56,7 @@ impl ReviewsScreen {
         };
         let sections = vec![
             section("Draft ready", lane.needs_you.0, None, Section::Draft),
-            section(
-                "Reviewing",
-                lane.working.0,
-                Some("the agent is reading"),
-                Section::Reviewing,
-            ),
+            section("Reviewing", lane.working.0, None, Section::Reviewing),
             section(
                 "With the author",
                 lane.owed.0,
@@ -79,6 +75,24 @@ impl ReviewsScreen {
 
     fn count(&self, s: Section) -> usize {
         self.prs.iter().filter(|p| p.section() == s).count()
+    }
+
+    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
+            return;
+        };
+        let host = ctx::host(cx);
+        report(api::again(&host, &ctx::workspace(cx), &key), window, cx);
+        self.reload(cx);
+    }
+
+    fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
+            return;
+        };
+        let host = ctx::host(cx);
+        report(api::forget(&host, &ctx::workspace(cx), &key), window, cx);
+        self.reload(cx);
     }
 }
 
@@ -113,6 +127,8 @@ impl Screen for ReviewsScreen {
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
             Hint::new("N", "Review a PR"),
+            Hint::new("R", "Review again"),
+            Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
         ]
     }
@@ -136,6 +152,8 @@ impl Render for ReviewsScreen {
                 }
             }))
             .on_action(|_: &NewReview, w, cx| new_review(w, cx))
+            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
+            .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| {
                 if let Some(url) = this.selected(cx).map(|p| p.url.clone()) {
                     cx.open_url(&url);
@@ -166,12 +184,15 @@ impl Row for Item {
         let s = &a.base.status;
         let types = &a.base.text_style;
         let (icon, color) = match p.section() {
+            Section::Reviewing if p.running.is_none() && p.failed.is_some() => {
+                (IconName::CircleX, s.danger.color.0)
+            }
             Section::Reviewing => (IconName::LoaderCircle, s.working.color.0),
             Section::Submitted => (IconName::Clock, a.base.lane.owed.0),
-            Section::Draft if p.current().is_some_and(|r| r.passed()) => {
-                (IconName::CircleCheck, s.ok.color.0)
+            Section::Draft if p.draft.as_ref().is_some_and(|d| d.blocking()) => {
+                (IconName::CircleAlert, s.warn.color.0)
             }
-            Section::Draft => (IconName::CircleAlert, s.warn.color.0),
+            Section::Draft => (IconName::CircleCheck, s.ok.color.0),
         };
         div()
             .px(px(10.))
@@ -231,39 +252,38 @@ impl Row for Item {
     }
 }
 
-/// The meta line: who wrote it, the round, and what the round is waiting on.
+/// The meta line: who wrote it, the round, and what the round waits on.
 fn facts(p: &PrView) -> String {
     let mut parts = Vec::new();
     if !p.author.is_empty() {
         parts.push(format!("by {}", p.author));
     }
     parts.push(format!("round {}", p.round));
-    parts.push(match p.section() {
-        Section::Reviewing if p.live => "agent reading".into(),
-        Section::Reviewing => "agent stopped".into(),
-        Section::Draft => match (&p.unreadable, p.current()) {
-            (Some(_), _) => "draft unreadable".into(),
-            (None, Some(r)) => {
-                let n = r.comments.len();
-                let failed = p.failed().len();
-                let mut out = format!("{n} comment{}", if n == 1 { "" } else { "s" });
-                if failed > 0 {
-                    out.push_str(&format!(
-                        " · {failed} rule{} failed",
-                        if failed == 1 { "" } else { "s" }
-                    ));
-                }
-                out
-            }
-            (None, None) => String::new(),
+    let comments = |n: usize| format!("{n} comment{}", if n == 1 { "" } else { "s" });
+    parts.push(match (p.section(), &p.draft) {
+        (Section::Reviewing, _) => match (p.running, &p.failed) {
+            (Some(t), _) => format!("reviewing {}m", t.as_secs() / 60),
+            (None, Some(f)) => format!("failed: {}", f.error),
+            (None, None) => "waiting for the next tick".into(),
         },
-        Section::Submitted if p.unresolved > 0 => format!(
+        (Section::Draft, Some(d)) if p.stale() => format!(
+            "{} · new commits since {}",
+            comments(d.comments.len()),
+            &d.head[..d.head.len().min(7)]
+        ),
+        (Section::Draft, Some(d)) => comments(d.comments.len()),
+        (Section::Submitted, _) if p.round >= MAX_ROUNDS => "3 re-reviews used".into(),
+        (Section::Submitted, _) if p.unresolved > 0 => format!(
             "{} open thread{}",
             p.unresolved,
             if p.unresolved == 1 { "" } else { "s" }
         ),
-        Section::Submitted => "waiting for new commits".into(),
+        (Section::Submitted, _) => "waiting for new commits".into(),
+        (Section::Draft, None) => String::new(),
     });
+    if p.cost_usd > 0. {
+        parts.push(format!("${:.2}", p.cost_usd));
+    }
     parts.retain(|s| !s.is_empty());
     parts.join(" · ")
 }

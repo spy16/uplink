@@ -13,6 +13,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 uplink-api = { path = "../../crates/api" }
 uplink-notes = { path = "../../plugins/notes", default-features = false }
+uplink-reviews = { path = "../../plugins/reviews", default-features = false }
 
 [lints]
 workspace = true

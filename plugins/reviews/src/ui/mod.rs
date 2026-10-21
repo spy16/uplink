@@ -17,7 +17,8 @@ actions!(
         Submit,
         Approve,
         Amend,
-        OpenAgent,
+        Again,
+        Forget,
         OpenOnGitHub,
         NextComment,
         PrevComment,
@@ -35,7 +36,7 @@ fn pr_route(key: &str) -> Route {
     Route::new(ID, format!("pr/{key}"))
 }
 
-/// Opens a review unit for `pr`, or the one it has, and shows it.
+/// Hands `pr` to the reviewer, or finds it under review, and shows it.
 fn start(pr: &str, window: &mut Window, cx: &mut App) {
     let host = ctx::host(cx);
     match api::review(&host, &ctx::workspace(cx), pr) {
@@ -118,10 +119,13 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("enter", OpenPr, list),
             KeyBinding::new("n", NewReview, list),
             KeyBinding::new("o", OpenOnGitHub, list),
+            KeyBinding::new("r", Again, list),
+            KeyBinding::new("x", Forget, list),
             KeyBinding::new("s", Submit, pr),
             KeyBinding::new("a", Approve, pr),
             KeyBinding::new("m", Amend, pr),
-            KeyBinding::new("t", OpenAgent, pr),
+            KeyBinding::new("r", Again, pr),
+            KeyBinding::new("x", Forget, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
             KeyBinding::new("space", ToggleComment, pr),
             KeyBinding::new("j", NextComment, pr),
