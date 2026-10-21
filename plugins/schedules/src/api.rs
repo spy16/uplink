@@ -41,6 +41,7 @@ impl Plugin for Schedules {
                 lane: Lane::YourTurn,
                 title: format!("Schedule failed: {}", s.title),
                 context: s.output.lines().last().unwrap_or("").to_string(),
+                detail: None,
                 who: "you".into(),
                 progress: None,
                 since: s.last,

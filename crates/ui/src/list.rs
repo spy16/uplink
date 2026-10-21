@@ -40,6 +40,8 @@ pub struct List<R: Row> {
     reveal: Rc<Cell<bool>>,
     /// Sections without panels, for a list that sits in a panel of its own.
     plain: bool,
+    /// Each row on a card of its own, for rows with more to say.
+    cards: bool,
     focus_handle: FocusHandle,
 }
 
@@ -51,12 +53,18 @@ impl<R: Row> List<R> {
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
             plain: false,
+            cards: false,
             focus_handle: cx.focus_handle(),
         }
     }
 
     pub fn plain(mut self) -> Self {
         self.plain = true;
+        self
+    }
+
+    pub fn cards(mut self, cards: bool) -> Self {
+        self.cards = cards;
         self
     }
 
@@ -197,10 +205,19 @@ impl<R: Row> List<R> {
                 let scroll = self.scroll.clone();
                 div()
                     .relative()
-                    .mx(px(6.))
-                    .rounded(px(a.frame.radius.control))
                     .border_1()
-                    .border_color(gpui::transparent_black())
+                    .map(|el| {
+                        if self.cards {
+                            el.mx(px(8.))
+                                .rounded(px(a.frame.radius.button.max(6.)))
+                                .bg(a.base.fill.inset_card.0)
+                                .border_color(a.base.fill.raised.0)
+                        } else {
+                            el.mx(px(6.))
+                                .rounded(px(a.frame.radius.control))
+                                .border_color(gpui::transparent_black())
+                        }
+                    })
                     .hover(|el| el.bg(a.base.fill.hover.0))
                     .when(selected && focused, |el| {
                         el.bg(a.accent.soft)
@@ -243,11 +260,12 @@ impl<R: Row> List<R> {
         } else {
             widgets::panel(Surface::Card, cx)
         };
+        let gap = if self.cards { 8. } else { 2. };
         section
             .flex_shrink_0()
-            .pb(px(6.))
+            .pb(px(if self.cards { 8. } else { 6. }))
             .child(header)
-            .child(div().flex().flex_col().gap(px(2.)).children(rows))
+            .child(div().flex().flex_col().gap(px(gap)).children(rows))
     }
 }
 
