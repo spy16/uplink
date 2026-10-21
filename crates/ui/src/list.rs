@@ -38,6 +38,8 @@ pub struct List<R: Row> {
     scroll: ScrollHandle,
     /// Set when the selection must be scrolled into view on the next paint.
     reveal: Rc<Cell<bool>>,
+    /// Sections without panels, for a list that sits in a panel of its own.
+    plain: bool,
     focus_handle: FocusHandle,
 }
 
@@ -48,8 +50,14 @@ impl<R: Row> List<R> {
             selected: None,
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
+            plain: false,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -230,7 +238,12 @@ impl<R: Row> List<R> {
                     })
             })
             .collect();
-        widgets::panel(Surface::Card, cx)
+        let section = if self.plain {
+            div()
+        } else {
+            widgets::panel(Surface::Card, cx)
+        };
+        section
             .flex_shrink_0()
             .pb(px(6.))
             .child(header)
@@ -258,7 +271,11 @@ impl<R: Row> Render for List<R> {
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.edge(false, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.edge(true, cx)))
-            .child(widgets::stack(panels, cx))
+            .child(if self.plain {
+                div().flex().flex_col().children(panels)
+            } else {
+                widgets::stack(panels, cx)
+            })
     }
 }
 
