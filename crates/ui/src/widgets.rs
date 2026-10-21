@@ -2,7 +2,11 @@
 //!
 //! [`appearance`]: crate::appearance
 
-use gpui::{App, Div, IntoElement, div, prelude::*, px};
+use gpui::{
+    App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, SharedString, Stateful, div,
+    point, prelude::*, px,
+};
+use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
 
@@ -80,4 +84,110 @@ pub fn hint(keys: &str, label: &str, cx: &App) -> impl IntoElement {
         .text_color(a.base.text.secondary.0)
         .when(!keys.is_empty(), |el| el.child(keycaps(keys, cx)))
         .child(label.to_string())
+}
+
+/// An icon on a small rounded tile, tinted by what it stands for.
+pub fn tile(icon: impl Into<gpui_kit::assets::IconName>, color: Hsla, size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.control.max(4.)))
+        .bg(color.alpha(0.12))
+        .child(
+            Icon::new(icon.into())
+                .size(px((size * 0.5).clamp(12., 20.)))
+                .text_color(color),
+        )
+}
+
+/// A labelled button with its key; the primary one in the accent.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: &str,
+    key: &str,
+    primary: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let a = appearance::get(cx);
+    let cap = keycap(key, cx);
+    div()
+        .id(id)
+        .h(px(38.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(a.frame.radius.button))
+        .cursor_pointer()
+        .font_weight(FontWeight::MEDIUM)
+        .map(|el| {
+            if primary {
+                el.bg(a.accent.accent)
+                    .text_color(a.accent.ink)
+                    .shadow(vec![BoxShadow {
+                        color: a.accent.glow,
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(12.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+            } else {
+                el.bg(a.base.fill.raised.0)
+                    .border_1()
+                    .border_color(a.base.fill.raised.0)
+                    .hover(|el| el.bg(a.base.fill.hover.0))
+            }
+        })
+        .child(div().flex_1().child(label.to_string()))
+        .child(if primary {
+            cap.bg(a.accent.ink.alpha(0.12))
+                .border_color(a.accent.ink.alpha(0.2))
+                .text_color(a.accent.ink)
+        } else {
+            cap
+        })
+}
+
+/// A square that is ticked in the accent when `on`.
+pub fn checkbox(on: bool, size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.chip))
+        .border_1()
+        .map(|el| {
+            if on {
+                el.bg(a.accent.accent).border_color(a.accent.accent).child(
+                    Icon::new(IconName::Check)
+                        .size(px(size - 6.))
+                        .text_color(a.accent.ink),
+                )
+            } else {
+                el.border_color(a.base.text.chrome.alpha(0.24))
+            }
+        })
+}
+
+/// A short word on a tint of its colour.
+pub fn pill(text: impl Into<SharedString>, color: Hsla, tint: Hsla, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    a.text(div(), &a.base.text_style.meta)
+        .text_size(px(11.5))
+        .px(px(7.))
+        .py(px(1.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded(px(a.frame.radius.chip))
+        .bg(tint)
+        .text_color(color)
+        .child(text.into())
 }

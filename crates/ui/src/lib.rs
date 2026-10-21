@@ -40,7 +40,16 @@ actions!(uplink, [Quit]);
 // The icons the screens use beyond gpui-kit's own.
 gpui_kit::assets::icon_assets!(
     Icons,
-    [Clock, GitPullRequest, Keyboard, Lock, SquarePen, Terminal]
+    [
+        Clock,
+        GitPullRequest,
+        Keyboard,
+        Lock,
+        MessageSquare,
+        SquarePen,
+        Terminal,
+        X
+    ]
 );
 
 /// Runs `f` in the focused window, for app-wide actions that need one. It
