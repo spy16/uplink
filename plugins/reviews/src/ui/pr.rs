@@ -1,5 +1,5 @@
-//! One PR: what it is, how it did against your rules and the reviewer's
-//! comments on the left; the verdict and what you can do about it on the
+//! One review unit's PR: what it does and how it did against your rules and
+//! the agent's comments on the left; the round and what you can do on the
 //! right.
 
 use std::collections::BTreeSet;
@@ -10,15 +10,18 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
 use uplink_api::core::github::LineComment;
-use uplink_api::core::review::{Comment, Review};
+use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
-use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, widgets};
+use uplink_ui::{
+    Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, unit_route, widgets,
+};
 
 use super::{
-    Approve, NextComment, OpenOnGitHub, PrevComment, RequestChanges, ReviewAgain, ToggleComment,
+    Amend, Approve, NextComment, OpenAgent, OpenOnGitHub, PrevComment, Submit, ToggleComment,
     list_route,
 };
 use crate::api::{self, PrView, Section};
@@ -30,6 +33,8 @@ const RULE_NAME_WIDTH: f32 = 120.;
 /// The comment body and excerpt sit under the path, past the checkbox.
 const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
+/// The approach panel's share of the left column, at most.
+const APPROACH_SHARE: f32 = 0.45;
 
 // ===== public types =====
 
@@ -67,13 +72,13 @@ impl PrScreen {
         screen
     }
 
-    /// A new result for a new head resets what was kept.
+    /// A new draft resets what was kept.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
         match api::pr(&host, &ctx::workspace(cx), &self.key) {
             Ok(pr) => {
-                let head = |p: &PrView| p.review.as_ref().map(|r| r.head.clone());
-                if self.pr.as_ref().map(head) != Some(head(&pr)) {
+                let draft = |p: &PrView| p.current().map(|r| (r.round, r.reviewed_at.clone()));
+                if self.pr.as_ref().map(draft) != Some(draft(&pr)) {
                     self.dropped.clear();
                     self.at = None;
                 }
@@ -88,16 +93,23 @@ impl PrScreen {
     fn comments(&self) -> &[Comment] {
         self.pr
             .as_ref()
-            .and_then(|p| p.review.as_ref())
+            .and_then(|p| p.current())
             .map_or(&[], |r| &r.comments)
     }
 
-    fn kept(&self) -> Vec<LineComment> {
+    fn kept(&self) -> Vec<&Comment> {
         self.comments()
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.dropped.contains(i))
-            .map(|(_, c)| LineComment {
+            .map(|(_, c)| c)
+            .collect()
+    }
+
+    fn line_comments(&self) -> Vec<LineComment> {
+        self.kept()
+            .into_iter()
+            .map(|c| LineComment {
                 path: c.path.clone(),
                 line: c.line,
                 body: c.body.clone(),
@@ -128,9 +140,27 @@ impl PrScreen {
         cx.notify();
     }
 
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = ctx::host(cx);
+        let blocking = self.kept().iter().any(|c| c.severity == "blocking");
+        let kept = self.line_comments();
+        match api::submit(&host, &ctx::workspace(cx), &self.key, &kept, blocking) {
+            Ok(()) => {
+                let what = if blocking {
+                    "Changes requested on"
+                } else {
+                    "Review submitted on"
+                };
+                toast(format!("{what} {}", api::short(&self.key)), window, cx);
+                navigate(list_route(), window, cx);
+            }
+            Err(e) => report(Err(e), window, cx),
+        }
+    }
+
     fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
-        let kept = self.kept();
+        let kept = self.line_comments();
         match api::approve(&host, &ctx::workspace(cx), &self.key, &kept) {
             Ok(()) => {
                 toast(format!("Approved {}", api::short(&self.key)), window, cx);
@@ -140,39 +170,28 @@ impl PrScreen {
         }
     }
 
-    fn request_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.key.clone();
-        let kept = self.kept();
         prompt(
-            format!("Request changes on {}", api::short(&key)),
-            "What needs to change?",
-            move |body, window, cx| {
+            format!("Amend the draft on {}", api::short(&key)),
+            "What should change?",
+            move |how, window, cx| {
                 let host = ctx::host(cx);
-                match api::request_changes(&host, &ctx::workspace(cx), &key, &body, &kept) {
-                    Ok(()) => {
-                        toast(
-                            format!("Changes requested on {}", api::short(&key)),
-                            window,
-                            cx,
-                        );
-                        navigate(list_route(), window, cx);
-                    }
-                    Err(e) => report(Err(e), window, cx),
-                }
+                report(
+                    api::amend(&host, &ctx::workspace(cx), &key, &how),
+                    window,
+                    cx,
+                );
             },
             window,
             cx,
         );
     }
 
-    fn review_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        report(
-            api::hand(&host, &ctx::workspace(cx), &[&self.key]),
-            window,
-            cx,
-        );
-        self.reload(cx);
+    fn open_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pr) = &self.pr {
+            navigate(unit_route(&pr.slug), window, cx);
+        }
     }
 
     /// The highlighted comment's line on GitHub, else the PR.
@@ -185,47 +204,31 @@ impl PrScreen {
         cx.open_url(&url);
     }
 
-    fn render_summary(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
-        let (label, text) = pr.summary();
-        let mut facts: Vec<String> = pr
-            .review
-            .as_ref()
-            .map(|r| r.files)
-            .filter(|&f| f > 0)
-            .map(|f| format!("{f} file{}", if f == 1 { "" } else { "s" }))
-            .into_iter()
-            .collect();
-        facts.push(pr.size());
-        facts.push(match pr.checks.as_deref() {
-            Some(c) => format!("checks {c}"),
-            None => "no checks".into(),
-        });
-        let tldr = label == "TL;DR";
+    fn render_approach(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
+        let facts = [
+            pr.size(),
+            match pr.checks.as_deref() {
+                Some(c) => format!("checks {c}"),
+                None => "no checks".into(),
+            },
+        ];
+        let body: AnyElement = match &pr.approach {
+            Some(text) => div()
+                .id("approach")
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(TextView::markdown("approach-md", text.clone()))
+                .into_any_element(),
+            None => div()
+                .text_color(a.base.text.secondary.0)
+                .child("The agent has not written it yet.")
+                .into_any_element(),
+        };
         card(cx)
-            .child(header(
-                a,
-                label,
-                tldr.then(|| {
-                    widgets::pill("AI", a.accent.accent, a.accent.soft, cx)
-                        .font_weight(FontWeight::SEMIBOLD)
-                }),
-                Some(facts.join(" · ")),
-            ))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .line_height(relative(1.6))
-                    .text_color(if tldr {
-                        a.base.text.primary.0
-                    } else {
-                        a.base.text.secondary.0
-                    })
-                    .child(if text.is_empty() {
-                        "No description.".to_string()
-                    } else {
-                        text
-                    }),
-            )
+            .flex_shrink(1.)
+            .max_h(relative(APPROACH_SHARE))
+            .child(header(a, "Approach", None, Some(facts.join(" · "))))
+            .child(body)
     }
 
     fn render_rules(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
@@ -238,14 +241,12 @@ impl PrScreen {
                     .child(format!("The reviewer's result would not read: {e}")),
             );
         }
-        let review = pr.review.as_ref();
-        if pr.section() == Section::PreReviewing {
+        let review = pr.current();
+        if pr.section() == Section::Reviewing {
             let names: Vec<String> = review
                 .map(|r| r.rules.iter().map(|rule| rule.name.clone()).collect())
                 .unwrap_or_default();
-            let waiting = div()
-                .text_color(s.working.color.0)
-                .child(pr.waiting().to_string());
+            let waiting = div().text_color(s.working.color.0).child(reading(pr));
             if names.is_empty() {
                 return el.child(waiting);
             }
@@ -271,7 +272,7 @@ impl PrScreen {
                                         .alpha(0.07)),
                                 )
                                 .child(div().flex_1())
-                                .child(div().text_color(s.working.color.0).child("queued")),
+                                .child(div().text_color(s.working.color.0).child("reading")),
                             None,
                             a,
                         )
@@ -356,8 +357,11 @@ impl PrScreen {
         let n = comments.len();
         let aside = (n > 0).then(|| format!("{n} · {} in your review", n - self.dropped.len()));
         let body: AnyElement = if n == 0 {
-            let (icon, message) = if pr.section() == Section::PreReviewing {
-                (IconName::Clock, "The reviewer hasn't reached this PR yet.")
+            let (icon, message) = if pr.section() == Section::Reviewing {
+                (
+                    IconName::Clock,
+                    "The agent has not written this round's draft yet.",
+                )
             } else {
                 (IconName::MessageSquare, "Nothing to comment on.")
             };
@@ -466,30 +470,46 @@ impl PrScreen {
     fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let s = &a.base.status;
         let verdict = Verdict::of(pr);
-        let review = pr.review.as_ref();
+        let review = pr.current();
         let (icon, color, title) = match verdict {
-            Verdict::PreReviewing => (IconName::LoaderCircle, s.working.color.0, "Pre-reviewing"),
-            Verdict::Ready => (IconName::CircleCheck, s.ok.color.0, "Ready to approve"),
-            Verdict::NeedsYou => (IconName::CircleAlert, s.warn.color.0, "Needs you"),
+            Verdict::Reviewing => (IconName::LoaderCircle, s.working.color.0, "Reviewing"),
+            Verdict::Ready => (IconName::CircleCheck, s.ok.color.0, "Draft: looks good"),
+            Verdict::NeedsYou => (
+                IconName::CircleAlert,
+                s.warn.color.0,
+                "Draft: needs changes",
+            ),
             Verdict::Mine => (IconName::Lock, s.warn.color.0, "Yours to review"),
+            Verdict::Submitted => (IconName::Clock, a.base.lane.owed.0, "With the author"),
         };
         let reason = match verdict {
-            Verdict::PreReviewing => capitalise(pr.waiting()),
-            Verdict::Ready => "Every rule passed.".into(),
+            Verdict::Reviewing => reading(pr),
+            Verdict::Ready => "Every rule passed and nothing blocks.".into(),
             Verdict::Mine => format!(
                 "It touches {}.",
                 review.and_then(|r| r.manual.clone()).unwrap_or_default()
             ),
-            Verdict::NeedsYou if pr.unreadable.is_some() => "The result would not read.".into(),
+            Verdict::NeedsYou if pr.unreadable.is_some() => "The draft would not read.".into(),
             Verdict::NeedsYou => {
                 let failed = pr.failed();
-                format!(
-                    "{} rule{} failed: {}.",
-                    failed.len(),
-                    if failed.len() == 1 { "" } else { "s" },
-                    failed.join(", ")
-                )
+                if failed.is_empty() {
+                    "A comment blocks.".into()
+                } else {
+                    format!(
+                        "{} rule{} failed: {}.",
+                        failed.len(),
+                        if failed.len() == 1 { "" } else { "s" },
+                        failed.join(", ")
+                    )
+                }
             }
+            Verdict::Submitted if pr.round >= MAX_ROUNDS => {
+                "This was the last round. New commits come to you.".into()
+            }
+            Verdict::Submitted => format!(
+                "Round {} starts when the author pushes and resolves every thread.",
+                pr.round + 1
+            ),
         };
         let n = self.comments().len();
         let checks = match pr.checks.as_deref() {
@@ -521,16 +541,12 @@ impl PrScreen {
             );
         let stats = [
             (
-                "Files",
-                div().child(
-                    review
-                        .map(|r| r.files)
-                        .filter(|&f| f > 0)
-                        .map_or("—".into(), |f| f.to_string()),
-                ),
+                "Round",
+                div().child(format!("{} of {MAX_ROUNDS}", pr.round)),
             ),
             ("Diff", diff),
             ("Checks", div().text_color(checks.1).child(checks.0)),
+            ("Open threads", div().child(pr.unresolved.to_string())),
             (
                 "Comments",
                 div().child(if n == 0 {
@@ -539,45 +555,43 @@ impl PrScreen {
                     format!("{} of {n} kept", n - self.dropped.len())
                 }),
             ),
-            (
-                "Reviewed",
-                div().child(reviewed.unwrap_or("not yet".into())),
-            ),
+            ("Drafted", div().child(reviewed.unwrap_or("not yet".into()))),
         ];
         let button =
             |id: &'static str, label: &str, key: &str, primary: bool, cx: &mut Context<Self>| {
                 widgets::button(id, label, key, primary, cx)
             };
-        let approve = |label, primary, cx: &mut Context<Self>| {
-            button("approve", label, "A", primary, cx)
+        let submit = |cx: &mut Context<Self>| {
+            button("submit", "Submit review", "S", true, cx)
+                .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx)))
+        };
+        let approve = |primary, cx: &mut Context<Self>| {
+            button("approve", "Approve", "A", primary, cx)
                 .on_click(cx.listener(|this, _, w, cx| this.approve(w, cx)))
         };
-        let changes = |primary, cx: &mut Context<Self>| {
-            button("changes", "Request changes", "C", primary, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.request_changes(w, cx)))
+        let amend = |cx: &mut Context<Self>| {
+            button("amend", "Amend draft", "M", false, cx)
+                .on_click(cx.listener(|this, _, w, cx| this.amend(w, cx)))
         };
-        let github = |primary, cx: &mut Context<Self>| {
-            button("github", "Open on GitHub", "O", primary, cx)
+        let agent = |cx: &mut Context<Self>| {
+            button("agent", "Open agent", "T", false, cx)
+                .on_click(cx.listener(|this, _, w, cx| this.open_agent(w, cx)))
+        };
+        let github = |cx: &mut Context<Self>| {
+            button("github", "Open on GitHub", "O", false, cx)
                 .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
         };
-        let again = |cx: &mut Context<Self>| {
-            button("again", "Review again", "R", false, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.review_again(w, cx)))
-        };
         let buttons = match verdict {
-            Verdict::PreReviewing => vec![github(false, cx), again(cx)],
-            Verdict::Ready => vec![approve("Approve", true, cx), github(false, cx), again(cx)],
-            Verdict::NeedsYou => vec![
-                changes(true, cx),
-                approve("Approve anyway", false, cx),
-                github(false, cx),
-                again(cx),
+            Verdict::Reviewing => vec![agent(cx), github(cx)],
+            Verdict::Ready => vec![approve(true, cx), amend(cx), agent(cx), github(cx)],
+            Verdict::NeedsYou | Verdict::Mine => vec![
+                submit(cx),
+                approve(false, cx),
+                amend(cx),
+                agent(cx),
+                github(cx),
             ],
-            Verdict::Mine => vec![
-                github(true, cx),
-                changes(false, cx),
-                approve("Approve", false, cx),
-            ],
+            Verdict::Submitted => vec![github(cx), agent(cx), approve(false, cx)],
         };
         let hairline = a.frame.panel.hairline.0;
         widgets::panel(Surface::Card, cx)
@@ -597,7 +611,7 @@ impl PrScreen {
                     .text_color(a.base.text.secondary.0)
                     .child(reason),
             )
-            .when(verdict == Verdict::PreReviewing, |el| {
+            .when(verdict == Verdict::Reviewing, |el| {
                 el.child(
                     div()
                         .h(px(3.))
@@ -651,29 +665,30 @@ impl Screen for PrScreen {
         let Some(p) = self.pr.as_ref() else {
             return Vec::new();
         };
-        let mut out = vec![
-            Span::mono(p.key.clone()),
-            Span::text(format!("· by {}", p.author)),
-        ];
-        if let Some(r) = &p.review {
-            let ago = time::from_rfc3339(&r.reviewed_at).map(fmt::ago);
-            out.push(Span::text(format!(
-                "· reviewed {} at",
-                ago.map_or("".into(), |a| format!("{a} ago"))
-            )));
-            out.push(Span::mono(r.head[..r.head.len().min(7)].to_string()));
+        let mut out = vec![Span::mono(p.key.clone())];
+        if !p.author.is_empty() {
+            out.push(Span::text(format!("· by {}", p.author)));
+        }
+        out.push(Span::text(format!("· round {}", p.round)));
+        if p.stale() {
+            out.push(Span::text("· new commits since the draft"));
         }
         out
     }
 
+    fn live(&self, _: &App) -> bool {
+        self.pr.as_ref().is_some_and(|p| p.live)
+    }
+
     fn hints(&self) -> Vec<Hint> {
         vec![
+            Hint::new("S", "Submit"),
             Hint::new("A", "Approve"),
-            Hint::new("C", "Request changes"),
+            Hint::new("M", "Amend"),
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
-            Hint::new("O", "Open on GitHub"),
-            Hint::new("⌘[", "Back"),
+            Hint::new("T", "Agent"),
+            Hint::new("O", "GitHub"),
         ]
     }
 }
@@ -693,9 +708,10 @@ impl Render for PrScreen {
             .size_full()
             .flex()
             .gap(px(a.frame.layout.panel_gap))
+            .on_action(cx.listener(|this, _: &Submit, w, cx| this.submit(w, cx)))
             .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
-            .on_action(cx.listener(|this, _: &RequestChanges, w, cx| this.request_changes(w, cx)))
-            .on_action(cx.listener(|this, _: &ReviewAgain, w, cx| this.review_again(w, cx)))
+            .on_action(cx.listener(|this, _: &Amend, w, cx| this.amend(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenAgent, w, cx| this.open_agent(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
@@ -709,16 +725,12 @@ impl Render for PrScreen {
                     .child(self.error.clone().unwrap_or_default()),
             );
         };
-        let manual = pr
-            .review
-            .as_ref()
-            .and_then(|r| r.manual.clone())
-            .filter(|_| pr.section() != Section::PreReviewing);
+        let manual = pr.current().and_then(|r| r.manual.clone());
         let mut left = Vec::new();
         if let Some(m) = manual {
             left.push(banner(&m, &a, cx));
         }
-        left.push(self.render_summary(&pr, &a, cx));
+        left.push(self.render_approach(&pr, &a, cx));
         left.push(self.render_rules(&pr, &a, cx));
         left.push(self.render_comments(&pr, &a, cx));
         root.child(widgets::stack(left, cx).flex_1().min_w_0())
@@ -730,27 +742,31 @@ impl Render for PrScreen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
-    PreReviewing,
+    Reviewing,
     Ready,
     NeedsYou,
     Mine,
+    Submitted,
 }
 
 impl Verdict {
     fn of(pr: &PrView) -> Self {
-        match pr.section() {
-            Section::PreReviewing => Self::PreReviewing,
-            Section::Ready => Self::Ready,
-            Section::NeedsYou
-                if pr
-                    .review
-                    .as_ref()
-                    .is_some_and(|r: &Review| r.manual.is_some()) =>
-            {
-                Self::Mine
-            }
-            Section::NeedsYou => Self::NeedsYou,
+        match (pr.section(), pr.current()) {
+            (Section::Reviewing, _) => Self::Reviewing,
+            (Section::Submitted, _) => Self::Submitted,
+            (Section::Draft, Some(r)) if r.manual.is_some() => Self::Mine,
+            (Section::Draft, Some(r)) if r.passed() => Self::Ready,
+            (Section::Draft, _) => Self::NeedsYou,
         }
+    }
+}
+
+/// What a round still being drafted is waiting on.
+fn reading(pr: &PrView) -> String {
+    match (pr.live, pr.round) {
+        (false, _) => "The agent stopped before it wrote a draft. Open it with T.".into(),
+        (true, 1) => "The agent is reading the PR.".into(),
+        (true, n) => format!("Round {n}: the agent is reading the new commits."),
     }
 }
 
@@ -899,13 +915,6 @@ fn excerpt(c: &Comment, a: &Appearance) -> impl IntoElement {
                         .child(line.replace('\t', "    ")),
                 )
         }))
-}
-
-fn capitalise(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }
 
 /// GitHub anchors a file in a PR's diff by the SHA-256 of its path.

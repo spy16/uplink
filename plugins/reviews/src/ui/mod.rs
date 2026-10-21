@@ -3,7 +3,7 @@ mod pr;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
-use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, report, unit_route};
+use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt, report};
 
 use crate::api::{self, ID};
 use list::ReviewsScreen;
@@ -13,10 +13,11 @@ actions!(
     reviews,
     [
         OpenPr,
-        ReviewAgain,
-        ReviewAll,
+        NewReview,
+        Submit,
         Approve,
-        RequestChanges,
+        Amend,
+        OpenAgent,
         OpenOnGitHub,
         NextComment,
         PrevComment,
@@ -34,31 +35,40 @@ fn pr_route(key: &str) -> Route {
     Route::new(ID, format!("pr/{key}"))
 }
 
+/// Opens a review unit for `pr`, or the one it has, and shows it.
+fn start(pr: &str, window: &mut Window, cx: &mut App) {
+    let host = ctx::host(cx);
+    match api::review(&host, &ctx::workspace(cx), pr) {
+        Ok(key) => navigate(pr_route(&key), window, cx),
+        Err(e) => report(Err(e), window, cx),
+    }
+}
+
+/// Asks for a PR link and reviews it.
+fn new_review(window: &mut Window, cx: &mut App) {
+    prompt(
+        "Review a PR",
+        "A PR link, or owner/repo#n",
+        |pr, window, cx| start(pr.trim(), window, cx),
+        window,
+        cx,
+    );
+}
+
 impl UiPlugin for ReviewsUi {
     fn id(&self) -> &'static str {
         ID
     }
 
-    fn pages(&self, cx: &App) -> Vec<Page> {
-        let live = api::reviewer_live(&ctx::host(cx), &ctx::workspace(cx));
-        vec![
-            Page {
-                route: list_route(),
-                title: "Reviews".into(),
-                icon: IconName::Github,
-                pinned: false,
-                badge: None,
-                live: None,
-            },
-            Page {
-                route: unit_route(api::reviewer_slug()),
-                title: "reviews".into(),
-                icon: IconName::Bot,
-                pinned: true,
-                badge: None,
-                live: Some(live),
-            },
-        ]
+    fn pages(&self, _: &App) -> Vec<Page> {
+        vec![Page {
+            route: list_route(),
+            title: "Reviews".into(),
+            icon: IconName::Github,
+            pinned: false,
+            badge: None,
+            live: None,
+        }]
     }
 
     fn open(&self, route: &Route, _: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
@@ -75,6 +85,7 @@ impl UiPlugin for ReviewsUi {
                 navigate(list_route(), window, cx)
             })
             .icon(IconName::Github),
+            Command::new("Reviews", "Review a PR…", new_review).icon(IconName::Github),
             Command::new("Reviews", "Edit review rules", |window, cx| {
                 let host = ctx::host(cx);
                 match api::rules(&host, &ctx::workspace(cx)) {
@@ -86,19 +97,32 @@ impl UiPlugin for ReviewsUi {
         ]
     }
 
+    fn fallback(&self, text: &str, _: &App) -> Vec<Command> {
+        let Some(key) = api::link(text) else {
+            return Vec::new();
+        };
+        vec![
+            Command::new(
+                "Reviews",
+                format!("Submit {} for review", api::short(&key)),
+                move |window, cx| start(&key, window, cx),
+            )
+            .icon(IconName::Github),
+        ]
+    }
+
     fn bindings(&self) -> Vec<KeyBinding> {
         let list = Some("Reviews && !Input");
         let pr = Some("Pr && !Input");
         vec![
             KeyBinding::new("enter", OpenPr, list),
-            KeyBinding::new("a", Approve, list),
+            KeyBinding::new("n", NewReview, list),
             KeyBinding::new("o", OpenOnGitHub, list),
-            KeyBinding::new("r", ReviewAgain, list),
-            KeyBinding::new("shift-r", ReviewAll, list),
+            KeyBinding::new("s", Submit, pr),
             KeyBinding::new("a", Approve, pr),
-            KeyBinding::new("c", RequestChanges, pr),
+            KeyBinding::new("m", Amend, pr),
+            KeyBinding::new("t", OpenAgent, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
-            KeyBinding::new("r", ReviewAgain, pr),
             KeyBinding::new("space", ToggleComment, pr),
             KeyBinding::new("j", NextComment, pr),
             KeyBinding::new("k", PrevComment, pr),

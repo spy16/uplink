@@ -1,17 +1,15 @@
-//! Every PR waiting on your review, in three sections by the reviewer's
-//! result.
+//! Every PR with a review unit, by where its current round stands.
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
-    prelude::*, px, relative,
+    prelude::*, px,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
-use uplink_ui::appearance::{self, Appearance, Surface};
+use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
-use uplink_ui::{Hint, Screen, Span, ctx, navigate, report, toast, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
 
-use super::{Approve, OpenOnGitHub, OpenPr, ReviewAgain, ReviewAll, pr_route};
+use super::{NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
 use crate::api::{self, PrView, Section};
 
 pub struct ReviewsScreen {
@@ -56,18 +54,18 @@ impl ReviewsScreen {
                 .collect(),
         };
         let sections = vec![
+            section("Draft ready", lane.needs_you.0, None, Section::Draft),
             section(
-                "Ready to approve",
-                lane.ready.0,
-                Some("every rule passed"),
-                Section::Ready,
-            ),
-            section("Needs you", lane.needs_you.0, None, Section::NeedsYou),
-            section(
-                "Pre-reviewing",
+                "Reviewing",
                 lane.working.0,
-                Some("checking against your rules"),
-                Section::PreReviewing,
+                Some("the agent is reading"),
+                Section::Reviewing,
+            ),
+            section(
+                "With the author",
+                lane.owed.0,
+                Some("submitted; watching for new commits"),
+                Section::Submitted,
             ),
         ];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
@@ -82,40 +80,6 @@ impl ReviewsScreen {
     fn count(&self, s: Section) -> usize {
         self.prs.iter().filter(|p| p.section() == s).count()
     }
-
-    fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.selected(cx) else { return };
-        if p.section() != Section::Ready {
-            return report(
-                Err(anyhow::anyhow!("{} needs you: open it first", p.key)),
-                window,
-                cx,
-            );
-        }
-        let key = p.key.clone();
-        let host = ctx::host(cx);
-        match api::approve(&host, &ctx::workspace(cx), &key, &[]) {
-            Ok(()) => toast(format!("Approved {}", api::short(&key)), window, cx),
-            Err(e) => report(Err(e), window, cx),
-        }
-        self.reload(cx);
-    }
-
-    fn review_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
-            return;
-        };
-        let host = ctx::host(cx);
-        report(api::hand(&host, &ctx::workspace(cx), &[&key]), window, cx);
-        self.reload(cx);
-    }
-
-    fn review_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        let keys = api::unreviewed(&self.prs);
-        report(api::hand(&host, &ctx::workspace(cx), &keys), window, cx);
-        self.reload(cx);
-    }
 }
 
 impl Screen for ReviewsScreen {
@@ -125,21 +89,21 @@ impl Screen for ReviewsScreen {
 
     fn subtitle(&self, cx: &App) -> Vec<Span> {
         if self.prs.is_empty() {
-            return vec![Span::text("nothing waiting on your review")];
+            return vec![Span::text("no reviews open")];
         }
         let lane = &appearance::get(cx).base.lane;
         vec![
             Span::dot(
-                lane.ready.0,
-                format!("{} ready", self.count(Section::Ready)),
-            ),
-            Span::dot(
                 lane.needs_you.0,
-                format!("{} need you", self.count(Section::NeedsYou)),
+                format!("{} drafts", self.count(Section::Draft)),
             ),
             Span::dot(
                 lane.working.0,
-                format!("{} pre-reviewing", self.count(Section::PreReviewing)),
+                format!("{} reviewing", self.count(Section::Reviewing)),
+            ),
+            Span::dot(
+                lane.owed.0,
+                format!("{} with authors", self.count(Section::Submitted)),
             ),
         ]
     }
@@ -148,9 +112,8 @@ impl Screen for ReviewsScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("A", "Approve"),
-            Hint::new("R", "Review again"),
-            Hint::new("⇧R", "Review all"),
+            Hint::new("N", "Review a PR"),
+            Hint::new("O", "Open on GitHub"),
         ]
     }
 }
@@ -172,9 +135,7 @@ impl Render for ReviewsScreen {
                     navigate(pr_route(&p.key), window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
-            .on_action(cx.listener(|this, _: &ReviewAgain, w, cx| this.review_again(w, cx)))
-            .on_action(cx.listener(|this, _: &ReviewAll, w, cx| this.review_all(w, cx)))
+            .on_action(|_: &NewReview, w, cx| new_review(w, cx))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| {
                 if let Some(url) = this.selected(cx).map(|p| p.url.clone()) {
                     cx.open_url(&url);
@@ -185,9 +146,7 @@ impl Render for ReviewsScreen {
                     widgets::panel(Surface::Card, cx)
                         .p(px(18.))
                         .text_color(a.base.text.secondary.0)
-                        .child(
-                            "Nothing waiting on your review. GitHub is asked every few minutes.",
-                        ),
+                        .child("No reviews open. Press N, or paste a PR link in ⌘K, to start one."),
                 )
             })
             .child(self.list.clone())
@@ -206,156 +165,105 @@ impl Row for Item {
         let p = &self.0;
         let s = &a.base.status;
         let types = &a.base.text_style;
-        let title = a
-            .text(div(), &types.row_title)
-            .min_w_0()
-            .truncate()
-            .child(p.title.clone());
-        let row = div().px(px(10.)).flex().items_center().gap(px(12.));
-        let row = match p.section() {
-            Section::PreReviewing => row
-                .h(px(a.base.rows.review_queued.height))
-                .child(widgets::tile(IconName::Clock, s.working.color.0, 20., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(title.max_w(relative(0.64)))
-                        .child(
-                            a.text(div(), &types.meta)
-                                .truncate()
-                                .text_color(a.base.text.tertiary.0)
-                                .child(format!("{} · by {}", p.waiting(), p.author)),
-                        ),
-                ),
-            section => {
-                let (icon, color) =
-                    match (section, p.review.as_ref().and_then(|r| r.manual.as_ref())) {
-                        (Section::Ready, _) => (IconName::CircleCheck, s.ok.color.0),
-                        (_, Some(_)) => (IconName::Lock, s.warn.color.0),
-                        _ => (IconName::CircleAlert, s.warn.color.0),
-                    };
-                row.h(px(a.base.rows.review.height))
-                    .py(px(a.base.rows.review.padding_y))
-                    .child(widgets::tile(icon, color, 24., cx))
+        let (icon, color) = match p.section() {
+            Section::Reviewing => (IconName::LoaderCircle, s.working.color.0),
+            Section::Submitted => (IconName::Clock, a.base.lane.owed.0),
+            Section::Draft if p.current().is_some_and(|r| r.passed()) => {
+                (IconName::CircleCheck, s.ok.color.0)
+            }
+            Section::Draft => (IconName::CircleAlert, s.warn.color.0),
+        };
+        div()
+            .px(px(10.))
+            .h(px(a.base.rows.review.height))
+            .py(px(a.base.rows.review.padding_y))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(widgets::tile(icon, color, 24., cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        a.text(div(), &types.row_title)
+                            .min_w_0()
+                            .truncate()
+                            .child(p.title.clone()),
+                    )
+                    .child(
+                        a.text(div(), &types.meta)
+                            .min_w_0()
+                            .truncate()
+                            .text_color(a.base.text.secondary.0)
+                            .child(facts(p)),
+                    ),
+            )
+            .child(
+                a.text(div(), &types.mono_meta)
+                    .w(px(92.))
+                    .flex()
+                    .justify_end()
+                    .text_color(a.base.text.tertiary.0)
+                    .child(api::short(&p.key).to_string()),
+            )
+            .child(
+                a.text(div(), &types.mono_meta)
+                    .w(px(96.))
+                    .flex()
+                    .justify_end()
+                    .gap(px(6.))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(title)
-                            .child(facts(p, &a, cx)),
+                            .text_color(s.ok.color.0)
+                            .child(format!("+{}", p.additions)),
                     )
-            }
-        };
-        row.child(
-            a.text(div(), &types.mono_meta)
-                .w(px(92.))
-                .flex()
-                .justify_end()
-                .text_color(a.base.text.tertiary.0)
-                .child(api::short(&p.key).to_string()),
-        )
-        .child(
-            a.text(div(), &types.mono_meta)
-                .w(px(96.))
-                .flex()
-                .justify_end()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_color(s.ok.color.0)
-                        .child(format!("+{}", p.additions)),
-                )
-                .child(
-                    div()
-                        .text_color(s.danger.color.0)
-                        .child(format!("−{}", p.deletions)),
-                ),
-        )
-        .into_any_element()
+                    .child(
+                        div()
+                            .text_color(s.danger.color.0)
+                            .child(format!("−{}", p.deletions)),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
-/// The meta line: what passed, or what needs you and why.
-fn facts(p: &PrView, a: &Appearance, cx: &App) -> impl IntoElement {
-    let s = &a.base.status;
-    let secondary = a.base.text.secondary.0;
-    let word = |text: String, color| div().flex_shrink_0().text_color(color).child(text);
-    let mark = |ok: bool, name: &str| {
-        let color = if ok { s.ok.color.0 } else { s.warn.color.0 };
-        div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(3.))
-            .text_color(color)
-            .child(Icon::new(if ok { IconName::Check } else { IconName::X }).size(px(12.)))
-            .child(name.to_string())
-    };
-    let mut parts: Vec<AnyElement> = Vec::new();
-    match &p.review {
-        Some(r) if p.section() == Section::Ready => {
-            parts.extend(
-                r.rules
-                    .iter()
-                    .map(|rule| mark(true, &rule.name).into_any_element()),
-            );
-        }
-        Some(r) => {
-            if r.manual.is_some() {
-                let m = &a.base.always_mine;
-                parts.push(
-                    widgets::pill("always mine", m.title.0, m.background.0, cx)
-                        .border_1()
-                        .border_color(m.border.0)
-                        .child(Icon::new(IconName::Lock).size(px(11.)))
-                        .into_any_element(),
-                );
-            }
-            parts.extend(
-                r.rules
-                    .iter()
-                    .filter(|rule| !rule.ok)
-                    .map(|rule| mark(false, &rule.name).into_any_element()),
-            );
-            let passed = r.rules.iter().filter(|rule| rule.ok).count();
-            if passed > 0 {
-                parts.push(word(format!("{passed} pass"), secondary).into_any_element());
-            }
-        }
-        None => parts.push(word("result unreadable".into(), s.warn.color.0).into_any_element()),
+/// The meta line: who wrote it, the round, and what the round is waiting on.
+fn facts(p: &PrView) -> String {
+    let mut parts = Vec::new();
+    if !p.author.is_empty() {
+        parts.push(format!("by {}", p.author));
     }
-    let n = p.review.as_ref().map_or(0, |r| r.comments.len());
-    if n > 0 {
-        let noun = if n == 1 { "comment" } else { "comments" };
-        parts.push(word(format!("· {n} {noun}"), secondary).into_any_element());
-    }
-    let summary = p.summary().1;
-    a.text(div(), &a.base.text_style.meta)
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .overflow_hidden()
-        .children(parts)
-        .when(
-            p.section() == Section::NeedsYou && !summary.is_empty(),
-            |el| {
-                el.child(div().flex_shrink_0().text_color(secondary).child("·"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(secondary)
-                            .child(summary),
-                    )
-            },
-        )
+    parts.push(format!("round {}", p.round));
+    parts.push(match p.section() {
+        Section::Reviewing if p.live => "agent reading".into(),
+        Section::Reviewing => "agent stopped".into(),
+        Section::Draft => match (&p.unreadable, p.current()) {
+            (Some(_), _) => "draft unreadable".into(),
+            (None, Some(r)) => {
+                let n = r.comments.len();
+                let failed = p.failed().len();
+                let mut out = format!("{n} comment{}", if n == 1 { "" } else { "s" });
+                if failed > 0 {
+                    out.push_str(&format!(
+                        " · {failed} rule{} failed",
+                        if failed == 1 { "" } else { "s" }
+                    ));
+                }
+                out
+            }
+            (None, None) => String::new(),
+        },
+        Section::Submitted if p.unresolved > 0 => format!(
+            "{} open thread{}",
+            p.unresolved,
+            if p.unresolved == 1 { "" } else { "s" }
+        ),
+        Section::Submitted => "waiting for new commits".into(),
+    });
+    parts.retain(|s| !s.is_empty());
+    parts.join(" · ")
 }

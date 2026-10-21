@@ -91,9 +91,6 @@ fn summarise(events: &[&Event]) -> Vec<String> {
             Kind::Reviewed => format!("reviewed by {by}"),
             Kind::Approved => format!("approved by {by}"),
             Kind::ChecksFailing => "checks failing".into(),
-            Kind::Pushed => format!("new commits by {by}"),
-            Kind::Requested if e.by.is_none() => "review requested".into(),
-            Kind::Requested => format!("review requested by {by}"),
             Kind::Merged => "merged".into(),
             Kind::Closed => "closed without merging".into(),
         };

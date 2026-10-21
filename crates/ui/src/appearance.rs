@@ -431,7 +431,6 @@ pub struct Rows {
     pub board_comfortable: RowMetric,
     pub board_compact: RowMetric,
     pub review: RowMetric,
-    pub review_queued: RowMetric,
     pub palette_item: RowMetric,
     pub rule_row: RowMetric,
     pub nav_item: RowMetric,
