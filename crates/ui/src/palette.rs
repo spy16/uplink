@@ -1,8 +1,7 @@
 //! ⌘K: the screen's commands first, then every plugin's, filtered as you
 //! type. Enter runs, arrows move, Escape leaves.
 
-use crate::px;
-use gpui::{App, Context, Entity, KeyBinding, Subscription, Window, actions, div, prelude::*};
+use gpui::{App, Context, Entity, KeyBinding, Subscription, Window, actions, div, prelude::*, px};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 

@@ -6,12 +6,11 @@ use std::time::Duration;
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Task, Window,
-    actions, div, prelude::*,
+    actions, div, prelude::*, px,
 };
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::TextView;
 use uplink_api::Host;
-use uplink_ui::px;
 use uplink_ui::{appearance, ctx, report};
 
 use crate::api;
