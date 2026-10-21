@@ -546,7 +546,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Page5, window, cx| this.open_page(4, window, cx)))
             .on_action(cx.listener(|this, _: &Page6, window, cx| this.open_page(5, window, cx)))
             .child(
-                img(a.backdrop.clone())
+                img(a.backdrop())
                     .absolute()
                     .inset_0()
                     .size_full()

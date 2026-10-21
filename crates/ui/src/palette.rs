@@ -50,6 +50,14 @@ pub fn open(window: &mut Window, cx: &mut App) {
     for plugin in plugins.0.iter() {
         all.extend(plugin.commands(cx));
     }
+    if appearance::get(cx).backdrops.len() > 1 {
+        all.push(
+            Command::new("Appearance", "Next backdrop", |_, cx| {
+                appearance::next_backdrop(cx)
+            })
+            .icon(gpui_kit::assets::IconName::Image),
+        );
+    }
     let view = cx.new(|cx| {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run…"));
         let sub = cx.subscribe_in(
