@@ -5,11 +5,11 @@
 
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui::{
     App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
-    SharedString, Styled, point, px, relative, rgb,
+    Pixels, SharedString, Styled, point, relative, rgb,
 };
 use serde::{Deserialize, Deserializer};
 use uplink_api::Lane;
@@ -57,6 +57,10 @@ const IMAGES: [(&str, &[u8]); 5] = [
 const DEFAULT_FRAME: &str = "tight";
 const FALLBACK_UI: &str = ".SystemUIFont";
 const FALLBACK_MONO: [&str; 2] = ["SF Mono", "Menlo"];
+const SCALES: std::ops::RangeInclusive<f32> = 0.8..=1.6;
+
+/// How much bigger than the tokens everything is drawn; set once at start.
+static SCALE: OnceLock<f32> = OnceLock::new();
 
 // ===== public types =====
 
@@ -471,6 +475,16 @@ pub struct Hex(pub Hsla);
 
 // ===== public API =====
 
+/// `v` token pixels at the configured scale. Views size everything with
+/// this, so `[appearance] scale` grows text, rows and spacing together.
+pub fn px(v: f32) -> Pixels {
+    gpui::px(v * scale())
+}
+
+pub fn scale() -> f32 {
+    SCALE.get().copied().unwrap_or(1.)
+}
+
 /// The look in force.
 pub fn get(cx: &App) -> Rc<Appearance> {
     cx.global::<Current>().0.clone()
@@ -485,6 +499,12 @@ pub fn init(config: &toml::Table, cx: &mut App) {
             eprintln!("uplink: [appearance]: {e}");
             Settings::default()
         });
+    let _ = SCALE.set(
+        settings
+            .scale
+            .unwrap_or(1.)
+            .clamp(*SCALES.start(), *SCALES.end()),
+    );
     let base: Base = toml::from_str(BASE).expect("base.toml");
     let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
     let frame = settings.frame.as_deref().unwrap_or(DEFAULT_FRAME);
@@ -658,6 +678,8 @@ struct Settings {
     accent: Option<String>,
     density: Density,
     scrim_boost: f32,
+    /// 1 draws the tokens as they are; 1.15 is 15% bigger.
+    scale: Option<f32>,
 }
 
 #[derive(Deserialize)]
