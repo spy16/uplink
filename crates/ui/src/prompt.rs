@@ -3,9 +3,10 @@
 
 use std::rc::Rc;
 
+use crate::px;
 use gpui::{
     App, BoxShadow, Context, Entity, FontWeight, SharedString, Subscription, Window, div, point,
-    prelude::*, px,
+    prelude::*,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;

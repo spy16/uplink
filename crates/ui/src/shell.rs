@@ -4,10 +4,11 @@
 
 use std::rc::Rc;
 
+use crate::px;
 use gpui::{
     AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
     MouseButton, ObjectFit, Pixels, SharedString, Stateful, Task, WeakEntity, Window, actions, div,
-    img, linear_color_stop, linear_gradient, point, prelude::*, px,
+    img, linear_color_stop, linear_gradient, point, prelude::*,
 };
 use gpui_kit::component::{Icon, IconName};
 
