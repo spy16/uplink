@@ -1,7 +1,7 @@
 //! A screen is what fills the content area: a GPUI view the shell can ask
 //! for its title, its keys and its palette entries.
 
-use gpui::{AnyView, App, Entity, Focusable, Hsla, Render, SharedString, Window};
+use gpui::{AnyElement, AnyView, App, Entity, Focusable, Hsla, Render, SharedString, Window};
 
 use crate::{Command, Hint};
 
@@ -10,6 +10,16 @@ pub trait Screen: Render + Focusable {
 
     fn subtitle(&self, _cx: &App) -> Vec<Span> {
         Vec::new()
+    }
+
+    /// The screen is an agent that is running; a live dot leads its title.
+    fn live(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// Where it stands, at the toolbar's right.
+    fn status(&self, _cx: &App) -> Option<AnyElement> {
+        None
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -60,6 +70,8 @@ pub trait AnyScreen {
     fn view(&self) -> AnyView;
     fn title(&self, cx: &App) -> SharedString;
     fn subtitle(&self, cx: &App) -> Vec<Span>;
+    fn live(&self, cx: &App) -> bool;
+    fn status(&self, cx: &App) -> Option<AnyElement>;
     fn hints(&self, cx: &App) -> Vec<Hint>;
     fn commands(&self, cx: &App) -> Vec<Command>;
     fn focus(&self, window: &mut Window, cx: &mut App);
@@ -76,6 +88,14 @@ impl<T: Screen> AnyScreen for Entity<T> {
 
     fn subtitle(&self, cx: &App) -> Vec<Span> {
         self.read(cx).subtitle(cx)
+    }
+
+    fn live(&self, cx: &App) -> bool {
+        self.read(cx).live(cx)
+    }
+
+    fn status(&self, cx: &App) -> Option<AnyElement> {
+        self.read(cx).status(cx)
     }
 
     fn hints(&self, cx: &App) -> Vec<Hint> {

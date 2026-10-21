@@ -127,6 +127,10 @@ impl Screen for ControlScreen {
         ))]
     }
 
+    fn live(&self, _: &App) -> bool {
+        self.terminal.is_some()
+    }
+
     fn hints(&self) -> Vec<Hint> {
         Vec::new()
     }

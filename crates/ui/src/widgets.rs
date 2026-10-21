@@ -2,13 +2,17 @@
 //!
 //! [`appearance`]: crate::appearance
 
+use std::time::Duration;
+
 use gpui::{
-    App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, SharedString, Stateful, div,
-    point, prelude::*, px,
+    Animation, AnimationExt, App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement,
+    SharedString, Stateful, div, point, prelude::*, pulsating_between, px,
 };
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
+
+const LIVE_DOT: f32 = 8.;
 
 /// A surface floating over the art: fill, rounding, border and shadow, or in
 /// a hairline frame a square fill that the caller splits with hairlines.
@@ -215,4 +219,30 @@ pub fn switch(on: bool, cx: &App) -> Div {
         } else {
             s.off.knob.0.alpha(s.off.knob_alpha)
         }))
+}
+
+/// A running agent: a green dot that breathes. Shown wherever an agent is
+/// up, and nowhere else.
+pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let green = a.base.status.ok.color.0;
+    div()
+        .size(px(LIVE_DOT))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(green)
+        .shadow(vec![BoxShadow {
+            color: green.alpha(0.6),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(6.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(1800))
+                .repeat()
+                .with_easing(pulsating_between(0.35, 1.)),
+            |dot, delta| dot.opacity(delta),
+        )
 }
