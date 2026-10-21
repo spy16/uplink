@@ -51,11 +51,7 @@ const SEEN: &str = "seen.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
 const GITIGNORE: &str = ".gitignore";
-/// The pinned unit every PR asked of your review goes to.
-pub const REVIEWER: &str = "reviews";
-const REVIEWER_TITLE: &str = "Reviews";
-const REVIEWER_BRIEF: &str = "Every PR someone asks you to review, checked here against your rules in `review.md`. Each result lands in `prs/`; the Reviews page sorts PRs by it.\n\n## PRs\n";
-const REVIEWER_SKILL: &str = "uplink-reviewer";
+const REVIEW_SKILL: &str = "uplink-review";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
 /// are what an agent leaves in a unit's folder, and they carry whatever it
@@ -236,68 +232,90 @@ impl Workspace {
         Ok(true)
     }
 
-    /// The pinned unit that reviews what is asked of you, made the first time
-    /// it is needed.
-    pub fn reviewer(&self) -> Result<Unit> {
+    // ----- reviews -----
+
+    /// Every review unit not yet closed.
+    pub fn reviews(&self) -> Vec<Unit> {
+        self.units()
+            .into_iter()
+            .filter(|u| u.review().is_some() && u.state() != State::Closed)
+            .collect()
+    }
+
+    /// The review unit for `pr` — a key, a link, or `repo#n` under the org —
+    /// opened and started when there is none. One unit per PR: asking again
+    /// returns the one there is. The flag says whether it is new.
+    pub fn review(&self, pr: &str) -> Result<(Unit, bool)> {
+        let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
+            what: "a PR".into(),
+            value: pr.to_string(),
+        })?;
+        if let Some(u) = self
+            .reviews()
+            .into_iter()
+            .find(|u| u.review() == Some(key.as_str()))
+        {
+            return Ok((u, false));
+        }
         review::ensure_rules(&self.root)?;
-        if let Ok(u) = self.unit(REVIEWER) {
-            return Ok(u);
-        }
-        let front = format!("{}: true\n", unit::PINNED);
-        self.write_unit(REVIEWER, REVIEWER_TITLE, REVIEWER_BRIEF, &front)
+        let (repo, number) = key.rsplit_once('#').unwrap_or((&key, ""));
+        let url = format!("https://github.com/{repo}/pull/{number}");
+        let brief = format!(
+            "Review [{key}]({url}) with `{REVIEW_SKILL}`. The draft goes in `{}` and the approach in `{}`; the person submits it.\n\n## PRs\n\n- [{key}]({url})",
+            review::DRAFT,
+            review::APPROACH
+        );
+        let front = format!("{}: \"{key}\"\n{}: 1\n", unit::REVIEW, unit::ROUND);
+        let u = self.open_unit(&format!("Review {key}"), &brief, &front)?;
+        self.prompt(&u.slug, &round_prompt(&key, 1))?;
+        let _ = self.refresh_prs(true);
+        Ok((self.unit(&u.slug)?, true))
     }
 
-    /// Hands PRs to the reviewer, which takes them one by one at its prompt
-    /// and starts if it is down. Named ones go even if it reviewed them
-    /// before — asking again is asking for a fresh look; none named hands
-    /// every waiting PR it has not had. One already waiting is not doubled.
-    pub fn review(&self, prs: &[&str]) -> Result<Unit> {
-        let u = self.reviewer()?;
-        let path = self.internal(feedback::FILE);
-        let mut outbox = Outbox::read(&path);
+    /// Records that the person submitted this round's review at `head`.
+    pub fn mark_submitted(&self, slug: &str, head: &str) -> Result<Unit> {
+        let head = head.to_string();
+        self.update(slug, move |d| d.set_front(unit::SUBMITTED, head))
+    }
+
+    /// Moves each review unit on from what GitHub last said. A merged or
+    /// closed PR closes its unit. New commits past your submitted review,
+    /// with every thread resolved, start the next round — at most
+    /// [`review::MAX_ROUNDS`] in all, then the unit hands the PR to you.
+    /// Returns the units it moved.
+    pub fn review_rounds(&self) -> Result<Vec<String>> {
         let cache = self.prs();
-        let events = if prs.is_empty() {
-            self.unhanded(&cache, &outbox)
-        } else {
-            let mut out = Vec::new();
-            for pr in prs {
-                let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| {
-                    Error::Invalid {
-                        what: "a PR".into(),
-                        value: pr.to_string(),
-                    }
-                })?;
-                if self.queued(&key, &outbox) {
-                    continue;
-                }
-                let by = cache
-                    .requested
-                    .iter()
-                    .find(|r| r.key == key)
-                    .map(|r| r.author.clone());
-                out.push(github::Event {
-                    key,
-                    kind: github::Kind::Requested,
-                    by,
-                });
+        let mut moved = Vec::new();
+        for u in self.reviews() {
+            let Some(key) = u.review() else { continue };
+            let Some(pr) = cache.prs.get(key) else {
+                continue;
+            };
+            if matches!(pr.state.as_str(), "merged" | "closed") {
+                self.close(&u.slug, &format!("PR {}", pr.state))?;
+                moved.push(u.slug.clone());
+                continue;
             }
-            out
-        };
-        for e in events {
-            outbox.push(REVIEWER, e);
+            let Some(at) = u.submitted() else { continue };
+            if pr.head.is_empty() || pr.head == at || pr.unresolved > 0 {
+                continue;
+            }
+            let round = u.round() + 1;
+            self.update(&u.slug, move |d| {
+                d.remove_front(unit::SUBMITTED);
+                if round <= review::MAX_ROUNDS {
+                    d.set_front(unit::ROUND, round.to_string());
+                }
+            })?;
+            if round <= review::MAX_ROUNDS {
+                self.prompt(&u.slug, &round_prompt(key, round))?;
+            } else {
+                let task = format!("review the new commits on {key} yourself");
+                self.add_task(&u.slug, Actor::You, &task)?;
+            }
+            moved.push(u.slug.clone());
         }
-        outbox.write(&path)?;
-        self.deliver_feedback()?;
-        Ok(u)
-    }
-
-    /// The PRs handed to the reviewer that it has not been given yet.
-    pub fn review_queue(&self) -> Vec<github::Key> {
-        Outbox::read(&self.internal(feedback::FILE))
-            .0
-            .get(REVIEWER)
-            .map(|q| q.iter().map(|e| e.key.clone()).collect())
-            .unwrap_or_default()
+        Ok(moved)
     }
 
     /// Hands each unit's waiting PR events to its agent, if it can take them
@@ -328,12 +346,7 @@ impl Workspace {
             if !ready {
                 return true;
             }
-            let skill = if slug == REVIEWER {
-                REVIEWER_SKILL
-            } else {
-                FEEDBACK_SKILL
-            };
-            if let Err(e) = self.prompt(slug, &feedback::compose(events, skill)) {
+            if let Err(e) = self.prompt(slug, &feedback::compose(events, FEEDBACK_SKILL)) {
                 eprintln!("uplink: cannot hand {slug} its PR feedback: {e}");
                 return true;
             }
@@ -422,6 +435,10 @@ impl Workspace {
     /// A unit whose body starts with `brief` under its title — for a unit uplink
     /// opens on its own, like a review, where it already knows the plan.
     pub fn new_unit_with(&self, title: &str, brief: &str) -> Result<Unit> {
+        self.open_unit(title, brief, "")
+    }
+
+    fn open_unit(&self, title: &str, brief: &str, front: &str) -> Result<Unit> {
         let title = title.trim();
         let base = unit::slugify(title);
         if base.is_empty() {
@@ -436,7 +453,7 @@ impl Workspace {
                 return Err(Error::SlugTaken(base));
             }
         }
-        self.write_unit(&slug, title, brief, "")
+        self.write_unit(&slug, title, brief, front)
     }
 
     /// The only mutation path. Re-reads before applying, so an agent's
@@ -1005,15 +1022,12 @@ impl Workspace {
                 .iter()
                 .any(|p| self.pr_key(&p.pr).as_deref() == Some(key))
         };
-        let mut candidates: Vec<Unit> = self
+        let candidates: Vec<Unit> = self
             .units()
             .into_iter()
-            .filter(|u| u.state() != State::Closed && names(u))
+            // A review unit only watches; its rounds come from `review_rounds`.
+            .filter(|u| u.state() != State::Closed && u.review().is_none() && names(u))
             .collect();
-        // The reviewer only watches; a unit working on the PR owns it.
-        if candidates.iter().any(|u| u.slug != REVIEWER) {
-            candidates.retain(|u| u.slug != REVIEWER);
-        }
         candidates
             .iter()
             .find(|u| {
@@ -1026,39 +1040,6 @@ impl Workspace {
             })
             .or(candidates.first())
             .map(|u| u.slug.clone())
-    }
-
-    /// A `Requested` event for each PR waiting on your review that the
-    /// reviewer neither lists nor has waiting for it. Its list is the record of
-    /// what it was handed, so a PR it never wrote down comes round again.
-    fn unhanded(&self, cache: &Cache, outbox: &Outbox) -> Vec<github::Event> {
-        cache
-            .requested
-            .iter()
-            .filter(|r| !self.handed(&r.key, outbox))
-            .map(|r| github::Event {
-                key: r.key.clone(),
-                kind: github::Kind::Requested,
-                by: Some(r.author.clone()),
-            })
-            .collect()
-    }
-
-    /// Whether the reviewer lists `key`, or has it waiting.
-    fn handed(&self, key: &str, outbox: &Outbox) -> bool {
-        let listed = self.unit(REVIEWER).is_ok_and(|u| {
-            u.prs()
-                .iter()
-                .any(|p| self.pr_key(&p.pr).as_deref() == Some(key))
-        });
-        listed || self.queued(key, outbox)
-    }
-
-    fn queued(&self, key: &str, outbox: &Outbox) -> bool {
-        outbox
-            .0
-            .get(REVIEWER)
-            .is_some_and(|q| q.iter().any(|e| e.key == key))
     }
 
     fn write_unit(&self, slug: &str, title: &str, brief: &str, front: &str) -> Result<Unit> {
@@ -1118,6 +1099,17 @@ pub fn is_workspace(root: &Path) -> bool {
 /// Enough of a command's output to see what happened, from the end.
 /// What a resumed agent is told. It knows the unit already; it needs to know
 /// time has passed, and why it was put down.
+/// What starts a review round.
+fn round_prompt(key: &str, round: u32) -> String {
+    if round == 1 {
+        format!("Review {key}. Follow `{REVIEW_SKILL}`.")
+    } else {
+        format!(
+            "Round {round}: {key} has new commits since your last review, and every thread is resolved. Review again with `{REVIEW_SKILL}`."
+        )
+    }
+}
+
 fn back_prompt(because: &str) -> String {
     match because.trim() {
         "" => "Back from a deferral. Pick up where you left off.".to_string(),
@@ -1184,47 +1176,4 @@ fn relative(from: &Path, to: &Path) -> String {
         out.push_str(&c.as_os_str().to_string_lossy());
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn requested(key: &str) -> github::Requested {
-        github::Requested {
-            key: key.into(),
-            title: String::new(),
-            url: String::new(),
-            author: "alex".into(),
-            ..github::Requested::default()
-        }
-    }
-
-    #[test]
-    fn the_reviewer_is_handed_what_its_ledger_lacks() {
-        let root = std::env::temp_dir().join(format!("uplink-unhanded-{}", std::process::id()));
-        let ws = Workspace::create(&root).unwrap();
-        let u = ws.reviewer().unwrap();
-        let src = format!(
-            "{}- [acme/feed#3](https://github.com/acme/feed/pull/3)\n",
-            u.doc.source()
-        );
-        store::write(&u.file(), &src).unwrap();
-        let cache = Cache {
-            requested: vec![requested("acme/feed#3"), requested("acme/feed#4")],
-            ..Cache::default()
-        };
-
-        let mut outbox = Outbox::default();
-        let keys: Vec<String> = ws
-            .unhanded(&cache, &outbox)
-            .into_iter()
-            .map(|e| e.key)
-            .collect();
-        assert_eq!(keys, ["acme/feed#4"]);
-
-        outbox.push(REVIEWER, ws.unhanded(&cache, &outbox).remove(0));
-        assert!(ws.unhanded(&cache, &outbox).is_empty(), "queued once");
-        std::fs::remove_dir_all(&root).ok();
-    }
 }

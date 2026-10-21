@@ -32,6 +32,12 @@ pub const CONCLUSION: &str = "conclusion";
 /// A standing unit: always on the board, never closed, on you only when it
 /// asks for you.
 pub const PINNED: &str = "pinned";
+/// The PR a review unit reviews, as `owner/repo#n`.
+pub const REVIEW: &str = "review";
+/// A review unit's round: 1 for the first review, one more per re-review.
+pub const ROUND: &str = "round";
+/// The head your review of this round was submitted at.
+pub const SUBMITTED: &str = "submitted";
 
 // ===== public types =====
 
@@ -151,6 +157,23 @@ impl Unit {
 
     pub fn pinned(&self) -> bool {
         self.doc.front().flag(PINNED)
+    }
+
+    /// The PR this unit reviews, when it is a review unit.
+    pub fn review(&self) -> Option<&str> {
+        self.doc.front().get(REVIEW).filter(|k| !k.is_empty())
+    }
+
+    pub fn round(&self) -> u32 {
+        self.doc
+            .front()
+            .get(ROUND)
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(1)
+    }
+
+    pub fn submitted(&self) -> Option<&str> {
+        self.doc.front().get(SUBMITTED).filter(|h| !h.is_empty())
     }
 
     /// Whether it wants you, rather than merely sitting at its prompt: on a
