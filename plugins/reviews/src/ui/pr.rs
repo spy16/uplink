@@ -29,8 +29,8 @@ const VERDICT_WIDTH: f32 = 300.;
 /// The comment body and excerpt sit under the path, past the checkbox.
 const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
-/// The approach panel's share of the left column, at most.
-const APPROACH_SHARE: f32 = 0.45;
+/// The summary panel's share of the left column, at most.
+const SUMMARY_SHARE: f32 = 0.45;
 /// How often the page redraws while a run is going: its steps are in memory,
 /// so nothing on disk changes to tell it.
 const POLL: Duration = Duration::from_secs(1);
@@ -248,7 +248,7 @@ impl PrScreen {
         cx.open_url(&url);
     }
 
-    fn render_approach(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
+    fn render_summary(&self, pr: &PrView, a: &Appearance, cx: &App) -> Div {
         let facts = [
             pr.size(),
             match pr.checks.as_deref() {
@@ -256,23 +256,29 @@ impl PrScreen {
                 None => "no checks".into(),
             },
         ];
-        let approach = pr.draft.as_ref().map(|d| d.approach.clone());
-        let body: AnyElement = match approach.filter(|t| !t.trim().is_empty()) {
+        let overview = pr.draft.as_ref().map(|d| d.overview.clone());
+        let body: AnyElement = match overview.filter(|t| !t.trim().is_empty()) {
             Some(text) => div()
-                .id("approach")
+                .id("overview")
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(TextView::markdown("approach-md", text))
+                .child(TextView::markdown("overview-md", text))
                 .into_any_element(),
             None => div()
                 .text_color(a.base.text.secondary.0)
                 .child("Not written yet.")
                 .into_any_element(),
         };
+        let kinds = pr.draft.as_ref().map(|d| {
+            div()
+                .flex()
+                .gap(px(6.))
+                .children(d.kinds.iter().map(|k| badge(k, a, cx)))
+        });
         card(cx)
             .flex_shrink(1.)
-            .max_h(relative(APPROACH_SHARE))
-            .child(header(a, "Approach", None, Some(facts.join(" · "))))
+            .max_h(relative(SUMMARY_SHARE))
+            .child(header(a, "Summary", kinds, Some(facts.join(" · "))))
             .child(body)
     }
 
@@ -726,7 +732,7 @@ impl Render for PrScreen {
         } else {
             self.render_comments(&pr, &a, cx)
         };
-        let left = vec![self.render_approach(&pr, &a, cx), below];
+        let left = vec![self.render_summary(&pr, &a, cx), below];
         root.child(widgets::stack(left, cx).flex_1().min_w_0())
             .child(self.render_verdict(&pr, &a, cx))
     }
@@ -797,6 +803,19 @@ fn header(a: &Appearance, label: &str, tag: Option<Div>, aside: Option<String>) 
                 .text_color(a.base.text.secondary.0)
                 .child(s)
         }))
+}
+
+/// A kind of change, coloured by what it asks of a reviewer.
+fn badge(kind: &str, a: &Appearance, cx: &App) -> Div {
+    let s = &a.base.status;
+    let (fg, bg) = match kind {
+        "fix" | "security" => (s.danger.color.0, a.tint(s.danger)),
+        "feature" => (s.ok.color.0, a.tint(s.ok)),
+        "performance" => (s.working.color.0, a.tint(s.working)),
+        "config" => (s.warn.color.0, a.tint(s.warn)),
+        _ => (a.base.text.secondary.0, a.base.fill.raised.0),
+    };
+    widgets::pill(kind, fg, bg, cx)
 }
 
 /// The lines around a comment, numbered, its own line marked.

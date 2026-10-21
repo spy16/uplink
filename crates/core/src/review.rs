@@ -50,11 +50,13 @@ const TOOLS: &[&str] = &[
     "Glob",
 ];
 const SCHEMA: &str = r#"{"type":"object","additionalProperties":false,
-"required":["head","summary","approach","comments"],
+"required":["head","kinds","overview","summary","comments"],
 "properties":{
  "head":{"type":"string"},
+ "kinds":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string",
+  "enum":["feature","fix","performance","security","refactor","config","docs","test","chore"]}},
+ "overview":{"type":"string"},
  "summary":{"type":"string"},
- "approach":{"type":"string"},
  "comments":{"type":"array","items":{"type":"object","additionalProperties":false,
   "required":["path","line","severity","body","excerpt_from","excerpt"],
   "properties":{
@@ -89,10 +91,12 @@ pub struct Draft {
     pub head: String,
     /// When the run finished, RFC 3339.
     pub at: String,
+    /// What kind of change the PR is: `feature`, `fix`, `performance`…
+    pub kinds: Vec<String>,
+    /// What the PR changes and how, for you: GitHub markdown.
+    pub overview: String,
     /// The review's body as it will be published.
     pub summary: String,
-    /// What the PR does and how, for you: GitHub markdown.
-    pub approach: String,
     pub comments: Vec<Comment>,
 }
 
@@ -537,7 +541,7 @@ mod tests {
     #[test]
     fn the_draft_comes_from_structured_output() {
         let ok = br#"{"type":"result","is_error":false,"num_turns":7,"total_cost_usd":0.42,
-            "structured_output":{"head":"abc","summary":"s","approach":"a",
+            "structured_output":{"head":"abc","kinds":["fix"],"overview":"o","summary":"s",
             "comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}]}}"#;
         let o = parse(ok).unwrap();
         assert_eq!(o.draft.head, "abc");

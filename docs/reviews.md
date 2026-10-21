@@ -2,7 +2,8 @@
 
 Nothing is reviewed until you hand over a PR. Each PR you hand over gets one
 record, and each round is one headless agent run that returns a draft: the
-review body, line comments, and a write-up of the PR's approach. You read it
+review body, line comments, and a summary of what the PR changes, with type
+badges (feature, fix, performance…). You read it
 in the app, keep or drop comments, amend, and submit. The agent never writes
 to GitHub.
 
