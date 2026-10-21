@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, FontWeight, Hsla,
-    ScrollHandle, SharedString, Task, Window, div, point, prelude::*, px, relative,
+    ScrollHandle, SharedString, Task, Window, div, point, prelude::*, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -15,6 +15,7 @@ use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, Review};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
+use uplink_ui::px;
 use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{

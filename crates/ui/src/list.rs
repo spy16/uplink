@@ -5,9 +5,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::px;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, Hsla, MouseButton, Render,
-    ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*, px,
+    ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*,
 };
 
 use crate::appearance::{self, Surface};
