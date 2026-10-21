@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
@@ -57,14 +58,22 @@ const IMAGES: [(&str, &[u8]); 5] = [
 const DEFAULT_FRAME: &str = "tight";
 const FALLBACK_UI: &str = ".SystemUIFont";
 const FALLBACK_MONO: [&str; 2] = ["SF Mono", "Menlo"];
+const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+/// How often a folder of backdrops turns over when config does not say.
+const DEFAULT_ROTATE_MINUTES: u64 = 30;
 
 // ===== public types =====
 
+#[derive(Clone)]
 pub struct Appearance {
     pub frame: Frame,
     pub base: Base,
     pub accent: Accent,
-    pub backdrop: ImageSource,
+    /// Every image the backdrop cycles through, and the one on show.
+    pub backdrops: Rc<Vec<ImageSource>>,
+    pub at: usize,
+    /// How often the backdrop moves to the next image, when there are several.
+    pub rotate: Option<Duration>,
     pub density: Density,
     pub scrim_boost: f32,
     /// The token fonts, or the system's when they are not installed.
@@ -497,7 +506,18 @@ pub fn init(config: &toml::Table, cx: &mut App) {
         })
         .1;
     let frame: Frame = toml::from_str(frame).expect("frame-*.toml");
-    let (backdrop, accent) = backdrop(&settings, &backdrops, &base);
+    let (images, accent) = backdrop(&settings, &backdrops, &base);
+    let rotate = (images.len() > 1)
+        .then(|| settings.rotate_minutes.unwrap_or(DEFAULT_ROTATE_MINUTES))
+        .filter(|&m| m > 0)
+        .map(|m| Duration::from_secs(m * 60));
+    // The image for this stretch of the clock, so a restart keeps it.
+    let at = rotate.map_or(0, |every| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        (now.as_secs() / every.as_secs()) as usize % images.len()
+    });
     let names = cx.text_system().all_font_names();
     let installed = |name: &str| names.iter().any(|n| n == name);
     let font = if installed(&base.font.ui) {
@@ -514,7 +534,9 @@ pub fn init(config: &toml::Table, cx: &mut App) {
         frame,
         base,
         accent,
-        backdrop,
+        backdrops: Rc::new(images),
+        at,
+        rotate,
         density: settings.density,
         scrim_boost: settings.scrim_boost,
         font: font.into(),
@@ -522,7 +544,23 @@ pub fn init(config: &toml::Table, cx: &mut App) {
     })));
 }
 
+/// Shows the next image of a backdrop folder.
+pub fn next_backdrop(cx: &mut App) {
+    let current = get(cx);
+    if current.backdrops.len() < 2 {
+        return;
+    }
+    let mut next = (*current).clone();
+    next.at = (next.at + 1) % next.backdrops.len();
+    cx.set_global(Current(Rc::new(next)));
+    cx.refresh_windows();
+}
+
 impl Appearance {
+    pub fn backdrop(&self) -> ImageSource {
+        self.backdrops[self.at].clone()
+    }
+
     /// A surface's colour at the frame's opacity for it.
     pub fn surface(&self, surface: Surface) -> Hsla {
         let (s, a) = (&self.base.surface, &self.frame.surface_alpha);
@@ -652,12 +690,14 @@ impl Global for Current {}
 #[serde(default)]
 struct Settings {
     frame: Option<String>,
-    /// An id from backdrops.toml, or a path to an image.
+    /// An id from backdrops.toml, a path to an image, or a folder of them.
     backdrop: Option<String>,
     /// Required with an image of your own.
     accent: Option<String>,
     density: Density,
     scrim_boost: f32,
+    /// For a folder of backdrops: minutes on each image; 0 keeps one.
+    rotate_minutes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -675,9 +715,9 @@ struct Backdrop {
     line_alpha: f32,
 }
 
-/// The image and its accent set: a shipped backdrop by id, or an image file
-/// with the accent from config.
-fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (ImageSource, Accent) {
+/// The images and their accent set: a shipped backdrop by id, or an image
+/// file or a folder of them with the accent from config.
+fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSource>, Accent) {
     let shipped = |id: &str| all.backdrop.iter().find(|b| b.id == id);
     let default = shipped(&all.default).expect("default backdrop");
     let accent = |b: &Backdrop, accent: Hsla| Accent {
@@ -691,32 +731,48 @@ fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (ImageSource, 
         let bytes = IMAGES.iter().find(|(i, _)| *i == id).map(|(_, b)| *b);
         image(ImageFormat::Jpeg, bytes.unwrap_or(IMAGES[0].1).to_vec())
     };
-    let fallback = || (embedded(&default.id), accent(default, default.accent.0));
+    let fallback = || {
+        (
+            vec![embedded(&default.id)],
+            accent(default, default.accent.0),
+        )
+    };
     let Some(want) = settings.backdrop.as_deref() else {
         return fallback();
     };
     if let Some(b) = shipped(want) {
-        return (embedded(&b.id), accent(b, b.accent.0));
+        return (vec![embedded(&b.id)], accent(b, b.accent.0));
     }
     let path = uplink_api::core::config::expand(Path::new(want));
-    let format = match path.extension().and_then(|e| e.to_str()) {
-        Some("png") => ImageFormat::Png,
-        Some("webp") => ImageFormat::Webp,
-        _ => ImageFormat::Jpeg,
+    let mut files: Vec<_> = match std::fs::read_dir(&path) {
+        Ok(dir) => dir.flatten().map(|e| e.path()).collect(),
+        Err(_) => vec![path.clone()],
     };
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            let color = settings.accent.as_deref().and_then(hex);
-            (
-                image(format, bytes),
-                accent(default, color.unwrap_or(default.accent.0)),
-            )
-        }
-        Err(e) => {
-            eprintln!("uplink: backdrop {}: {e}", path.display());
-            fallback()
-        }
+    files.sort();
+    let images: Vec<ImageSource> = files
+        .iter()
+        .filter_map(|f| {
+            let ext = f.extension()?.to_str()?.to_lowercase();
+            if !IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+                return None;
+            }
+            let format = match ext.as_str() {
+                "png" => ImageFormat::Png,
+                "webp" => ImageFormat::Webp,
+                _ => ImageFormat::Jpeg,
+            };
+            std::fs::read(f)
+                .inspect_err(|e| eprintln!("uplink: backdrop {}: {e}", f.display()))
+                .ok()
+                .map(|bytes| image(format, bytes))
+        })
+        .collect();
+    if images.is_empty() {
+        eprintln!("uplink: no backdrop images at {}", path.display());
+        return fallback();
     }
+    let color = settings.accent.as_deref().and_then(hex);
+    (images, accent(default, color.unwrap_or(default.accent.0)))
 }
 
 fn image(format: ImageFormat, bytes: Vec<u8>) -> ImageSource {
