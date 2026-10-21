@@ -573,17 +573,11 @@ impl Screen for UnitScreen {
         ))]
     }
 
+    /// None on a terminal: its keys go to the program, and the tabs show
+    /// their own.
     fn hints(&self) -> Vec<Hint> {
         match self.tab {
-            Tab::Agent => vec![
-                Hint::new("", "Typing goes to the agent"),
-                Hint::new("⌘↵", "Start"),
-                Hint::new("⌃1 ⌃2 ⌃3", "Agent · Brief · Shell"),
-            ],
-            Tab::Shell => vec![
-                Hint::new("", "Typing goes to the shell"),
-                Hint::new("⌃1 ⌃2 ⌃3", "Agent · Brief · Shell"),
-            ],
+            Tab::Agent | Tab::Shell => Vec::new(),
             Tab::Brief => vec![
                 Hint::new("J K", "Move"),
                 Hint::new("Space", "Done"),

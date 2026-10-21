@@ -5,8 +5,8 @@ use gpui::{
     App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Window, actions, div, point,
     prelude::*, px,
 };
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
 use crate::shell::Dismiss;
@@ -14,13 +14,12 @@ use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets
 
 actions!(palette, [Up, Down]);
 
-const WIDTH: f32 = 640.;
-/// From the window's top.
-const TOP: f32 = 92.;
-/// Kept clear under the palette, so it never reaches the window's bottom.
-const BOTTOM: f32 = 48.;
-/// About ten commands; more scroll.
-const MAX_HEIGHT: f32 = 520.;
+const WIDTH: f32 = 680.;
+/// Kept clear above and below it in a short window.
+const MARGIN: f32 = 48.;
+/// Its height, fixed so it stays put while the list narrows.
+const HEIGHT: f32 = 520.;
+const ITEM_HEIGHT: f32 = 34.;
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -85,10 +84,19 @@ impl Palette {
         let (mut near, far): (Vec<&Command>, Vec<&Command>) = self
             .all
             .iter()
-            .filter(|c| matches(&query, &c.title.to_lowercase()))
-            .partition(|c| c.title.to_lowercase().contains(query.trim()));
+            .filter(|c| matches(&query, &label(c)))
+            .partition(|c| label(c).contains(query.trim()));
         near.extend(far);
         self.shown = near.into_iter().cloned().collect();
+        let text = self.input.read(cx).value().trim().to_string();
+        if self.shown.is_empty() && !text.is_empty() {
+            let plugins = cx.global::<Plugins>().clone();
+            self.shown = plugins
+                .0
+                .iter()
+                .flat_map(|p| p.fallback(&text, cx))
+                .collect();
+        }
         self.selected = 0;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
@@ -108,15 +116,14 @@ impl Palette {
         }
         let n = self.shown.len() as isize;
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
-        // Each group's label is a row of its own above its commands.
-        let labels = self.shown[..=self.selected]
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| *i == 0 || self.shown[i - 1].group != c.group)
-            .count();
-        self.scroll.scroll_to_item(self.selected + labels);
+        self.scroll.scroll_to_item(self.selected);
         cx.notify();
     }
+}
+
+/// What a command is found by and shown as: `group: title`.
+fn label(c: &Command) -> String {
+    format!("{}: {}", c.group, c.title).to_lowercase()
 }
 
 /// Every character of `query`, in order, somewhere in `text`.
@@ -131,24 +138,10 @@ fn matches(query: &str, text: &str) -> bool {
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
-        let tallest = (window.viewport_size().height - px(TOP + BOTTOM)).min(px(MAX_HEIGHT));
+        let height = (window.viewport_size().height - px(2. * MARGIN)).min(px(HEIGHT));
         let types = &a.base.text_style;
-        let hairline = a.frame.panel.hairline.0;
         let mut rows = Vec::new();
-        let mut group = None;
         for (i, c) in self.shown.iter().enumerate() {
-            if group.as_ref() != Some(&c.group) {
-                group = Some(c.group.clone());
-                rows.push(
-                    a.text(div(), &types.label)
-                        .pt(px(12.))
-                        .pb(px(6.))
-                        .px(px(20.))
-                        .text_color(a.base.text.tertiary.0)
-                        .child(types.label.case(&c.group))
-                        .into_any_element(),
-                );
-            }
             let selected = i == self.selected;
             let right = match (&c.key, c.lane) {
                 (Some(k), _) => {
@@ -166,7 +159,7 @@ impl Render for Palette {
                 }
                 (None, Some(lane)) => Some(
                     a.text(div(), &types.meta)
-                        .text_size(px(11.5))
+                        .text_size(px(13.))
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -179,13 +172,14 @@ impl Render for Palette {
             rows.push(
                 div()
                     .id(i)
-                    .h(px(a.base.rows.palette_item.height))
-                    .mx(px(8.))
-                    .px(px(12.))
+                    .h(px(ITEM_HEIGHT))
+                    .mx(px(6.))
+                    .px(px(8.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .rounded(px(a.frame.radius.control))
+                    .gap(px(8.))
+                    .text_size(px(15.))
+                    .rounded(px(a.frame.radius.chip))
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .cursor_pointer()
@@ -202,7 +196,19 @@ impl Render for Palette {
                             },
                         ))
                     })
-                    .child(div().flex_1().truncate().child(c.title.clone()))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            gpui::StyledText::new(format!(
+                                "{}: {}",
+                                c.group.to_lowercase(),
+                                c.title
+                            ))
+                            .with_highlights([(
+                                0..c.group.len() + 1,
+                                gpui::HighlightStyle::color(a.base.text.tertiary.0),
+                            )]),
+                        ),
+                    )
                     .children(right)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected = i;
@@ -216,39 +222,31 @@ impl Render for Palette {
             .size_full()
             .flex()
             .justify_center()
-            .items_start()
-            .pt(px(TOP))
+            .items_center()
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
             .child(
                 widgets::panel(Surface::Overlay, cx)
-                    .rounded(px(a.frame.radius.overlay))
+                    .rounded(px(a.frame.radius.button.max(6.)))
                     .w(px(WIDTH))
-                    .max_h(tallest)
+                    .h(height)
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     .child(
-                        div()
-                            .h(px(58.))
-                            .px(px(20.))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .border_b_1()
-                            .border_color(hairline)
-                            .child(
-                                Icon::new(IconName::Search)
-                                    .size(px(20.))
-                                    .text_color(a.accent.accent),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(17.))
-                                    .child(Input::new(&self.input).appearance(false)),
-                            )
-                            .child(widgets::keycap("⌘K", cx)),
+                        div().p(px(6.)).child(
+                            div()
+                                .h(px(38.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .text_size(px(16.))
+                                .rounded(px(a.frame.radius.chip))
+                                .bg(a.base.surface.terminal.alpha(0.8))
+                                .border_1()
+                                .border_color(a.accent.line)
+                                .child(Input::new(&self.input).appearance(false)),
+                        ),
                     )
                     .child(
                         div()
@@ -257,26 +255,10 @@ impl Render for Palette {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .py(px(6.))
+                            .pb(px(6.))
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
                             .children(rows),
-                    )
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .px(px(20.))
-                            .flex()
-                            .items_center()
-                            .gap(px(20.))
-                            .border_t_1()
-                            .border_color(hairline)
-                            .bg(a.base.text.chrome.alpha(0.02))
-                            .child(widgets::hint("↑ ↓", "Move", cx))
-                            .child(widgets::hint("↵", "Run", cx))
-                            .child(div().flex_1())
-                            .child(widgets::hint("⌘K", "Close", cx)),
                     ),
             )
     }
