@@ -38,6 +38,8 @@ const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
+    /// The sidebar's entries, asked of the plugins when something changes.
+    pages: Vec<Page>,
     screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
@@ -66,8 +68,9 @@ impl Shell {
     ) -> Self {
         cx.set_global(Nav(cx.entity().downgrade()));
         cx.set_global(Plugins(plugins.clone()));
-        let events = ctx::subscribe(cx, |_, _, cx| cx.notify());
+        let events = ctx::subscribe(cx, |this, _, cx| this.refresh_pages(cx));
         let mut shell = Self {
+            pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
             plugins,
             screen: None,
             route: None,
@@ -77,7 +80,7 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             _events: events,
         };
-        if let Some(first) = shell.pages(cx).into_iter().next() {
+        if let Some(first) = shell.pages.first().cloned() {
             shell.open(first.route, false, window, cx);
         }
         shell
@@ -100,8 +103,9 @@ impl Shell {
         ]
     }
 
-    fn pages(&self, cx: &App) -> Vec<Page> {
-        self.plugins.iter().flat_map(|p| p.pages(cx)).collect()
+    fn refresh_pages(&mut self, cx: &mut Context<Self>) {
+        self.pages = self.plugins.iter().flat_map(|p| p.pages(cx)).collect();
+        cx.notify();
     }
 
     fn open(&mut self, route: Route, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -126,7 +130,7 @@ impl Shell {
     }
 
     fn open_page(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let main: Vec<Page> = self.pages(cx).into_iter().filter(|p| !p.pinned).collect();
+        let main: Vec<Page> = self.pages.iter().filter(|p| !p.pinned).cloned().collect();
         if let Some(page) = main.into_iter().nth(n) {
             self.open(page.route, true, window, cx);
         }
@@ -153,6 +157,7 @@ impl Shell {
         let at = all.iter().position(|w| *w.name == *current).unwrap_or(0);
         if let Some(next) = all.get((at + 1) % all.len().max(1)) {
             ctx::set_workspace(next.name.clone().into(), cx);
+            self.refresh_pages(cx);
             self.reopen(window, cx);
         }
     }
@@ -172,7 +177,7 @@ impl Shell {
         // A flush sidebar runs its rows edge to edge and pads inside them.
         let inner = if left == 0. { l.panel_padding_x } else { 10. };
         let margin = left.max(right).max(12.);
-        let pages = self.pages(cx);
+        let pages = self.pages.clone();
         let workspace = ctx::workspace(cx);
         let current = self.route.clone();
         let entry =
@@ -228,6 +233,25 @@ impl Shell {
                         },
                     ))
                     .child(div().flex_1().child(page.title.clone()))
+                    .when_some(page.badge.filter(|&n| n > 0), |el, n| {
+                        el.child(
+                            div()
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(a.accent.accent)
+                                .text_color(a.accent.ink)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(n.to_string()),
+                        )
+                    })
+                    .when_some(page.live, |el, live| {
+                        el.child(div().size(px(7.)).rounded_full().bg(if live {
+                            a.base.status.working.color.0
+                        } else {
+                            a.base.text.chrome.alpha(0.3)
+                        }))
+                    })
                     .when_some(shortcut, |el, k| el.child(widgets::keycap(&k, cx)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open(route.clone(), true, window, cx)
@@ -477,7 +501,10 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
     ctx::set_workspace(name, cx);
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.reopen(window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.refresh_pages(cx);
+            shell.reopen(window, cx)
+        });
     }
 }
 

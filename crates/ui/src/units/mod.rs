@@ -31,12 +31,18 @@ impl UiPlugin for Core {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
+        let on_you = ctx::host(cx)
+            .units(&ctx::workspace(cx))
+            .map(|u| u.board().count(Lane::YourTurn))
+            .ok();
         vec![Page {
             route: Route::new(ID, "board"),
             title: "Board".into(),
             icon: IconName::Inbox,
             pinned: false,
+            badge: on_you,
+            live: None,
         }]
     }
 
