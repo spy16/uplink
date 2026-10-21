@@ -6,8 +6,7 @@
 //! since the state is fetched rather than written and has no business in the
 //! file.
 //!
-//! One GraphQL call covers every PR in the workspace and the PRs waiting on
-//! your review. Each PR keeps a cursor — the newest GitHub timestamp seen on
+//! One GraphQL call covers every PR in the workspace. Each PR keeps a cursor — the newest GitHub timestamp seen on
 //! it — and the next call asks only for the timeline after it, which is both
 //! what keeps the call cheap and what turns a refresh into [`Event`]s.
 //!
@@ -32,14 +31,12 @@ use crate::{Error, Result, store, time};
 pub const DEFAULT_POLL_SECS: u64 = 300;
 /// Bumped when the cache's shape changes: a cache from another version is
 /// read as nothing seen yet, so an upgrade cannot replay old activity.
-const VERSION: u32 = 2;
+const VERSION: u32 = 4;
 /// Timeline items per PR per refresh. More than this between two polls is
 /// summarised from what fits.
 const TIMELINE: u32 = 50;
-const REQUESTED_MAX: u32 = 30;
-/// Direct requests only: a team's request fans out to everyone on it.
-const REQUESTED_QUERY: &str =
-    "is:pr is:open user-review-requested:@me archived:false sort:updated-desc";
+/// Review threads read per PR; a PR with more counts only these.
+const THREADS: u32 = 100;
 
 // ===== public types =====
 
@@ -72,24 +69,24 @@ pub struct Pr {
     /// failing twice on one commit is one event.
     #[serde(default)]
     pub failed_head: Option<String>,
-}
-
-/// A PR someone asked you to review.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Requested {
-    pub key: Key,
-    pub title: String,
-    pub url: String,
-    pub author: String,
-    pub updated: String,
-    #[serde(default)]
-    pub head: String,
-    #[serde(default)]
-    pub body: String,
     #[serde(default)]
     pub additions: u32,
     #[serde(default)]
     pub deletions: u32,
+    /// Review threads not yet resolved.
+    #[serde(default)]
+    pub unresolved: u32,
+    /// Your latest submitted review.
+    #[serde(default)]
+    pub mine: Option<Mine>,
+}
+
+/// A review you submitted: its state and the commit it was made at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mine {
+    /// `APPROVED` · `CHANGES_REQUESTED` · `COMMENTED` · `DISMISSED`.
+    pub state: String,
+    pub commit: String,
 }
 
 /// A line comment in a submitted review.
@@ -111,8 +108,6 @@ pub struct Cache {
     #[serde(default)]
     pub viewer: String,
     pub prs: BTreeMap<Key, Pr>,
-    #[serde(default)]
-    pub requested: Vec<Requested>,
 }
 
 /// Something that happened on a PR since the last refresh.
@@ -132,10 +127,6 @@ pub enum Kind {
     Comments(u32),
     ChecksFailing,
     Approved,
-    /// New commits on a PR someone else wrote — one you are reviewing.
-    Pushed,
-    /// Waiting on your review.
-    Requested,
     Merged,
     Closed,
 }
@@ -199,23 +190,26 @@ impl Kind {
     pub fn actionable(self) -> bool {
         matches!(
             self,
-            Kind::ChangesRequested
-                | Kind::Reviewed
-                | Kind::Comments(_)
-                | Kind::ChecksFailing
-                | Kind::Pushed
-                | Kind::Requested
+            Kind::ChangesRequested | Kind::Reviewed | Kind::Comments(_) | Kind::ChecksFailing
         )
     }
 }
 
-/// Asks GitHub about every key, and for the PRs waiting on your review, in
-/// one call. Returns the new cache and what changed against `previous`. Keys
+/// Asks GitHub about every key in one call. Returns the new cache and what changed against `previous`. Keys
 /// GitHub does not know are left out rather than failing the rest.
 pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Event>)> {
+    if keys.is_empty() {
+        let empty = Cache {
+            version: VERSION,
+            fetched_ms: time::now_ms(),
+            viewer: previous.viewer.clone(),
+            prs: BTreeMap::new(),
+        };
+        return Ok((empty, Vec::new()));
+    }
     let viewer = login(env)?;
     let base = previous.baseline(&viewer);
-    let body = graphql(&query(keys, base), env)?;
+    let body = graphql(&query(keys, base, &viewer), env)?;
     // GitHub answers a rejected query, a rate limit or a bad token with only
     // `errors`. Taking that as "no PRs" would forget every cursor.
     if body["data"].is_null() {
@@ -233,7 +227,6 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
         fetched_ms: time::now_ms(),
         viewer: viewer.clone(),
         prs: BTreeMap::new(),
-        requested: requested(&body["data"]["requested"]["nodes"]),
     };
     let mut events = Vec::new();
     for (i, k) in keys.iter().enumerate() {
@@ -249,12 +242,13 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
     Ok((next, events))
 }
 
-/// Submits a review on `key` as the logged-in account, pinned to `head`: an
-/// approval, or a request for changes, with `body` and `comments` on lines.
+/// Submits a review on `key` as the logged-in account, pinned to `head`:
+/// `event` is `APPROVE`, `REQUEST_CHANGES` or `COMMENT`, with `body` and
+/// `comments` on lines.
 pub fn submit(
     key: &str,
     head: &str,
-    approve: bool,
+    event: &str,
     body: &str,
     comments: &[LineComment],
     env: &Env,
@@ -269,7 +263,7 @@ pub fn submit(
         .collect();
     let review = serde_json::json!({
         "commit_id": head,
-        "event": if approve { "APPROVE" } else { "REQUEST_CHANGES" },
+        "event": event,
         "body": body,
         "comments": comments,
     });
@@ -336,12 +330,8 @@ fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
     })
 }
 
-fn query(keys: &[Key], base: Option<&Cache>) -> String {
-    let mut q = format!(
-        "query {{ requested: search(query: {REQUESTED_QUERY:?}, type: ISSUE, first: {REQUESTED_MAX}) \
-         {{ nodes {{ ... on PullRequest {{ number title url updatedAt body headRefOid additions deletions \
-         author {{ login }} repository {{ nameWithOwner }} }} }} }}"
-    );
+fn query(keys: &[Key], base: Option<&Cache>, viewer: &str) -> String {
+    let mut q = String::from("query {");
     for (i, k) in keys.iter().enumerate() {
         let Some((owner, name, number)) = split(k) else {
             continue;
@@ -359,7 +349,10 @@ fn query(keys: &[Key], base: Option<&Cache>) -> String {
         };
         q.push_str(&format!(
             " p{i}: repository(owner: {owner:?}, name: {name:?}) {{ pullRequest(number: {number}) \
-             {{ state isDraft title reviewDecision url updatedAt headRefOid author {{ login }} \
+             {{ state isDraft title reviewDecision url updatedAt headRefOid additions deletions \
+             author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved }} }} \
+             mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
+             {{ nodes {{ state commit {{ oid }} }} }} \
              commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{timeline} }} }}"
         ));
     }
@@ -400,6 +393,20 @@ fn read_pr(
         checks: checks.map(str::to_string),
         cursor: old.map(|o| o.cursor.clone()).unwrap_or_default(),
         failed_head: old.and_then(|o| o.failed_head.clone()),
+        additions: node["additions"].as_u64().unwrap_or_default() as u32,
+        deletions: node["deletions"].as_u64().unwrap_or_default() as u32,
+        unresolved: node["reviewThreads"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["isResolved"].as_bool() == Some(false))
+            .count() as u32,
+        mine: node["mine"]["nodes"][0]["state"]
+            .as_str()
+            .map(|state| Mine {
+                state: state.into(),
+                commit: str_of(&node["mine"]["nodes"][0]["commit"]["oid"]),
+            }),
     };
     let Some(old) = old else {
         pr.cursor = str_of(&node["updatedAt"]);
@@ -458,9 +465,6 @@ fn read_pr(
         pr.failed_head = Some(pr.head.clone());
         event(Kind::ChecksFailing, None);
     }
-    if !mine && !old.head.is_empty() && old.head != pr.head && matches!(state, "open" | "draft") {
-        event(Kind::Pushed, Some(&pr.author));
-    }
     if old.state != pr.state {
         match state {
             "merged" => event(Kind::Merged, None),
@@ -469,29 +473,6 @@ fn read_pr(
         }
     }
     (pr, events)
-}
-
-fn requested(nodes: &serde_json::Value) -> Vec<Requested> {
-    nodes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| {
-            let repo = n["repository"]["nameWithOwner"].as_str()?;
-            let number = n["number"].as_u64()?;
-            Some(Requested {
-                key: format!("{repo}#{number}"),
-                title: str_of(&n["title"]),
-                url: str_of(&n["url"]),
-                author: str_of(&n["author"]["login"]),
-                updated: str_of(&n["updatedAt"]),
-                head: str_of(&n["headRefOid"]),
-                body: str_of(&n["body"]),
-                additions: n["additions"].as_u64().unwrap_or_default() as u32,
-                deletions: n["deletions"].as_u64().unwrap_or_default() as u32,
-            })
-        })
-        .collect()
 }
 
 fn str_of(v: &serde_json::Value) -> String {
@@ -632,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn someone_elses_pr_reports_pushes_and_endings_only() {
+    fn someone_elses_pr_reports_endings_only() {
         let old = seen("alex");
         let mut pushed = node(
             "alex",
@@ -641,7 +622,7 @@ mod tests {
         );
         pushed["headRefOid"] = json!("bbb");
         let (pr, events) = read_pr(KEY, &pushed, Some(&old), ME);
-        assert_eq!(kinds(&events), [Kind::Pushed]);
+        assert!(events.is_empty());
         let mut merged = pushed.clone();
         merged["state"] = json!("MERGED");
         let (_, events) = read_pr(KEY, &merged, Some(&pr), ME);

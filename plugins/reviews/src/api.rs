@@ -1,24 +1,32 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use uplink_api::core::Workspace;
-use uplink_api::core::github::{self, LineComment};
-use uplink_api::core::review::{self, Review};
-use uplink_api::core::workspace::REVIEWER;
+use uplink_api::core::github::{self, LineComment, Mine, Pr};
+use uplink_api::core::review::{self, Ask, Draft, Failed, MAX_ROUNDS};
 use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
+const WATCHES: &[&str] = &[".uplink/reviews"];
+
+/// The runs this process has going, by PR, with when each started. Nothing
+/// else knows a run is going: a quit mid-run leaves no flag behind, and the
+/// next tick runs the round again.
+static RUNNING: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
 pub struct Reviews;
 
-/// Where a PR waiting on you stands, from the reviewer's result for its head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    /// Every rule passed and nothing in it is always yours.
-    Ready,
-    NeedsYou,
-    /// No result for its head yet.
-    PreReviewing,
+    /// A run is going, or none has produced a draft yet.
+    Reviewing,
+    /// A draft you have not submitted.
+    Draft,
+    /// You submitted the draft; waiting on the author.
+    Submitted,
 }
 
 #[derive(Debug, Clone)]
@@ -27,63 +35,38 @@ pub struct PrView {
     pub title: String,
     pub author: String,
     pub url: String,
-    pub body: String,
     pub head: String,
     pub additions: u32,
     pub deletions: u32,
     /// `passing` · `failing` · `pending`.
     pub checks: Option<String>,
-    /// Waiting in the reviewer's outbox.
-    pub queued: bool,
-    /// The latest result, possibly for an older head.
-    pub review: Option<Review>,
-    /// Why the result file would not parse.
-    pub unreadable: Option<String>,
+    pub unresolved: u32,
+    pub round: u32,
+    pub draft: Option<Draft>,
+    pub failed: Option<Failed>,
+    /// Your latest submitted review, as GitHub reports it.
+    pub mine: Option<Mine>,
+    /// How long the current run has gone on.
+    pub running: Option<Duration>,
+    /// The last run's.
+    pub cost_usd: f64,
 }
 
 impl PrView {
     pub fn section(&self) -> Section {
-        match &self.review {
-            _ if self.unreadable.is_some() => Section::NeedsYou,
-            Some(r) if !self.stale() && r.passed() => Section::Ready,
-            Some(_) if !self.stale() => Section::NeedsYou,
-            _ => Section::PreReviewing,
+        match &self.draft {
+            _ if self.running.is_some() => Section::Reviewing,
+            Some(d) if self.mine.as_ref().is_some_and(|m| m.commit == d.head) => Section::Submitted,
+            Some(_) => Section::Draft,
+            None => Section::Reviewing,
         }
     }
 
-    /// The result is for a commit the PR has moved past.
+    /// The PR has commits the draft did not read.
     pub fn stale(&self) -> bool {
-        self.review
+        self.draft
             .as_ref()
-            .is_some_and(|r| !self.head.is_empty() && r.head != self.head)
-    }
-
-    /// What a pre-reviewing PR is waiting on.
-    pub fn waiting(&self) -> &'static str {
-        if self.queued {
-            "queued"
-        } else if self.stale() {
-            "new commits since the review — reviewing again"
-        } else {
-            "reviewing"
-        }
-    }
-
-    /// The reviewer's TL;DR, else the description's first paragraph.
-    pub fn summary(&self) -> (&'static str, String) {
-        match self.review.as_ref().and_then(|r| r.tldr.clone()) {
-            Some(t) => ("TL;DR", t),
-            None => ("Description", first_paragraph(&self.body)),
-        }
-    }
-
-    pub fn failed(&self) -> Vec<&str> {
-        self.review
-            .iter()
-            .flat_map(|r| &r.rules)
-            .filter(|r| !r.ok)
-            .map(|r| r.name.as_str())
-            .collect()
+            .is_some_and(|d| !self.head.is_empty() && d.head != self.head)
     }
 
     /// The `+a −d` GitHub counts.
@@ -97,44 +80,63 @@ impl Plugin for Reviews {
         ID
     }
 
-    /// GitHub being unreachable must not stop the rest of the tick.
+    /// Drops the PRs that merged or closed and starts every round that is
+    /// due. GitHub being unreachable must not stop the rest of the tick.
     fn tick(&self, ws: &Workspace) -> bool {
         let asked = ws.refresh_prs(false).unwrap_or(false);
-        if !ws.prs().requested.is_empty() {
-            let _ = ws.review(&[]);
+        let cache = ws.prs();
+        let mut changed = false;
+        for record in ws.reviews() {
+            let pr = cache.prs.get(&record.key);
+            if pr.is_some_and(|p| matches!(p.state.as_str(), "merged" | "closed")) {
+                ws.forget_review(&record.key);
+                changed = true;
+            } else if review::needs_round(&record, pr) {
+                let ask = if record.draft.is_some() {
+                    Ask::Again
+                } else {
+                    Ask::Review
+                };
+                changed |= start(ws, &record.key, ask);
+            }
         }
         let delivered = ws.deliver_feedback().is_ok_and(|d| !d.is_empty());
-        asked || delivered
+        asked || changed || delivered
     }
 
-    /// One row for every PR waiting on you, so a long queue does not crowd
-    /// the board.
+    /// One row for every review, so they do not crowd the board.
     fn rows(&self, ws: &Workspace) -> Vec<Row> {
         let prs = views(ws);
         if prs.is_empty() {
             return Vec::new();
         }
         let count = |s| prs.iter().filter(|p| p.section() == s).count();
-        let (ready, needs, pending) = (
-            count(Section::Ready),
-            count(Section::NeedsYou),
-            count(Section::PreReviewing),
+        let (drafts, reviewing, submitted) = (
+            count(Section::Draft),
+            count(Section::Reviewing),
+            count(Section::Submitted),
         );
+        let lane = if drafts > 0 {
+            Lane::YourTurn
+        } else if reviewing > 0 {
+            Lane::Working
+        } else {
+            Lane::Owed
+        };
         vec![Row {
             id: format!("{ID}:summary"),
-            lane: if ready + needs > 0 {
-                Lane::YourTurn
-            } else {
-                Lane::Working
-            },
-            title: format!("{} {} waiting on your review", prs.len(), plural(prs.len())),
-            context: format!("{ready} ready · {needs} need you · {pending} pre-reviewing"),
+            lane,
+            title: format!("{} {}", prs.len(), plural(prs.len())),
+            context: format!(
+                "{drafts} draft{} ready · {reviewing} reviewing · {submitted} with authors",
+                if drafts == 1 { "" } else { "s" }
+            ),
             detail: None,
             who: String::new(),
             progress: None,
             since: None,
             asking: false,
-            live: false,
+            live: prs.iter().any(|p| p.running.is_some()),
             kind: Kind::Pr,
             target: Target::Plugin {
                 plugin: ID,
@@ -142,9 +144,13 @@ impl Plugin for Reviews {
             },
         }]
     }
+
+    fn watches(&self) -> &[&'static str] {
+        WATCHES
+    }
 }
 
-/// Every PR waiting on your review, newest first.
+/// Every PR under review.
 pub fn list(host: &Host, ws: &str) -> Result<Vec<PrView>> {
     Ok(views(host.core(ws)?))
 }
@@ -153,55 +159,78 @@ pub fn pr(host: &Host, ws: &str, key: &str) -> Result<PrView> {
     views(host.core(ws)?)
         .into_iter()
         .find(|p| p.key == key)
-        .with_context(|| format!("{key} is not waiting on your review"))
+        .with_context(|| format!("{key} is not under review"))
 }
 
-/// Asks the reviewer for a fresh look at each of `keys`.
-pub fn hand(host: &Host, ws: &str, keys: &[&str]) -> Result<()> {
-    if !keys.is_empty() {
-        host.core(ws)?.review(keys)?;
+/// The PR `raw` names, when it is a GitHub PR link.
+pub fn link(raw: &str) -> Option<String> {
+    raw.contains("github.com/")
+        .then(|| github::parse(raw, None))
+        .flatten()
+}
+
+/// Hands `pr` to the reviewer without running it, for a process that does
+/// not tick; the app starts the run. Returns the key and whether it is new.
+pub fn hand(host: &Host, ws: &str, pr: &str) -> Result<(String, bool)> {
+    Ok(host.core(ws)?.review(pr)?)
+}
+
+/// Hands `pr` to the reviewer and starts its first round. A PR already under
+/// review is left as it is. Returns the key.
+pub fn review(host: &Host, ws: &str, pr: &str) -> Result<String> {
+    let w = host.core(ws)?;
+    let (key, new) = w.review(pr)?;
+    if new {
+        start(w, &key, Ask::Review);
     }
+    Ok(key)
+}
+
+/// Runs the review again now, whatever the round: on new commits as a
+/// re-review, else from the start.
+pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
+    let p = pr(host, ws, key)?;
+    let ask = if p.stale() { Ask::Again } else { Ask::Review };
+    run(host, ws, key, ask)
+}
+
+/// Asks for a new draft that applies `how` to this one.
+pub fn amend(host: &Host, ws: &str, key: &str, how: &str) -> Result<()> {
+    run(host, ws, key, Ask::Amend(how.to_string()))
+}
+
+/// Stops watching `key`; its record goes.
+pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
+    host.core(ws)?.forget_review(key);
     Ok(())
 }
 
-/// Every PR with no result for its head that is not already queued.
-pub fn unreviewed(prs: &[PrView]) -> Vec<&str> {
-    prs.iter()
-        .filter(|p| p.section() == Section::PreReviewing && !p.queued)
-        .map(|p| p.key.as_str())
-        .collect()
-}
-
-pub fn approve(host: &Host, ws: &str, key: &str, comments: &[LineComment]) -> Result<()> {
-    submit(host, ws, key, true, "", comments)
-}
-
-pub fn request_changes(
+/// Publishes the draft with the comments you kept: changes requested when
+/// one of them blocks, else a comment.
+pub fn submit(
     host: &Host,
     ws: &str,
     key: &str,
-    body: &str,
-    comments: &[LineComment],
+    kept: &[LineComment],
+    blocking: bool,
 ) -> Result<()> {
-    submit(host, ws, key, false, body, comments)
+    let event = if blocking {
+        "REQUEST_CHANGES"
+    } else {
+        "COMMENT"
+    };
+    publish(host, ws, key, event, kept)
 }
 
-/// The person's rules, written from the starter if missing.
+pub fn approve(host: &Host, ws: &str, key: &str, kept: &[LineComment]) -> Result<()> {
+    publish(host, ws, key, "APPROVE", kept)
+}
+
+/// The person's instructions, written from the starter if missing.
 pub fn rules(host: &Host, ws: &str) -> Result<PathBuf> {
     let w = host.core(ws)?;
     review::ensure_rules(w.root())?;
     Ok(w.root().join(review::RULES))
-}
-
-/// The reviewer agent's unit.
-pub fn reviewer_slug() -> &'static str {
-    REVIEWER
-}
-
-/// Whether the reviewer agent is running.
-pub fn reviewer_live(host: &Host, ws: &str) -> bool {
-    host.core(ws)
-        .is_ok_and(|w| w.unit(REVIEWER).is_ok_and(|u| w.live(&u)))
 }
 
 /// `api#1253` for `acme/api#1253`.
@@ -209,75 +238,95 @@ pub fn short(key: &str) -> &str {
     key.split_once('/').map_or(key, |(_, rest)| rest)
 }
 
-fn submit(
-    host: &Host,
-    ws: &str,
-    key: &str,
-    approve: bool,
-    body: &str,
-    comments: &[LineComment],
-) -> Result<()> {
+/// Starts `ask` now, clearing a failure so its error does not linger.
+fn run(host: &Host, ws: &str, key: &str, ask: Ask) -> Result<()> {
+    let w = host.core(ws)?;
+    if running(key).is_some() {
+        bail!("{} is already being reviewed", short(key));
+    }
+    w.clear_review_failure(key)?;
+    start(w, key, ask);
+    Ok(())
+}
+
+/// Runs `ask` on its own thread unless a run for `key` is going. Returns
+/// whether it started one.
+fn start(ws: &Workspace, key: &str, ask: Ask) -> bool {
+    let Ok(mut running) = RUNNING.lock() else {
+        return false;
+    };
+    if running.contains_key(key) {
+        return false;
+    }
+    running.insert(key.to_string(), Instant::now());
+    let runner = ws.reviewer();
+    let pr: Option<Pr> = ws.prs().prs.get(key).cloned();
+    let key = key.to_string();
+    std::thread::spawn(move || {
+        if let Err(e) = runner.run(&key, pr.as_ref(), &ask) {
+            eprintln!("uplink: review of {key}: {e}");
+        }
+        if let Ok(mut running) = RUNNING.lock() {
+            running.remove(&key);
+        }
+    });
+    true
+}
+
+fn running(key: &str) -> Option<Duration> {
+    RUNNING.lock().ok()?.get(key).map(Instant::elapsed)
+}
+
+fn publish(host: &Host, ws: &str, key: &str, event: &str, kept: &[LineComment]) -> Result<()> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
-    if p.section() == Section::PreReviewing {
-        bail!("{key} has commits the reviewer has not seen yet");
-    }
-    let head = p
-        .review
-        .as_ref()
-        .map(|r| r.head.as_str())
-        .unwrap_or(&p.head);
-    github::submit(key, head, approve, body, comments, &w.space().env)?;
+    let Some(draft) = &p.draft else {
+        bail!("{} has no draft yet", short(key));
+    };
+    github::submit(
+        key,
+        &draft.head,
+        event,
+        &draft.summary,
+        kept,
+        &w.space().env,
+    )?;
     w.refresh_prs(true)?;
     Ok(())
 }
 
 fn views(ws: &Workspace) -> Vec<PrView> {
     let cache = ws.prs();
-    let queued = ws.review_queue();
-    cache
-        .requested
-        .iter()
+    ws.reviews()
+        .into_iter()
         .map(|r| {
             let pr = cache.prs.get(&r.key);
-            let head = if r.head.is_empty() {
-                pr.map(|p| p.head.clone()).unwrap_or_default()
-            } else {
-                r.head.clone()
-            };
-            let (review, unreadable) = match review::read(ws.root(), &r.key) {
-                Some(Ok(v)) => (Some(v), None),
-                Some(Err(e)) => (None, Some(e.to_string())),
-                None => (None, None),
-            };
             PrView {
-                key: r.key.clone(),
-                title: r.title.clone(),
-                author: r.author.clone(),
-                url: r.url.clone(),
-                body: r.body.clone(),
-                head,
-                additions: r.additions,
-                deletions: r.deletions,
+                title: pr.map_or_else(|| r.key.clone(), |p| p.title.clone()),
+                author: pr.map(|p| p.author.clone()).unwrap_or_default(),
+                url: pr.map_or_else(|| pr_url(&r.key), |p| p.url.clone()),
+                head: pr.map(|p| p.head.clone()).unwrap_or_default(),
+                additions: pr.map_or(0, |p| p.additions),
+                deletions: pr.map_or(0, |p| p.deletions),
                 checks: pr.and_then(|p| p.checks.clone()),
-                queued: queued.contains(&r.key),
-                review,
-                unreadable,
+                unresolved: pr.map_or(0, |p| p.unresolved),
+                mine: pr.and_then(|p| p.mine.clone()),
+                running: running(&r.key),
+                round: r.round.clamp(1, MAX_ROUNDS),
+                draft: r.draft,
+                failed: r.failed,
+                cost_usd: r.cost_usd,
+                key: r.key,
             }
         })
         .collect()
 }
 
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "PR" } else { "PRs" }
+fn pr_url(key: &str) -> String {
+    let (repo, n) = key.rsplit_once('#').unwrap_or((key, ""));
+    format!("https://github.com/{repo}/pull/{n}")
 }
 
-fn first_paragraph(body: &str) -> String {
-    body.trim()
-        .split("\n\n")
-        .find(|p| !p.trim_start().starts_with('#') && !p.trim().starts_with("<!--"))
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "review" } else { "reviews" }
 }

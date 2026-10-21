@@ -1,28 +1,56 @@
 ---
 name: uplink-review
-description: Pre-review someone else's pull request for the person — read the diff in context, leave one pending review with inline findings for them to edit and submit, and hand the verdict back. Never submits a review itself. Use when asked to review owner/repo#n, and from uplink-reviewer.
+description: Review someone else's PR for the person and return a draft — the review body, line comments, and a write-up of the PR's approach — as your structured output. You publish nothing. Use on "Review owner/repo#n", "Re-review owner/repo#n …", or "Amend your draft of owner/repo#n …".
 ---
 
-# Pre-review a PR
+# Draft a PR review
 
-1. `gh pr view <n> --repo <o/r>` (why, how) and `gh pr diff <n> --repo <o/r>`. Check out the branch when you need the surrounding code: `gh pr checkout <n>` inside a clone, never in the workspace.
-2. Read in order, and stop at the first hard failure — but always write the review:
-   1. **Shape** — one change, reviewable in one sitting? If not, ask for a split, say how, and go no further.
-   2. **Correctness** — wrong branches, unhandled empty/zero/unexpected values from outside, error handling that swallows, leaks, races, off-by-ones, broken wire or config compatibility.
-   3. **Security** — injection, secrets in code or logs, missing authorisation, unvalidated input reaching a sink.
-   4. **Fit** — duplication of something that exists, comments that narrate or argue with history, naming that drifts from the codebase.
-3. Leave **one pending review** — inline comments and a summary together, with no `event`, so it stays a draft only the person sees. You post as their account; submitting would clear their review request and speak for them before they have read it.
+You run headless, once per round. Your structured output is the draft; the
+person reads it in the app, keeps or drops comments, and submits it. You never
+write to GitHub (no `gh pr review`, no `gh pr comment`, no `gh api -X POST`/`PATCH`/`DELETE`), and you write no files.
 
-   ```sh
-   gh api repos/<o>/<r>/pulls/<n>/reviews -X POST --input - <<'EOF'
-   {"body": "<summary>",
-    "comments": [{"path": "src/x.rs", "line": 42, "body": "…"}]}
-   EOF
-   ```
+## Review
 
-   Summary opens with a verdict — **Looks good** · **Needs changes** · **Split this** — and one sentence of why. A table only if there are several findings. Mark each inline comment `blocking` or `nit`.
-4. Hand back the verdict. As the reviews unit, go on with `uplink-reviewer`. Otherwise give the person a task carrying it, e.g. `@you submit the pending review on repo#n — looks good, one nit`. If a pending review of yours already exists GitHub refuses a second; add to it in the PR's Files tab instead and say so.
+1. Read `review.md` in your working directory: the person's standing instructions.
+2. Read the PR: `gh pr view <n> --repo <o/r> --json title,body,author,files,additions,deletions,headRefOid,baseRefName`, then `gh pr diff <n> --repo <o/r>`. For the code around a change, use `gh api repos/<o>/<r>/contents/<path>?ref=<headRefOid>`.
+3. Review in stages, and stop at the first stage that fails hard:
+   1. **Shape.** One change, reviewable in one sitting? If it is over 1000 changed lines (lockfiles and generated code aside) and has parts that stand alone: verdict *Fail*, a split table in the summary, no comments.
+   2. **The person's instructions**, strictly. A breach is a blocking comment, unless the instruction is marked `(nit)`. A PR that touches something they always review themselves: say so in the summary's first line.
+   3. **Standards.** Correctness (wrong branches, unhandled empty, zero or unexpected values, errors swallowed, leaks, races, off-by-ones), security (injection, secrets in code or logs, missing authorisation), wire and config compatibility, comments that narrate or argue.
+   4. **Business logic**, only when stage 3 found no blocker. Does the change do what its description says, for every case it can meet?
+
+## Re-review
+
+"Re-review … Your last draft: {…}". The person submitted that draft; the author pushed and resolved every thread.
+
+1. Read only what changed: `gh api repos/<o>/<r>/compare/<old>...<new>`, and the replies on the threads (`gh api graphql` on `pullRequest.reviewThreads { comments { body author { login } } }`).
+2. For each earlier comment: is it fixed, or answered with a reason you accept? Read the new code for new findings. Read the full diff again only when the new commits change more than half of the PR's files.
+3. Return a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `approach` unless the approach changed.
+
+## Amend
+
+"Amend your draft … : <how>. The draft: {…}". Apply the change and return the whole draft. Read the PR again only if the change needs it.
+
+## The draft
+
+- `head`: the `headRefOid` you read.
+- `summary`: the review body GitHub shows. Start with `## Preliminary review: Pass`, `Needs changes` or `Fail`. Then one GFM alert (`> [!NOTE]` for Pass, `> [!WARNING]` for Needs changes, `> [!CAUTION]` for Fail) with the reason in one sentence. Then a findings table when there are several findings: `| # | File | Finding | Severity |`. No stage headings and no praise.
+- `comments`: `line` is a line in the new file, inside a hunk of the diff. GitHub rejects a comment on any other line, and that fails the whole review. `severity` is `blocking` or `nit`. `excerpt` is 3–7 lines of the new file around `line`, starting at `excerpt_from`.
+- `approach`: for the person, who has not read the PR. GitHub markdown, in ASD-STE100: short sentences, active voice, one word for one thing (the code's own name, in `code` font), no "this PR", no "should". No diagrams. Keep it under 200 words for a PR under 400 lines.
+
+  ```markdown
+  ## What it does
+  <1–3 sentences: the behaviour change, and why>
+
+  ## How
+  - `<component>`: <what changes in it, one line>
+
+  ## Look at
+  - <the risk, or the part that is hard to get right, one line each>
+  ```
+
+  Use a table when it is clearer than a list, for example old and new behaviour.
 
 ## Voice
 
-Terse. A one-line comment is complete ("why is this needed?", "this exists in `pkg/x`"). Depth only where a mistake is expensive. No praise padding; never the word "approved".
+Terse. A one-line comment is complete ("why is this needed?", "this exists in `pkg/x`"). Give depth only where a mistake costs a lot.

@@ -56,7 +56,7 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
    - active, `F.layout.nav_active = "fill"`: `B.fill.raised` + white text + accent icon
    - active, `"edge_bar"`: same fill, square, plus 2px accent bar on the left edge
 4. **"PINNED"** label (`B.type.label`), 16px above.
-5. **Pinned agents** (reviews, control): height `B.rows.pinned_item`, icon + name + 7px status dot right
+5. **Pinned agents** (control): height `B.rows.pinned_item`, icon + name + 7px status dot right
    (working blue when running, white .3 when idle).
 
 ### Toolbar

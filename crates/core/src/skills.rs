@@ -28,10 +28,6 @@ const SKILLS: &[(&str, &str)] = &[
         include_str!("../assets/workspace/skills/uplink-review/SKILL.md"),
     ),
     (
-        "uplink-reviewer",
-        include_str!("../assets/workspace/skills/uplink-reviewer/SKILL.md"),
-    ),
-    (
         "uplink-triage",
         include_str!("../assets/workspace/skills/uplink-triage/SKILL.md"),
     ),

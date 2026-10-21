@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use uplink_md::{Actor, Config, Doc};
 
 use crate::checkout::{self, Checkout};
-use crate::config::Github;
+use crate::config::{self, Github};
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
@@ -51,11 +51,6 @@ const SEEN: &str = "seen.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
 const GITIGNORE: &str = ".gitignore";
-/// The pinned unit every PR asked of your review goes to.
-pub const REVIEWER: &str = "reviews";
-const REVIEWER_TITLE: &str = "Reviews";
-const REVIEWER_BRIEF: &str = "Every PR someone asks you to review, checked here against your rules in `review.md`. Each result lands in `prs/`; the Reviews page sorts PRs by it.\n\n## PRs\n";
-const REVIEWER_SKILL: &str = "uplink-reviewer";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
 /// are what an agent leaves in a unit's folder, and they carry whatever it
@@ -66,6 +61,7 @@ const IGNORED: &[&str] = &[
     "/.uplink/*.state.json",
     "/.uplink/checkouts/",
     "/.uplink/repos/",
+    "/.uplink/reviews/",
     "/.claude/settings.local.json",
     "*.log",
 ];
@@ -80,6 +76,7 @@ pub struct Workspace {
     agent: Agent,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
+    reviews: config::Reviews,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -99,6 +96,7 @@ impl Workspace {
             config: Config::default(),
             agent: Agent::default(),
             github: Github::default(),
+            reviews: config::Reviews::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
         })
@@ -149,6 +147,11 @@ impl Workspace {
 
     pub fn with_github(mut self, github: Github) -> Self {
         self.github = github;
+        self
+    }
+
+    pub fn with_reviews(mut self, reviews: config::Reviews) -> Self {
+        self.reviews = reviews;
         self
     }
 
@@ -220,6 +223,7 @@ impl Workspace {
                     .collect::<Vec<_>>()
             })
             .collect();
+        keys.extend(self.reviews().into_iter().map(|r| r.key));
         keys.sort();
         keys.dedup();
         let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
@@ -236,68 +240,60 @@ impl Workspace {
         Ok(true)
     }
 
-    /// The pinned unit that reviews what is asked of you, made the first time
-    /// it is needed.
-    pub fn reviewer(&self) -> Result<Unit> {
+    // ----- reviews -----
+
+    /// Hands `pr` — a link, `owner/repo#n`, or `repo#n` under the org — to the
+    /// reviewer: its record, made unless it has one. Returns the key and
+    /// whether it is new. The plugin's tick starts the run.
+    pub fn review(&self, pr: &str) -> Result<(github::Key, bool)> {
+        let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
+            what: "a PR".into(),
+            value: pr.to_string(),
+        })?;
+        let internal = self.root.join(INTERNAL);
+        if review::read(&internal, &key).is_some() {
+            return Ok((key, false));
+        }
         review::ensure_rules(&self.root)?;
-        if let Ok(u) = self.unit(REVIEWER) {
-            return Ok(u);
-        }
-        let front = format!("{}: true\n", unit::PINNED);
-        self.write_unit(REVIEWER, REVIEWER_TITLE, REVIEWER_BRIEF, &front)
-    }
-
-    /// Hands PRs to the reviewer, which takes them one by one at its prompt
-    /// and starts if it is down. Named ones go even if it reviewed them
-    /// before — asking again is asking for a fresh look; none named hands
-    /// every waiting PR it has not had. One already waiting is not doubled.
-    pub fn review(&self, prs: &[&str]) -> Result<Unit> {
-        let u = self.reviewer()?;
-        let path = self.internal(feedback::FILE);
-        let mut outbox = Outbox::read(&path);
-        let cache = self.prs();
-        let events = if prs.is_empty() {
-            self.unhanded(&cache, &outbox)
-        } else {
-            let mut out = Vec::new();
-            for pr in prs {
-                let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| {
-                    Error::Invalid {
-                        what: "a PR".into(),
-                        value: pr.to_string(),
-                    }
-                })?;
-                if self.queued(&key, &outbox) {
-                    continue;
-                }
-                let by = cache
-                    .requested
-                    .iter()
-                    .find(|r| r.key == key)
-                    .map(|r| r.author.clone());
-                out.push(github::Event {
-                    key,
-                    kind: github::Kind::Requested,
-                    by,
-                });
-            }
-            out
+        let record = review::Record {
+            key: key.clone(),
+            round: 1,
+            ..review::Record::default()
         };
-        for e in events {
-            outbox.push(REVIEWER, e);
-        }
-        outbox.write(&path)?;
-        self.deliver_feedback()?;
-        Ok(u)
+        review::write(&internal, &record)?;
+        let _ = self.refresh_prs(true);
+        Ok((key, true))
     }
 
-    /// The PRs handed to the reviewer that it has not been given yet.
-    pub fn review_queue(&self) -> Vec<github::Key> {
-        Outbox::read(&self.internal(feedback::FILE))
-            .0
-            .get(REVIEWER)
-            .map(|q| q.iter().map(|e| e.key.clone()).collect())
-            .unwrap_or_default()
+    /// Every PR under review.
+    pub fn reviews(&self) -> Vec<review::Record> {
+        review::list(&self.root.join(INTERNAL))
+    }
+
+    pub fn forget_review(&self, key: &str) {
+        review::delete(&self.root.join(INTERNAL), key);
+    }
+
+    /// Clears a failed run's error, so a run asked for by hand starts clean.
+    pub fn clear_review_failure(&self, key: &str) -> Result<()> {
+        let internal = self.root.join(INTERNAL);
+        match review::read(&internal, key) {
+            Some(mut r) if r.failed.is_some() => {
+                r.failed = None;
+                review::write(&internal, &r)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What runs a review round, owned so it can run on its own thread.
+    pub fn reviewer(&self) -> review::Runner {
+        review::Runner {
+            root: self.root.clone(),
+            env: self.space.env.clone(),
+            command: self.agent.command.clone(),
+            cfg: self.reviews.clone(),
+        }
     }
 
     /// Hands each unit's waiting PR events to its agent, if it can take them
@@ -328,12 +324,7 @@ impl Workspace {
             if !ready {
                 return true;
             }
-            let skill = if slug == REVIEWER {
-                REVIEWER_SKILL
-            } else {
-                FEEDBACK_SKILL
-            };
-            if let Err(e) = self.prompt(slug, &feedback::compose(events, skill)) {
+            if let Err(e) = self.prompt(slug, &feedback::compose(events, FEEDBACK_SKILL)) {
                 eprintln!("uplink: cannot hand {slug} its PR feedback: {e}");
                 return true;
             }
@@ -1005,15 +996,11 @@ impl Workspace {
                 .iter()
                 .any(|p| self.pr_key(&p.pr).as_deref() == Some(key))
         };
-        let mut candidates: Vec<Unit> = self
+        let candidates: Vec<Unit> = self
             .units()
             .into_iter()
             .filter(|u| u.state() != State::Closed && names(u))
             .collect();
-        // The reviewer only watches; a unit working on the PR owns it.
-        if candidates.iter().any(|u| u.slug != REVIEWER) {
-            candidates.retain(|u| u.slug != REVIEWER);
-        }
         candidates
             .iter()
             .find(|u| {
@@ -1026,39 +1013,6 @@ impl Workspace {
             })
             .or(candidates.first())
             .map(|u| u.slug.clone())
-    }
-
-    /// A `Requested` event for each PR waiting on your review that the
-    /// reviewer neither lists nor has waiting for it. Its list is the record of
-    /// what it was handed, so a PR it never wrote down comes round again.
-    fn unhanded(&self, cache: &Cache, outbox: &Outbox) -> Vec<github::Event> {
-        cache
-            .requested
-            .iter()
-            .filter(|r| !self.handed(&r.key, outbox))
-            .map(|r| github::Event {
-                key: r.key.clone(),
-                kind: github::Kind::Requested,
-                by: Some(r.author.clone()),
-            })
-            .collect()
-    }
-
-    /// Whether the reviewer lists `key`, or has it waiting.
-    fn handed(&self, key: &str, outbox: &Outbox) -> bool {
-        let listed = self.unit(REVIEWER).is_ok_and(|u| {
-            u.prs()
-                .iter()
-                .any(|p| self.pr_key(&p.pr).as_deref() == Some(key))
-        });
-        listed || self.queued(key, outbox)
-    }
-
-    fn queued(&self, key: &str, outbox: &Outbox) -> bool {
-        outbox
-            .0
-            .get(REVIEWER)
-            .is_some_and(|q| q.iter().any(|e| e.key == key))
     }
 
     fn write_unit(&self, slug: &str, title: &str, brief: &str, front: &str) -> Result<Unit> {
@@ -1184,47 +1138,4 @@ fn relative(from: &Path, to: &Path) -> String {
         out.push_str(&c.as_os_str().to_string_lossy());
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn requested(key: &str) -> github::Requested {
-        github::Requested {
-            key: key.into(),
-            title: String::new(),
-            url: String::new(),
-            author: "alex".into(),
-            ..github::Requested::default()
-        }
-    }
-
-    #[test]
-    fn the_reviewer_is_handed_what_its_ledger_lacks() {
-        let root = std::env::temp_dir().join(format!("uplink-unhanded-{}", std::process::id()));
-        let ws = Workspace::create(&root).unwrap();
-        let u = ws.reviewer().unwrap();
-        let src = format!(
-            "{}- [acme/feed#3](https://github.com/acme/feed/pull/3)\n",
-            u.doc.source()
-        );
-        store::write(&u.file(), &src).unwrap();
-        let cache = Cache {
-            requested: vec![requested("acme/feed#3"), requested("acme/feed#4")],
-            ..Cache::default()
-        };
-
-        let mut outbox = Outbox::default();
-        let keys: Vec<String> = ws
-            .unhanded(&cache, &outbox)
-            .into_iter()
-            .map(|e| e.key)
-            .collect();
-        assert_eq!(keys, ["acme/feed#4"]);
-
-        outbox.push(REVIEWER, ws.unhanded(&cache, &outbox).remove(0));
-        assert!(ws.unhanded(&cache, &outbox).is_empty(), "queued once");
-        std::fs::remove_dir_all(&root).ok();
-    }
 }
