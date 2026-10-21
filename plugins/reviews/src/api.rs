@@ -217,6 +217,12 @@ pub fn reviewer_slug() -> &'static str {
     REVIEWER
 }
 
+/// Whether the reviewer agent is running.
+pub fn reviewer_live(host: &Host, ws: &str) -> bool {
+    host.core(ws)
+        .is_ok_and(|w| w.unit(REVIEWER).is_ok_and(|u| w.live(&u)))
+}
+
 /// What a needs-you PR is waiting on you for.
 pub fn needs(p: &PrView) -> String {
     if p.unreadable.is_some() {

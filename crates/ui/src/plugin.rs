@@ -17,12 +17,17 @@ pub struct Route {
 }
 
 /// A sidebar entry.
+#[derive(Clone)]
 pub struct Page {
     pub route: Route,
     pub title: SharedString,
     pub icon: IconName,
     /// Listed under Pinned rather than with the screens.
     pub pinned: bool,
+    /// How many items there wait on you.
+    pub badge: Option<usize>,
+    /// Whether its agent is running, for a page that is one.
+    pub live: Option<bool>,
 }
 
 /// What a command does when chosen.

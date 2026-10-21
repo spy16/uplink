@@ -39,19 +39,24 @@ impl UiPlugin for ReviewsUi {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
+        let live = api::reviewer_live(&ctx::host(cx), &ctx::workspace(cx));
         vec![
             Page {
                 route: list_route(),
                 title: "Reviews".into(),
                 icon: IconName::Github,
                 pinned: false,
+                badge: None,
+                live: None,
             },
             Page {
                 route: unit_route(api::reviewer_slug()),
                 title: "reviews".into(),
                 icon: IconName::Bot,
                 pinned: true,
+                badge: None,
+                live: Some(live),
             },
         ]
     }

@@ -44,6 +44,8 @@ impl UiPlugin for SchedulesUi {
             title: "Schedules".into(),
             icon: IconName::Calendar,
             pinned: false,
+            badge: None,
+            live: None,
         }]
     }
 

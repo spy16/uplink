@@ -31,12 +31,14 @@ impl UiPlugin for ControlUi {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
         vec![Page {
             route: route(),
             title: "control".into(),
             icon: IconName::SquareTerminal,
             pinned: true,
+            badge: None,
+            live: Some(api::live(&ctx::host(cx), &ctx::workspace(cx))),
         }]
     }
 

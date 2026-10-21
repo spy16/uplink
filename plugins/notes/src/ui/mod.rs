@@ -37,6 +37,8 @@ impl UiPlugin for NotesUi {
             title: "Notes".into(),
             icon: IconName::BookOpen,
             pinned: false,
+            badge: None,
+            live: None,
         }]
     }
 
