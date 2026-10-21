@@ -62,6 +62,7 @@ budget_usd = 2.0      # per run
 
 | Key | Does |
 | --- | --- |
+| 1 2 3 | the Summary, Comments and (while a run goes) Activity tabs |
 | J K · Space | move through comments · keep or drop one |
 | S | submit the draft with the kept comments: `REQUEST_CHANGES` when one blocks, else `COMMENT` |
 | A | approve, with the kept comments |
