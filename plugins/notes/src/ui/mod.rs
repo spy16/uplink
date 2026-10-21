@@ -2,12 +2,11 @@ mod doc;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
-    SharedString, Task, WeakEntity, Window, actions, div, point, prelude::*,
+    SharedString, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
 };
 use gpui_kit::component::{Icon, IconName};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
-use uplink_ui::px;
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
     widgets,

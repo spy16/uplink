@@ -26,6 +26,9 @@ pub struct Row {
     pub title: String,
     /// The line under the title: what the agent is doing, or what is next.
     pub context: String,
+    /// One more line when it says something the context does not: what the
+    /// agent last did while it is your turn, else the next task.
+    pub detail: Option<String>,
     pub who: String,
     pub progress: Option<(usize, usize)>,
     /// Last change, in epoch ms.

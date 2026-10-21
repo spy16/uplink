@@ -1,10 +1,9 @@
 //! One unit: a strip of where it stands, then its agent's terminal, its
 //! brief and tasks, and a shell in its folder, a tab each.
 
-use crate::px;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    SharedString, Task, Window, actions, div, point, prelude::*, relative,
+    SharedString, Task, Window, actions, div, point, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
