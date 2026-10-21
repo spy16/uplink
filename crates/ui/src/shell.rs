@@ -424,33 +424,6 @@ impl Shell {
                 el.border_b_1().border_color(a.frame.panel.hairline.0)
             })
             .child(drag_area(heading))
-            .child(
-                div()
-                    .id("search")
-                    .w(px(l.search_width))
-                    .h(px(l.search_height))
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(a.frame.radius.button))
-                    .bg(a.base.surface.terminal.alpha(0.70))
-                    .border_1()
-                    .border_color(a.base.text.chrome.alpha(0.09))
-                    .text_color(a.base.text.tertiary.0)
-                    .cursor_pointer()
-                    .child(Icon::new(IconName::Search).size(px(a.base.icon.size_small)))
-                    .child(
-                        a.text(div(), &a.base.text_style.meta)
-                            .flex_1()
-                            .child("Search or run…"),
-                    )
-                    .child(widgets::keycap("⌘K", cx))
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        window.dispatch_action(Box::new(OpenPalette), cx)
-                    })),
-            )
     }
 
     /// The bar of keys, for a screen that lists some.
