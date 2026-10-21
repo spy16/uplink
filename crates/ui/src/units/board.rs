@@ -243,6 +243,7 @@ impl Row for BoardRow {
                         .flex()
                         .items_center()
                         .gap(px(10.))
+                        .when(r.live, |el| el.child(widgets::live_dot(live_id(r), cx)))
                         .child(title.text_size(px(13.5)).max_w(relative(0.64)))
                         .child(context),
                 )
@@ -272,6 +273,7 @@ impl Row for BoardRow {
                             .flex()
                             .items_center()
                             .gap(px(12.))
+                            .when(r.live, |el| el.child(widgets::live_dot(live_id(r), cx)))
                             .child(title.text_size(px(15.5)).flex_1())
                             .child(who(&r.who, cx))
                             .child(progress)
@@ -288,6 +290,10 @@ impl Row for BoardRow {
             )
             .into_any_element()
     }
+}
+
+fn live_id(r: &ApiRow) -> SharedString {
+    format!("live-{}", r.id).into()
 }
 
 /// The kind of row, as a tinted icon on a small tile.

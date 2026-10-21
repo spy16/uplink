@@ -2,7 +2,7 @@
 //! brief and tasks, and a shell in its folder, a tab each.
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
     SharedString, Task, Window, actions, div, point, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
@@ -13,7 +13,7 @@ use uplink_api::{TaskView, Turn, UnitView};
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
 use crate::terminal::Terminal;
-use crate::{Hint, Screen, Span, ctx, widgets};
+use crate::{Hint, Screen, ctx, widgets};
 
 actions!(
     unit,
@@ -170,115 +170,6 @@ impl UnitScreen {
         self.reload(cx);
     }
 
-    fn render_strip(&self, view: &UnitView, a: &Appearance, cx: &App) -> Div {
-        let s = &a.base.status;
-        let (status, label) = match &view.turn {
-            Turn::Agent => (s.working, "Working".to_string()),
-            Turn::Asking => (s.warn, "Agent is asking".to_string()),
-            Turn::You => (s.warn, "Your turn".to_string()),
-            Turn::Waiting(name) => (s.owed, format!("Waiting on {name}")),
-            Turn::Deferred => (s.deferred, "Deferred".to_string()),
-            Turn::Done => (s.deferred, "Closed".to_string()),
-        };
-        let (done, total) = view.progress;
-        let pips = &a.base.progress_pips;
-        let next = view.tasks.iter().find(|t| !t.done);
-        let (live, live_label) = if view.live {
-            (s.working.color.0, "agent running")
-        } else {
-            (a.base.text.chrome.alpha(0.3), "agent offline")
-        };
-        widgets::panel(Surface::Card, cx)
-            .h(px(a.frame.layout.status_strip_height))
-            .flex_shrink_0()
-            .px(px(a.frame.layout.panel_padding_x))
-            .flex()
-            .items_center()
-            .gap(px(18.))
-            .child(
-                a.text(div(), &a.base.text_style.meta)
-                    .px(px(10.))
-                    .py(px(3.))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .rounded_full()
-                    .bg(a.tint(status))
-                    .text_color(status.color.0)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(glow_dot(status.color.0, 7.))
-                    .child(label),
-            )
-            .when(total > 0, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(pips.gap))
-                                .children((0..total.min(10)).map(|i| {
-                                    div().w(px(16.)).h(px(5.)).rounded_full().bg(if i < done {
-                                        a.accent.accent
-                                    } else {
-                                        pips.empty.0
-                                    })
-                                })),
-                        )
-                        .child(
-                            a.text(div(), &a.base.text_style.mono_meta)
-                                .text_color(a.base.text.secondary.0)
-                                .child(format!("{done} of {total}")),
-                        ),
-                )
-            })
-            .when_some(next, |el, t| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(a.base.text.tertiary.0)
-                                .child("Next"),
-                        )
-                        .child(owner(&t.who, a))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(t.what.clone()),
-                        ),
-                )
-            })
-            .child(div().flex_1())
-            .children(view.prs.iter().map(|pr| {
-                a.text(div(), &a.base.text_style.mono_meta)
-                    .flex_shrink_0()
-                    .px(px(7.))
-                    .rounded(px(a.frame.radius.chip))
-                    .bg(a.base.fill.raised.0)
-                    .text_color(a.base.text.secondary.0)
-                    .child(pr.clone())
-            }))
-            .child(
-                a.text(div(), &a.base.text_style.meta)
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_color(a.base.text.secondary.0)
-                    .child(div().size(px(7.)).rounded_full().bg(live))
-                    .child(live_label),
-            )
-    }
-
     fn render_tabs(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let l = &a.frame.layout;
         let hairline = a.frame.panel.hairline.0;
@@ -346,24 +237,14 @@ impl UnitScreen {
                 .child(widgets::keycap(key, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.set_tab(which, window, cx)))
         };
-        let live = if view.live {
-            a.base.status.working.color.0
-        } else {
-            a.base.text.chrome.alpha(0.3)
-        };
         let agent = tab(
             "tab-agent",
             Tab::Agent,
             IconName::Terminal,
             "Agent",
             "⌃1",
-            Some(
-                div()
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(live)
-                    .into_any_element(),
-            ),
+            view.live
+                .then(|| widgets::live_dot("tab-live", cx).into_any_element()),
             cx,
         );
         let brief = tab(
@@ -390,11 +271,7 @@ impl UnitScreen {
             cx,
         );
         let meta = match self.tab {
-            Tab::Agent => Some(div().child(if view.live {
-                "agent running"
-            } else {
-                "agent stopped"
-            })),
+            Tab::Agent | Tab::Brief => None,
             Tab::Shell => Some(
                 div()
                     .flex()
@@ -407,7 +284,6 @@ impl UnitScreen {
                     )
                     .child(div().min_w_0().truncate().child(home(&view.dir))),
             ),
-            Tab::Brief => None,
         };
         div()
             .h(px(l.tab_bar_height))
@@ -565,12 +441,13 @@ impl Screen for UnitScreen {
             .unwrap_or_else(|| self.slug.clone().into())
     }
 
-    fn subtitle(&self, cx: &App) -> Vec<Span> {
-        vec![Span::mono(format!(
-            "{} · {}",
-            self.slug,
-            ctx::workspace(cx)
-        ))]
+    fn live(&self, _: &App) -> bool {
+        self.view.as_ref().is_some_and(|v| v.live)
+    }
+
+    fn status(&self, cx: &App) -> Option<AnyElement> {
+        let view = self.view.as_ref()?;
+        Some(status(view, &appearance::get(cx)).into_any_element())
     }
 
     /// None on a terminal: its keys go to the program, and the tabs show
@@ -642,8 +519,101 @@ impl Render for UnitScreen {
             .overflow_hidden()
             .child(self.render_tabs(&view, &a, cx))
             .child(div().flex_1().min_h_0().child(body));
-        root.child(widgets::stack([self.render_strip(&view, &a, cx), pane], cx).size_full())
+        root.child(pane.size_full())
     }
+}
+
+/// Whose turn it is, progress and the next task, compact for the toolbar.
+fn status(view: &UnitView, a: &Appearance) -> Div {
+    let s = &a.base.status;
+    let (status, label) = match &view.turn {
+        Turn::Agent => (s.working, "Working".to_string()),
+        Turn::Asking => (s.warn, "Agent is asking".to_string()),
+        Turn::You => (s.warn, "Your turn".to_string()),
+        Turn::Waiting(name) => (s.owed, format!("Waiting on {name}")),
+        Turn::Deferred => (s.deferred, "Deferred".to_string()),
+        Turn::Done => (s.deferred, "Closed".to_string()),
+    };
+    let (done, total) = view.progress;
+    let pips = &a.base.progress_pips;
+    let next = view.tasks.iter().find(|t| !t.done);
+    a.text(div(), &a.base.text_style.meta)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(1.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded_full()
+                .bg(a.tint(status))
+                .text_size(px(12.))
+                .text_color(status.color.0)
+                .font_weight(FontWeight::MEDIUM)
+                .child(div().size(px(6.)).rounded_full().bg(status.color.0))
+                .child(label),
+        )
+        .when(total > 0, |el| {
+            el.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(pips.gap))
+                            .children((0..total.min(10)).map(|i| {
+                                div()
+                                    .w(px(pips.width))
+                                    .h(px(pips.height))
+                                    .rounded_full()
+                                    .bg(if i < done {
+                                        a.accent.accent
+                                    } else {
+                                        pips.empty.0
+                                    })
+                            })),
+                    )
+                    .child(
+                        a.text(div(), &a.base.text_style.mono_meta)
+                            .text_color(a.base.text.secondary.0)
+                            .child(format!("{done}/{total}")),
+                    ),
+            )
+        })
+        .when_some(next, |el, t| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(owner(&t.who, a))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(a.base.text.primary.0)
+                            .child(t.what.clone()),
+                    ),
+            )
+        })
+        .children(view.prs.iter().map(|pr| {
+            a.text(div(), &a.base.text_style.mono_meta)
+                .flex_shrink_0()
+                .px(px(6.))
+                .rounded(px(a.frame.radius.chip))
+                .bg(a.base.fill.raised.0)
+                .text_color(a.base.text.secondary.0)
+                .child(pr.clone())
+        }))
 }
 
 /// `@who`, yours in the accent.
@@ -711,21 +681,6 @@ fn task_row(t: &TaskView, mine: bool, at: bool, a: &Appearance, cx: &App) -> Div
                 })
                 .child(t.what.clone()),
         )
-}
-
-/// A dot with a soft halo of its own colour.
-fn glow_dot(color: Hsla, size: f32) -> Div {
-    div()
-        .size(px(size))
-        .rounded_full()
-        .bg(color)
-        .shadow(vec![BoxShadow {
-            color: color.alpha(0.6),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(8.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
 }
 
 /// `path` with the home directory as `~`.

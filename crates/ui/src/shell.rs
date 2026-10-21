@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
     MouseButton, ObjectFit, Pixels, SharedString, Stateful, Task, WeakEntity, Window, actions, div,
-    img, linear_color_stop, linear_gradient, point, prelude::*, px,
+    img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -232,6 +232,10 @@ impl Shell {
                             a.base.text.secondary.0
                         },
                     ))
+                    .when(page.live == Some(true), |el| {
+                        let id = format!("live-{}-{}", page.route.plugin, page.route.path);
+                        el.child(widgets::live_dot(SharedString::from(id), cx))
+                    })
                     .child(div().flex_1().child(page.title.clone()))
                     .when_some(page.badge.filter(|&n| n > 0), |el, n| {
                         el.child(
@@ -244,13 +248,6 @@ impl Shell {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(n.to_string()),
                         )
-                    })
-                    .when_some(page.live, |el, live| {
-                        el.child(div().size(px(7.)).rounded_full().bg(if live {
-                            a.base.status.working.color.0
-                        } else {
-                            a.base.text.chrome.alpha(0.3)
-                        }))
                     })
                     .when_some(shortcut, |el, k| el.child(widgets::keycap(&k, cx)))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -354,11 +351,10 @@ impl Shell {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
-        let (title, subtitle) = self
-            .screen
-            .as_ref()
-            .map(|s| (s.title(cx), s.subtitle(cx)))
-            .unwrap_or_default();
+        let (title, subtitle, live, status) = match &self.screen {
+            Some(s) => (s.title(cx), s.subtitle(cx), s.live(cx), s.status(cx)),
+            None => Default::default(),
+        };
         let floating = l.toolbar_mode == ToolbarMode::Floating;
         let heading = div()
             .flex_1()
@@ -371,16 +367,24 @@ impl Shell {
                 TitleLayout::Inline => el.items_center().gap(px(10.)),
             })
             .child(
-                a.text(div(), &a.base.text_style.title)
-                    .text_size(px(l.toolbar_title_size))
-                    .text_color(if floating {
-                        a.base.text.chrome.0
-                    } else {
-                        a.base.text.primary.0
-                    })
+                div()
                     .min_w_0()
-                    .truncate()
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(live, |el| el.child(widgets::live_dot("toolbar-live", cx)))
+                    .child(
+                        a.text(div(), &a.base.text_style.title)
+                            .text_size(px(l.toolbar_title_size))
+                            .text_color(if floating {
+                                a.base.text.chrome.0
+                            } else {
+                                a.base.text.primary.0
+                            })
+                            .min_w_0()
+                            .truncate()
+                            .child(title),
+                    ),
             )
             .when(!subtitle.is_empty(), |el| {
                 el.child(
@@ -424,33 +428,13 @@ impl Shell {
                 el.border_b_1().border_color(a.frame.panel.hairline.0)
             })
             .child(drag_area(heading))
-            .child(
+            .children(status.map(|s| {
                 div()
-                    .id("search")
-                    .w(px(l.search_width))
-                    .h(px(l.search_height))
-                    .flex_shrink_0()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(a.frame.radius.button))
-                    .bg(a.base.surface.terminal.alpha(0.70))
-                    .border_1()
-                    .border_color(a.base.text.chrome.alpha(0.09))
-                    .text_color(a.base.text.tertiary.0)
-                    .cursor_pointer()
-                    .child(Icon::new(IconName::Search).size(px(a.base.icon.size_small)))
-                    .child(
-                        a.text(div(), &a.base.text_style.meta)
-                            .flex_1()
-                            .child("Search or run…"),
-                    )
-                    .child(widgets::keycap("⌘K", cx))
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        window.dispatch_action(Box::new(OpenPalette), cx)
-                    })),
-            )
+                    .min_w_0()
+                    .max_w(relative(0.62))
+                    .overflow_hidden()
+                    .child(s)
+            }))
     }
 
     /// The bar of keys, for a screen that lists some.
