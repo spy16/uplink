@@ -337,11 +337,14 @@ impl Shell {
             .unwrap_or_default();
         let floating = l.toolbar_mode == ToolbarMode::Floating;
         let heading = div()
-            .flex()
+            .flex_1()
             .min_w_0()
+            .h_full()
+            .flex()
+            .overflow_hidden()
             .map(|el| match l.toolbar_title_layout {
-                TitleLayout::Stacked => el.flex_col(),
-                TitleLayout::Inline => el.items_baseline().gap(px(10.)),
+                TitleLayout::Stacked => el.flex_col().justify_center(),
+                TitleLayout::Inline => el.items_center().gap(px(10.)),
             })
             .child(
                 a.text(div(), &a.base.text_style.title)
@@ -351,13 +354,14 @@ impl Shell {
                     } else {
                         a.base.text.primary.0
                     })
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    .min_w_0()
+                    .truncate()
                     .child(title),
             )
             .when(!subtitle.is_empty(), |el| {
                 el.child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -395,8 +399,7 @@ impl Shell {
             .when(a.hairline(), |el| {
                 el.border_b_1().border_color(a.frame.panel.hairline.0)
             })
-            .child(heading)
-            .child(drag_area(div().flex_1().h_full()))
+            .child(drag_area(heading))
             .child(
                 div()
                     .id("search")
