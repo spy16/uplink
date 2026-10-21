@@ -46,7 +46,8 @@ const BASE_ONLY: &[&str] = &["workspace", "workspaces", "slack", "paths", "appea
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Where `uplink` looks when you are not standing inside a workspace.
+    /// The default workspace: a name under `[workspaces]`, or a path. The app
+    /// opens on it, and `uplink` uses it when you are not standing inside one.
     pub workspace: Option<PathBuf>,
     /// Every workspace the app can switch to, by name.
     pub workspaces: BTreeMap<String, Entry>,
@@ -216,16 +217,13 @@ impl Config {
             ))
     }
 
-    /// The default workspace's space has no name, so its sessions are named
-    /// the same whatever else is configured.
+    /// Named after the workspace, whichever is the default, so a session's
+    /// name never changes with the config.
     pub fn space(&self, root: &Path) -> Space {
         let entry = self.workspaces.iter().find(|(_, e)| same(&e.root, root));
-        let default = self.workspace.as_deref().is_some_and(|w| same(w, root));
+        let name = entry.map_or_else(|| basename(root), |(name, _)| name.clone());
         Space {
-            name: match entry {
-                Some((name, _)) if !default => name.replace(['.', ':', '~'], "_"),
-                _ => String::new(),
-            },
+            name: name.replace(['.', ':', '~'], "_"),
             env: entry
                 .map(|(_, e)| {
                     e.env
@@ -244,13 +242,21 @@ impl Config {
             .iter()
             .map(|(name, e)| (name.clone(), expand(&e.root)))
             .collect();
-        if let Some(w) = self.workspace.as_deref() {
-            match all.iter().position(|(_, r)| same(r, w)) {
+        if let Some(w) = self.default_root() {
+            match all.iter().position(|(_, r)| same(r, &w)) {
                 Some(i) => all[..=i].rotate_right(1),
-                None => all.insert(0, (basename(w), expand(w))),
+                None => all.insert(0, (basename(&w), w)),
             }
         }
         all
+    }
+
+    /// Where `workspace` points: the root of the workspace it names, else the
+    /// path it is.
+    pub fn default_root(&self) -> Option<PathBuf> {
+        let w = self.workspace.as_deref()?;
+        let named = w.to_str().and_then(|n| self.workspaces.get(n));
+        Some(named.map_or_else(|| expand(w), |e| expand(&e.root)))
     }
 
     /// How long the app waits between passes. An unreadable value keeps the
@@ -326,7 +332,7 @@ pub fn resolve_root(flag: Option<&Path>) -> Option<PathBuf> {
     }
     // Only once nothing was found by walking up: the configured workspace is
     // a fallback, never an override of the one you are standing in.
-    Config::load(None).workspace.as_deref().map(expand)
+    Config::load(None).default_root()
 }
 
 /// Whether two configured paths name the same directory.
@@ -388,10 +394,10 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn the_default_workspace_keeps_an_unnamed_space() {
+    fn every_space_is_named_after_its_workspace_whichever_is_the_default() {
         let cfg: Config = toml::from_str(
             r#"
-            workspace = "/w/main"
+            workspace = "main"
             [workspaces.main]
             root = "/w/main"
             [workspaces.home]
@@ -400,7 +406,9 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(cfg.space(Path::new("/w/main")), Space::default());
+        assert_eq!(cfg.space(Path::new("/w/main")).name, "main");
+        assert_eq!(cfg.space(Path::new("/w/other")).name, "other");
+        assert_eq!(cfg.default_root(), Some(PathBuf::from("/w/main")));
         assert_eq!(
             cfg.space(Path::new("/w/home")),
             Space {

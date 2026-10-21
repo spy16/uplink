@@ -1,8 +1,8 @@
 //! Agent sessions — tmux, owned by uplink.
 //!
-//! **One unit, one session.** The tmux session is named `uplink-<slug>`, or
-//! `uplink-<space>~<slug>` in a named [`Space`]: derived, never stored, so nothing can disagree about which pane
-//! belongs to which unit. The `session:` field in a unit's frontmatter is a
+//! **One unit, one session.** The tmux session is named
+//! `uplink-<space>~<slug>`, the [`Space`] being its workspace: derived, never
+//! stored, so nothing can disagree about which pane belongs to which unit. The `session:` field in a unit's frontmatter is a
 //! different thing — the *agent's own* id, kept so a respawn can resume the
 //! same conversation and so the transcript can be linked to.
 //!
