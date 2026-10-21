@@ -6969,6 +6969,7 @@ dependencies = [
  "anyhow",
  "gpui-kit",
  "gpui-pre",
+ "sha2 0.10.9",
  "uplink-api",
  "uplink-ui",
 ]

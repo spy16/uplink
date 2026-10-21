@@ -53,6 +53,12 @@ pub fn report(result: anyhow::Result<()>, window: &mut gpui::Window, cx: &mut Ap
     }
 }
 
+/// Says something went through, as a toast.
+pub fn toast(message: impl Into<gpui::SharedString>, window: &mut gpui::Window, cx: &mut App) {
+    use gpui_kit::component::{WindowExt, notification::Notification};
+    window.push_notification(Notification::success(message), cx);
+}
+
 /// Runs the app until it quits: the main window with the core's screens and
 /// whatever `plugins` returns, made once the application is up.
 pub fn run(host: Arc<Host>, plugins: impl FnOnce() -> Vec<Rc<dyn UiPlugin>> + 'static) {
