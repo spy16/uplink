@@ -5,7 +5,8 @@ use gpui::{
 use gpui_kit::component::IconName;
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, fmt, navigate, report, theme,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, report,
+    theme,
 };
 
 use crate::api::{self, ID, ScheduleView};
@@ -61,7 +62,7 @@ impl UiPlugin for SchedulesUi {
 
 impl SchedulesScreen {
     fn new(cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(px(52.), cx));
+        let list = cx.new(List::new);
         let events = ctx::subscribe(cx, |this, event, cx| {
             if ctx::concerns(event, cx) {
                 this.reload(cx);
@@ -83,6 +84,7 @@ impl SchedulesScreen {
         let sections = vec![Section {
             title: "Entries".into(),
             color: None,
+            aside: None,
             rows,
         }];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
@@ -122,9 +124,12 @@ impl Screen for SchedulesScreen {
         "Schedules".into()
     }
 
-    fn subtitle(&self, _: &App) -> Option<SharedString> {
+    fn subtitle(&self, _: &App) -> Vec<Span> {
         let on = self.entries.iter().filter(|e| e.enabled).count();
-        Some(format!("{on} of {} on · .uplink/schedules.toml", self.entries.len()).into())
+        vec![
+            Span::text(format!("{on} of {} on ·", self.entries.len())),
+            Span::mono(".uplink/schedules.toml"),
+        ]
     }
 
     fn hints(&self) -> Vec<Hint> {

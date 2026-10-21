@@ -1,6 +1,6 @@
 use anyhow::Result;
 use uplink_api::core::{Workspace, time};
-use uplink_api::{Host, Lane, Plugin, Row, Target};
+use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "schedules";
 
@@ -45,6 +45,7 @@ impl Plugin for Schedules {
                 progress: None,
                 since: s.last,
                 asking: false,
+                kind: Kind::Failed,
                 target: Target::Plugin {
                     plugin: ID,
                     key: "list".into(),

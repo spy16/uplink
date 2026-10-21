@@ -31,7 +31,18 @@ pub struct Row {
     /// Last change, in epoch ms.
     pub since: Option<i64>,
     pub asking: bool,
+    pub kind: Kind,
     pub target: Target,
+}
+
+/// What a row is about, for its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Unit,
+    Pr,
+    /// Something checked and found good.
+    Ready,
+    Failed,
 }
 
 /// What opening a row shows.
