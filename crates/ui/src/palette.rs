@@ -9,6 +9,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
+use crate::shell::Dismiss;
 use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets};
 
 actions!(palette, [Up, Down]);
@@ -38,6 +39,9 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("down", Down, Some("Palette > Input")),
         KeyBinding::new("ctrl-p", Up, Some("Palette")),
         KeyBinding::new("ctrl-n", Down, Some("Palette")),
+        // ⌘K again puts it away.
+        KeyBinding::new("cmd-k", Dismiss, Some("Palette")),
+        KeyBinding::new("cmd-k", Dismiss, Some("Palette > Input")),
     ]
 }
 
@@ -244,7 +248,7 @@ impl Render for Palette {
                                     .text_size(px(17.))
                                     .child(Input::new(&self.input).appearance(false)),
                             )
-                            .child(widgets::keycap("esc", cx)),
+                            .child(widgets::keycap("⌘K", cx)),
                     )
                     .child(
                         div()
@@ -272,7 +276,7 @@ impl Render for Palette {
                             .child(widgets::hint("↑ ↓", "Move", cx))
                             .child(widgets::hint("↵", "Run", cx))
                             .child(div().flex_1())
-                            .child(widgets::hint("esc", "Close", cx)),
+                            .child(widgets::hint("⌘K", "Close", cx)),
                     ),
             )
     }
