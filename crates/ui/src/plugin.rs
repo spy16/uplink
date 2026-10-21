@@ -67,6 +67,11 @@ pub trait UiPlugin: 'static {
         Vec::new()
     }
 
+    /// What the palette offers for `text` when no command matches it.
+    fn fallback(&self, _text: &str, _cx: &App) -> Vec<Command> {
+        Vec::new()
+    }
+
     /// Installed once at start.
     fn bindings(&self) -> Vec<KeyBinding> {
         Vec::new()
