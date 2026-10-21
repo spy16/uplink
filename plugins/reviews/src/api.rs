@@ -6,16 +6,18 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use uplink_api::core::Workspace;
 use uplink_api::core::github::{self, LineComment, Mine, Pr};
-use uplink_api::core::review::{self, Ask, Draft, Failed, MAX_ROUNDS};
+use uplink_api::core::review::{self, Ask, Draft, Failed, MAX_ROUNDS, Step};
 use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
+/// The steps a run keeps, newest last.
+const STEPS: usize = 200;
 
-/// The runs this process has going, by PR, with when each started. Nothing
-/// else knows a run is going: a quit mid-run leaves no flag behind, and the
-/// next tick runs the round again.
-static RUNNING: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+/// The runs this process has going, by PR. Nothing else knows a run is
+/// going: a quit mid-run leaves no flag behind, and the next tick runs the
+/// round again.
+static RUNNING: Mutex<BTreeMap<String, Run>> = Mutex::new(BTreeMap::new());
 
 pub struct Reviews;
 
@@ -48,6 +50,8 @@ pub struct PrView {
     pub mine: Option<Mine>,
     /// How long the current run has gone on.
     pub running: Option<Duration>,
+    /// What the current run has done so far, newest last.
+    pub steps: Vec<Step>,
     /// The last run's.
     pub cost_usd: f64,
 }
@@ -258,12 +262,26 @@ fn start(ws: &Workspace, key: &str, ask: Ask) -> bool {
     if running.contains_key(key) {
         return false;
     }
-    running.insert(key.to_string(), Instant::now());
+    running.insert(
+        key.to_string(),
+        Run {
+            started: Instant::now(),
+            steps: Vec::new(),
+        },
+    );
     let runner = ws.reviewer();
     let pr: Option<Pr> = ws.prs().prs.get(key).cloned();
     let key = key.to_string();
     std::thread::spawn(move || {
-        if let Err(e) = runner.run(&key, pr.as_ref(), &ask) {
+        let record = |step| {
+            if let Some(run) = RUNNING.lock().ok().as_mut().and_then(|r| r.get_mut(&key)) {
+                if run.steps.len() == STEPS {
+                    run.steps.remove(0);
+                }
+                run.steps.push(step);
+            }
+        };
+        if let Err(e) = runner.run(&key, pr.as_ref(), &ask, record) {
             eprintln!("uplink: review of {key}: {e}");
         }
         if let Ok(mut running) = RUNNING.lock() {
@@ -274,7 +292,15 @@ fn start(ws: &Workspace, key: &str, ask: Ask) -> bool {
 }
 
 fn running(key: &str) -> Option<Duration> {
-    RUNNING.lock().ok()?.get(key).map(Instant::elapsed)
+    RUNNING.lock().ok()?.get(key).map(|r| r.started.elapsed())
+}
+
+fn steps(key: &str) -> Vec<Step> {
+    RUNNING
+        .lock()
+        .ok()
+        .and_then(|r| r.get(key).map(|r| r.steps.clone()))
+        .unwrap_or_default()
 }
 
 fn publish(host: &Host, ws: &str, key: &str, event: &str, kept: &[LineComment]) -> Result<()> {
@@ -312,6 +338,7 @@ fn views(ws: &Workspace) -> Vec<PrView> {
                 unresolved: pr.map_or(0, |p| p.unresolved),
                 mine: pr.and_then(|p| p.mine.clone()),
                 running: running(&r.key),
+                steps: steps(&r.key),
                 round: r.round.clamp(1, MAX_ROUNDS),
                 draft: r.draft,
                 failed: r.failed,
@@ -320,6 +347,11 @@ fn views(ws: &Workspace) -> Vec<PrView> {
             }
         })
         .collect()
+}
+
+struct Run {
+    started: Instant,
+    steps: Vec<Step>,
 }
 
 fn pr_url(key: &str) -> String {
