@@ -2,6 +2,7 @@
 //! their agents), and widgets plugins share. Talks to the backend only
 //! through `uplink_api` views and commands.
 
+pub mod appearance;
 pub mod ctx;
 pub mod fmt;
 pub mod list;
@@ -11,15 +12,15 @@ mod prompt;
 mod screen;
 mod shell;
 pub mod terminal;
-pub mod theme;
 mod units;
+pub mod widgets;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
-    WindowOptions, actions, point, prelude::*, px, size,
+    WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use uplink_api::Host;
@@ -27,13 +28,28 @@ use uplink_api::Host;
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, UiPlugin};
 pub use prompt::prompt;
-pub use screen::{AnyScreen, Screen};
+pub use screen::{AnyScreen, Screen, Span};
 pub use shell::{Plugins, current_screen_commands, dismiss, navigate, overlay, switch_workspace};
 pub use units::unit_route;
 
 use shell::Shell;
 
 actions!(uplink, [Quit]);
+
+// The icons the screens use beyond gpui-kit's own.
+gpui_kit::assets::icon_assets!(
+    Icons,
+    [
+        Clock,
+        GitPullRequest,
+        Keyboard,
+        Lock,
+        MessageSquare,
+        SquarePen,
+        Terminal,
+        X
+    ]
+);
 
 /// Runs `f` in the focused window, for app-wide actions that need one. It
 /// runs once the current dispatch is over: until then the window is busy.
@@ -63,14 +79,32 @@ pub fn toast(message: impl Into<gpui::SharedString>, window: &mut gpui::Window, 
 /// whatever `plugins` returns, made once the application is up.
 pub fn run(host: Arc<Host>, plugins: impl FnOnce() -> Vec<Rc<dyn UiPlugin>> + 'static) {
     gpui_platform::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(Assets)
         .run(move |cx| open(host, plugins(), cx));
 }
 
 fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     gpui_kit::component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
-    cx.set_global(terminal::palette::Palette::dark());
+    appearance::init(&host.config().appearance, cx);
+    let a = appearance::get(cx);
+    let term = &a.base.text_style.terminal;
+    cx.set_global(terminal::palette::Palette {
+        background: a.base.surface.terminal.0,
+        cursor: a.accent.accent.alpha(0.7),
+        font_family: a.mono.clone(),
+        font_size: term.size,
+        line_height: term.line_px.map_or(1.4, |l| l / term.size),
+        ..terminal::palette::Palette::dark()
+    });
+    let kit = Theme::global_mut(cx);
+    kit.font_family = a.font.clone();
+    kit.mono_font_family = a.mono.clone();
+    kit.caret = a.accent.accent;
+    kit.selection = a.accent.accent.alpha(0.3);
+    kit.ring = a.accent.line;
+    kit.foreground = a.base.text.primary.0;
+    kit.muted_foreground = a.base.text.tertiary.0;
     let workspace = host.resolve(None).unwrap_or_default();
     cx.set_global(Ctx {
         host,
@@ -105,7 +139,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
             titlebar: Some(TitlebarOptions {
                 title: Some("Uplink".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(18.), px(18.))),
+                traffic_light_position: Some(shell::traffic_lights(cx)),
             }),
             ..Default::default()
         },
@@ -116,4 +150,22 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     )
     .expect("open window");
     cx.activate(true);
+}
+
+/// gpui-kit's assets and the extra icons.
+struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match Icons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut all = gpui_kit::assets::Assets.list(path)?;
+        all.extend(Icons.list(path)?);
+        Ok(all)
+    }
 }

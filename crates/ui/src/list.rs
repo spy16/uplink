@@ -1,13 +1,17 @@
-//! Rows grouped under section headers, driven from the keyboard. Only the
-//! visible rows render. Selection follows a row's id across updates, so a row
-//! that moves keeps its highlight and stays in view.
+//! Rows grouped into section panels, driven from the keyboard. Selection
+//! follows a row's id across updates, so a row that moves keeps its highlight
+//! and stays in view.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Pixels, Render, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, Hsla, MouseButton, Render,
+    ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*, px,
 };
 
-use crate::theme;
+use crate::appearance::{self, Surface};
+use crate::widgets;
 
 actions!(list, [SelectNext, SelectPrev, SelectFirst, SelectLast]);
 
@@ -15,36 +19,45 @@ pub trait Row: 'static {
     type Id: Clone + PartialEq + 'static;
 
     fn id(&self) -> Self::Id;
+    /// The row's content; the list draws hover and selection around it.
     fn render(&self, selected: bool, window: &mut Window, cx: &mut App) -> AnyElement;
 }
 
 pub struct Section<R> {
     pub title: SharedString,
-    /// A dot before the title.
-    pub color: Option<u32>,
+    /// A lane dot before the title; without one the title is a quiet label.
+    pub color: Option<Hsla>,
+    /// Said at the right of the header.
+    pub aside: Option<SharedString>,
     pub rows: Vec<R>,
 }
 
 pub struct List<R: Row> {
     sections: Vec<Section<R>>,
-    /// Display order: each non-empty section's header, then its rows.
-    entries: Vec<Entry>,
     selected: Option<R::Id>,
-    row_height: Pixels,
-    scroll: UniformListScrollHandle,
+    scroll: ScrollHandle,
+    /// Set when the selection must be scrolled into view on the next paint.
+    reveal: Rc<Cell<bool>>,
+    /// Sections without panels, for a list that sits in a panel of its own.
+    plain: bool,
     focus_handle: FocusHandle,
 }
 
 impl<R: Row> List<R> {
-    pub fn new(row_height: Pixels, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             sections: Vec::new(),
-            entries: Vec::new(),
             selected: None,
-            row_height,
-            scroll: UniformListScrollHandle::new(),
+            scroll: ScrollHandle::new(),
+            reveal: Rc::default(),
+            plain: false,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -58,157 +71,212 @@ impl<R: Row> List<R> {
     /// Select the row with `id`, now or once it is listed.
     pub fn select_id(&mut self, id: R::Id, cx: &mut Context<Self>) {
         self.selected = Some(id);
-        if let Some(ix) = self.selected_entry() {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-        }
+        self.reveal.set(true);
         cx.notify();
     }
 
     /// Replace every row. The selection stays on its id, even while that row
     /// is absent, and the list scrolls only if the row moved.
     pub fn set_sections(&mut self, sections: Vec<Section<R>>, cx: &mut Context<Self>) {
-        let before = self.selected_entry();
+        let before = self.position();
         self.sections = sections;
-        self.entries = self
-            .sections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.rows.is_empty())
-            .flat_map(|(s, section)| {
-                std::iter::once(Entry::Header(s))
-                    .chain((0..section.rows.len()).map(move |r| Entry::Row(s, r)))
-            })
-            .collect();
-        if let Some(ix) = self.selected_entry().filter(|&ix| Some(ix) != before) {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        if self.position().is_some_and(|at| Some(at) != before) {
+            self.reveal.set(true);
         }
         cx.notify();
     }
 
-    fn row(&self, entry: &Entry) -> Option<&R> {
-        match *entry {
-            Entry::Row(s, r) => self.sections.get(s)?.rows.get(r),
-            Entry::Header(_) => None,
-        }
-    }
-
-    fn selected_entry(&self) -> Option<usize> {
-        let id = self.selected.as_ref()?;
-        self.entries
+    /// Every row's id, in display order.
+    fn ids(&self) -> Vec<R::Id> {
+        self.sections
             .iter()
-            .position(|e| self.row(e).is_some_and(|r| &r.id() == id))
+            .flat_map(|s| s.rows.iter().map(Row::id))
+            .collect()
     }
 
-    fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(row) = self.entries.get(ix).and_then(|e| self.row(e)) {
-            self.selected = Some(row.id());
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
-            cx.notify();
-        }
+    fn position(&self) -> Option<usize> {
+        let id = self.selected.as_ref()?;
+        self.ids().iter().position(|i| i == id)
+    }
+
+    fn select(&mut self, id: R::Id, cx: &mut Context<Self>) {
+        self.selected = Some(id);
+        self.reveal.set(true);
+        cx.notify();
     }
 
     /// Select the first row, or the last.
     fn edge(&mut self, last: bool, cx: &mut Context<Self>) {
-        let mut rows =
-            (0..self.entries.len()).filter(|&ix| matches!(self.entries[ix], Entry::Row(..)));
-        let target = if last { rows.next_back() } else { rows.next() };
-        if let Some(ix) = target {
-            self.select(ix, cx);
+        let ids = self.ids();
+        let target = if last { ids.last() } else { ids.first() };
+        if let Some(id) = target.cloned() {
+            self.select(id, cx);
         }
     }
 
-    /// Move `delta` rows, skipping headers; from nothing, start at an end.
+    /// Move `delta` rows; from nothing, start at an end.
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let rows: Vec<usize> = (0..self.entries.len())
-            .filter(|&ix| matches!(self.entries[ix], Entry::Row(..)))
-            .collect();
-        let Some(&last) = rows.last() else { return };
-        let at = self
-            .selected_entry()
-            .and_then(|ix| rows.iter().position(|&r| r == ix));
-        let next = match at {
-            Some(at) => rows[(at as isize + delta).clamp(0, rows.len() as isize - 1) as usize],
-            None if delta < 0 => last,
-            None => rows[0],
+        let ids = self.ids();
+        if ids.is_empty() {
+            return;
+        }
+        let next = match self.position() {
+            Some(at) => (at as isize + delta).clamp(0, ids.len() as isize - 1) as usize,
+            None if delta < 0 => ids.len() - 1,
+            None => 0,
         };
-        self.select(next, cx);
+        self.select(ids[next].clone(), cx);
+    }
+
+    fn render_section(
+        &self,
+        section: &Section<R>,
+        focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let a = appearance::get(cx);
+        let types = &a.base.text_style;
+        let title =
+            match section.color {
+                Some(color) => {
+                    a.text(div(), &types.section)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(8.)).rounded_full().bg(color).shadow(vec![
+                            BoxShadow {
+                                color: color.alpha(0.6),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(10.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            },
+                        ]))
+                        .child(section.title.clone())
+                }
+                None => a
+                    .text(div(), &types.label)
+                    .text_color(a.base.text.tertiary.0)
+                    .child(types.label.case(&section.title)),
+            };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(11.))
+            .pb(px(7.))
+            .pl(px(18.))
+            .pr(px(16.))
+            .child(title)
+            .child(
+                a.text(div(), &types.mono_meta)
+                    .text_size(px(11.))
+                    .px(px(6.))
+                    .rounded(px(7.))
+                    .bg(a.base.fill.raised.0)
+                    .text_color(a.base.text.secondary.0)
+                    .child(section.rows.len().to_string()),
+            )
+            .child(div().flex_1())
+            .when_some(section.aside.clone(), |el, aside| {
+                el.child(
+                    a.text(div(), &types.meta)
+                        .text_color(a.base.text.secondary.0)
+                        .child(aside),
+                )
+            });
+        let rows: Vec<Div> = section
+            .rows
+            .iter()
+            .map(|row| {
+                let id = row.id();
+                let selected = self.selected.as_ref() == Some(&id);
+                let content = row.render(selected, window, cx);
+                let reveal = self.reveal.clone();
+                let scroll = self.scroll.clone();
+                div()
+                    .relative()
+                    .mx(px(6.))
+                    .rounded(px(a.frame.radius.control))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .hover(|el| el.bg(a.base.fill.hover.0))
+                    .when(selected && focused, |el| {
+                        el.bg(a.accent.soft)
+                            .border_color(a.accent.line)
+                            .shadow(vec![BoxShadow {
+                                color: a.accent.glow,
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(3.),
+                                inset: false,
+                            }])
+                    })
+                    .when(selected && !focused, |el| {
+                        el.bg(a.base.selection.inactive_fill.0)
+                            .border_color(a.base.selection.inactive_border.0)
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)),
+                    )
+                    .child(content)
+                    .when(selected, |el| {
+                        el.child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    if reveal.replace(false) {
+                                        into_view(&scroll, bounds, window);
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    })
+            })
+            .collect();
+        let section = if self.plain {
+            div()
+        } else {
+            widgets::panel(Surface::Card, cx)
+        };
+        section
+            .flex_shrink_0()
+            .pb(px(6.))
+            .child(header)
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
     }
 }
 
 impl<R: Row> Render for List<R> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let row_height = self.row_height;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus_handle.contains_focused(window, cx);
+        let panels: Vec<Div> = self
+            .sections
+            .iter()
+            .filter(|s| !s.rows.is_empty())
+            .map(|s| self.render_section(s, focused, window, cx))
+            .collect();
         div()
+            .id("list")
             .key_context("List")
             .track_focus(&self.focus_handle)
             .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.edge(false, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.edge(true, cx)))
-            .child(
-                uniform_list(
-                    "list",
-                    self.entries.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                        let selected = this.selected_entry();
-                        range
-                            .map(|ix| {
-                                let entry = div().id(ix).h(row_height).w_full();
-                                match this.entries[ix] {
-                                    Entry::Header(s) => {
-                                        let section = &this.sections[s];
-                                        entry
-                                            .flex()
-                                            .items_end()
-                                            .gap_2()
-                                            .px_3()
-                                            .pb(px(6.))
-                                            .text_xs()
-                                            .when_some(section.color, |el, c| {
-                                                el.child(
-                                                    div()
-                                                        .size(px(8.))
-                                                        .mb(px(3.))
-                                                        .rounded_full()
-                                                        .bg(rgb(c)),
-                                                )
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(theme::TEXT))
-                                                    .child(section.title.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(theme::TEXT_MUTED))
-                                                    .child(section.rows.len().to_string()),
-                                            )
-                                    }
-                                    Entry::Row(s, r) => entry
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| this.select(ix, cx)),
-                                        )
-                                        .child(this.sections[s].rows[r].render(
-                                            selected == Some(ix),
-                                            window,
-                                            cx,
-                                        )),
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .size_full(),
-            )
+            .child(if self.plain {
+                div().flex().flex_col().children(panels)
+            } else {
+                widgets::stack(panels, cx)
+            })
     }
-}
-
-enum Entry {
-    Header(usize),
-    Row(usize, usize),
 }
 
 impl<R: Row> Focusable for List<R> {
@@ -229,4 +297,21 @@ pub fn bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("g", SelectFirst, keys),
         KeyBinding::new("shift-g", SelectLast, keys),
     ]
+}
+
+/// Scrolls the least that shows `row` whole, with a little room.
+fn into_view(scroll: &ScrollHandle, row: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+    const ROOM: f32 = 12.;
+    let view = scroll.bounds();
+    let mut offset = scroll.offset();
+    if row.top() < view.top() {
+        offset.y += view.top() - row.top() + px(ROOM);
+    } else if row.bottom() > view.bottom() {
+        offset.y -= row.bottom() - view.bottom() + px(ROOM);
+    } else {
+        return;
+    }
+    offset.y = offset.y.min(px(0.));
+    scroll.set_offset(offset);
+    window.refresh();
 }

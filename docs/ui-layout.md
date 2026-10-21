@@ -1,0 +1,243 @@
+# Uplink: screen layouts
+
+Reference size: **1320 × 860** window. Everything is described in tokens so it works for every
+frame style. Notation:
+
+- `F.layout.panel_gap` = a key in the active `tokens/frame-<id>.toml`
+- `B.rows.board_compact` = a key in `tokens/base.toml`
+- `accent`, `accent.soft`, `accent.line`, `accent.glow` = the active backdrop's accent set
+- "panel" = a surface drawn with `F.radius.panel`, `F.panel.border`, `F.panel.top_highlight`, `F.panel.shadow`
+  and fill `B.surface.<kind>` at `F.surface_alpha.<kind>`. When `F.layout.separator = "hairline"`,
+  panels have no border/shadow and adjacent panels are split by a 1px `F.panel.hairline` line instead.
+
+---
+
+## 0. Render stack (bottom → top)
+
+1. **Backdrop image**: cover-fit, centred.
+2. **Scrim**: full-window rect of `B.surface.scrim` at `F.scrim.base_alpha + appearance.scrim_boost`.
+   If `F.scrim.bands`: add three linear gradients (top / bottom / left) per `F.scrim.band_*`, from alpha → 0 over `length`.
+3. **Shell** (panels below).
+4. **Overlays**: veil (`B.surface.veil`) + overlay panel (`F.radius.overlay`, `F.surface_alpha.overlay`).
+
+No backdrop blur anywhere. Separation comes from opacity, hairline borders, the top highlight and shadow.
+
+---
+
+## 1. Shell (every screen)
+
+```
+┌ window ─────────────────────────────────────────────────────────────┐
+│ inset                                                                │
+│ ┌ sidebar ┐ gap ┌ main column ────────────────────────────────────┐ │
+│ │         │     │ toolbar                     [search ⌘K]          │ │
+│ │         │     ├─ gap ───────────────────────────────────────────┤ │
+│ │         │     │ screen content (panels, stacked with gap)        │ │
+│ │         │     │                                                  │ │
+│ │         │     ├─ gap ───────────────────────────────────────────┤ │
+│ │         │     │ hint bar                                         │ │
+│ └─────────┘     └──────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- Outer padding `F.layout.window_inset`; sidebar and main column separated by `F.layout.panel_gap`.
+- Main column = vertical stack with `F.layout.panel_gap` between toolbar, content and hint bar.
+
+### Sidebar (`F.layout.sidebar_width`, full height, panel, surface `sidebar`)
+Padding `F.layout.sidebar_padding`. Top to bottom:
+
+1. **Traffic lights** row (macOS, 12px dots, 8px gap), 14px below.
+2. **Workspace switcher**: height 40, radius `F.radius.button`, fill `B.fill.raised`, 1px border white .07.
+   Contents: 24px accent square with ink initial, workspace name (14/600), up-down chevron. 10px below.
+3. **Nav items** ×4: Board ⌘1, Reviews ⌘2, Notes ⌘3, Schedules ⌘4. Height `B.rows.nav_item`, radius `F.radius.control`.
+   Icon 16 + label 13.5/500 + spacer + optional count badge (accent pill, ink text, e.g. Board "5" = items on you) + keycap.
+   - default: text secondary .74
+   - hover: `B.fill.hover`
+   - active, `F.layout.nav_active = "fill"`: `B.fill.raised` + white text + accent icon
+   - active, `"edge_bar"`: same fill, square, plus 2px accent bar on the left edge
+4. **"PINNED"** label (`B.type.label`), 16px above.
+5. **Pinned agents** (reviews, control): height `B.rows.pinned_item`, icon + name + 7px status dot right
+   (working blue when running, white .3 when idle).
+
+### Toolbar
+- `F.layout.toolbar_mode = "floating"`: no panel. Title + subtitle sit on the art over the top scrim band,
+  `text.chrome` with `chrome_text_shadow`. Height `F.layout.toolbar_height`.
+- `"panel"`: a panel (surface `toolbar`) of height `F.layout.toolbar_height`.
+- Title size `F.layout.toolbar_title_size`. Subtitle `B.type.meta` (or `mono_meta` for paths/slugs).
+  `toolbar_title_layout`: `stacked` = subtitle under the title; `inline` = subtitle after the title, baseline aligned.
+- Subtitle on list screens = counts with 8px status dots, e.g. `● 5 on you  ● 1 working  ● 1 owed`.
+- Right: **search field** `F.layout.search_width × search_height`, radius `F.radius.button`,
+  fill `#05060B` @ .70, border white .09, search icon, placeholder "Search or run…", keycap ⌘K. Focused: see `B.focus.field`.
+
+### Hint bar (panel, surface `hint_bar`, height `F.layout.hint_bar_height`)
+Left-aligned groups `[keycap(s)] Label` with 20px between groups; spacer; `⌘K Commands` right-aligned.
+Hints are listed per screen below. When `separator = "hairline"` it gets a top hairline instead of a gap.
+
+---
+
+## 2. Board
+
+Toolbar: "Board", subtitle counts (on you / working / owed).
+Content: one **lane panel** per lane, stacked with `panel_gap`, in order **Your turn, Working, Owed, Deferred**.
+Empty lanes are hidden.
+
+**Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
+count chip (mono 11, fill white .07, radius 7).
+
+**Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
+
+| col | width | content |
+|---|---|---|
+| kind tile | 28 (22 compact) | rounded square, fill white .06, 16px icon tinted by kind |
+| text | 1fr | title (`row_title`, ellipsis) + context (`meta`, secondary, ellipsis) |
+| who | 160 | 20px avatar circle with initial + name; "you" avatar = accent/ink |
+| progress | 84 | pips (`B.progress_pips`, one per task, filled = done) + "1/3" mono |
+| age | 70 | mono 12 right-aligned ("12h", "47m", "in 13h"); selected row prefixes an accent ↵ keycap |
+
+- Kind icons/tints: unit = terminal glyph (neutral; accent when selected), PR = pull-request glyph (warn),
+  "N PRs ready" = check-circle (ok), failed schedule = warning triangle (danger), working = arc spinner (working),
+  owed = clock (owed), deferred = moon (deferred; row title drops to .74).
+- **Comfortable** (`B.rows.board_comfortable`): title over context.
+  **Compact** (`B.rows.board_compact`): context inline after title on one line; title max 64% width. Fits 22+ rows.
+- States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
+- Hints: `↵ Open · J K Move · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+
+## 3. Command palette (overlay on any screen; ⌘K)
+
+- Veil over the whole window, then the overlay panel **640 wide**, horizontally centred, top **92**.
+- **Query row** 58 high, bottom hairline: 20px accent search icon, input (17/400, caret colour accent), `esc` keycap.
+- **Groups**: label row (`B.type.label`, padding 12/20/6) with optional context text after the label
+  (e.g. "This unit  Backfill 1m candles for NSE").
+- **Item** height 36, 8px side margin, radius `F.radius.control`: icon (secondary; accent when selected), label, right side =
+  shortcut keycaps OR a lane tag (8px dot + lane name, 11.5 secondary) for "Open" items.
+  Selected: `accent.soft` fill + 1px inset `accent.line`; its shortcut keycap turns accent/ink.
+- Groups shown: **This unit** (Start or resume agent ⌘↵, Add task… T, Defer… D, Bring back now, Stop agent, Close… X),
+  **Units** (New unit… ⌘N, Next on you ⌘⇧J), **Open** (every board item).
+- **Footer** 42 high, top hairline, fill white .02: `↑ ↓ Move · ↵ Run` … `esc Close`.
+
+## 4. Reviews list
+
+Toolbar: "Reviews", subtitle `● 2 ready  ● 2 need you  ● 26 pre-reviewing`.
+Content: three section panels (same header style as lanes), with an optional right-aligned label in the header
+("every rule passed", "checking against your rules").
+
+Row grid: `24 tile | 1fr text | 92 repo#n (mono, right) | 96 diff (mono, right; +green −red)`.
+
+- **Ready to approve** (`B.rows.review`): title + meta line of ✓ rule names in ok green (12px check + name each),
+  `·`, optional "1 comment", `·`, design-doc chip (doc icon + `file.md · part 19/20`).
+- **Needs you** (`B.rows.review`): meta = `always mine` pill (lock icon, `B.always_mine` colours) if any,
+  ✕ failed rule names in warn, "4 pass", "2 comments", `·`, AI TL;DR in secondary (ellipsis).
+- **Pre-reviewing** (`B.rows.review_queued`, one line): small clock tile in working tint, title then
+  "queued · by <author>" inline. Show as many as fit, then a footer row: 120×4 progress bar (working) + "N more queued".
+- Selection as Board. Hints: `↵ Open · J K Move · A Approve · R Review again · ⇧R Review all · ⌘K Commands`.
+
+## 5. PR page (4 variants)
+
+Toolbar: PR title (truncate), subtitle `owner/repo#n · by <author> · reviewed 1h ago at <sha>` (mono for ids).
+Content: **two columns**, gap `panel_gap`: left = stacked panels (1fr), right = **verdict panel 300 wide**.
+
+Left column panels (padding 14/18/16; header = `B.type.label` + right meta in secondary 12):
+
+1. **Summary**: "TL;DR" + small `AI` tag (accent.soft bg, accent text) for big PRs, body 14/1.6.
+   Or "Description" with a design-doc chip (mono 12.5, doc icon, `· part 19/20`). Header right: `N files · +a −d · no checks`.
+2. **Rules**:
+   - all passed → one row of 5 equal chips (34 high, ok tint .08, ok border .16, check + name).
+   - some failed → failed rules as rows (`B.rows.rule_row`, grid `20 icon | 120 name | 1fr note`, warn tint .08 + warn border .18),
+     followed by one line of passed rules as small ✓ items.
+   - pre-reviewing → 5 rows with a spinner ring, name, skeleton bar (white .07), "queued" (working) on the right.
+3. **Comments** (flex 1): list of **comment cards** (`B.fill.inset_card`, border white .07, radius `F.radius.button`, padding 12/14):
+   header = keep checkbox (18px, accent when kept) · `path/file.go:88` mono · tag right (`blocking` = danger tint, `nit` = white .07).
+   Body 13.5 indented 28px. **Code excerpt** indented 28px: `B.surface.terminal` @ .86, radius `F.radius.button`, mono 12.5/20–21,
+   44px line-number gutter; commented line = `accent.soft` fill + 2px accent bar on the left + accent line number.
+   - Focused comment (J/K): border `accent.line` + 3px `accent.glow` ring. Dropped comment: whole card at 55% opacity, stays in place.
+   - Empty: centred icon tile + message ("Nothing to comment on." / "The reviewer hasn't reached this PR yet.").
+
+**Verdict panel** (padding 18): 40px status icon tile → title (`heading`) → one-line reason (12.5/1.5 secondary) →
+stats list (34px rows, hairlines: Files, Diff, Checks, Comments, Reviewed) → action buttons (38 high, radius `F.radius.button`, keycap right).
+
+| variant | icon / colour | title | primary (accent) button |
+|---|---|---|---|
+| pre-reviewing | spinner, working | Pre-reviewing (+ indeterminate bar) | none; Open on GitHub first |
+| ready | check, ok | Ready to approve | Approve A |
+| needs you | ! circle, warn | Needs you | Request changes C (Approve anyway A second) |
+| always mine | lock, warn | Yours to review | Open on GitHub O |
+
+**Always mine** also shows a full-width banner panel above Summary: `B.always_mine` background/border, 38px lock tile,
+"Always mine · auth or permissions" (15/600) + one explanatory line.
+
+Hints: `A Approve · C Request changes · J K Comments · Space Keep/drop · O Open on GitHub · ⌘[ Back · ⌘K Commands`.
+
+## 6. Notes
+
+Toolbar: "Notes", subtitle "2 notes · saved". Content: **list panel 276 wide** + **document panel** (flex 1, surface `reading`).
+
+- List: header (label "NOTES" + count chip + `N` keycap). Items padded 10/12, radius `F.radius.control`: doc icon + title (13.5/500)
+  + optional first-line snippet (12/1.45 secondary). Selected = `B.selection`. While editing, the list selection shows `inactive`.
+- Document bar 48 high, bottom hairline: breadcrumb `notes / <b>Title</b>` · spacer · state ("✓ saved" or accent dot "editing")
+  · segmented control **Preview | Markdown** (3px padding, 24 high segments) · `⌘E` keycap.
+- **Preview**: prose column max 620, centred, 44 top padding. H1 = `display` 31, H2 18/600, body `prose`,
+  bullets = 5px accent dots, inline code mono 13.5 on white .08, code block = terminal surface radius 12 padding 16/20 mono 14/1.7,
+  blockquote = white .035 block radius 12 with an accent quote glyph (no left rule).
+- **Editor** (Markdown): document panel gets the focus ring (`accent.line` border + `accent.glow`). Mono `editor` 14.5/27, column max 660.
+  Markers (`#`, `**`, `` ` ``, `>`, fences) in `syntax.md_marker`; headings accent; bold white; inline code `syntax.md_code`.
+  Current line = white .045 band; 2px accent caret with a soft glow. Footer 34: `Ln 15, Col 38 · 58 words` … `markdown`.
+- Hints: `J K Move · ↵ Edit · esc Back to list · ⌘E Preview · N New · O Open in app · ⌘K Commands`.
+
+## 7. Schedules
+
+Toolbar: "Schedules", subtitle `2 of 2 on · .uplink/schedules.toml` (path mono).
+Content: **Entries panel** (auto height) + **Output panel** (flex 1, surface `terminal`).
+
+- Job row (`B.rows.job_row`) grid `36 switch | 1fr | 96 status | 110 next | 90 ran`:
+  switch (`B.switch`) · name 14/500 over (cron chip mono 11.5 on white .07 + command mono 12 secondary, ellipsis)
+  · status pill (OK = ok tint, Failed = danger tint, 6px dot) · "NEXT"/"RAN" micro-labels over mono values.
+- Output header 46, bottom hairline: terminal icon, job name, "last run 48m ago", `exit 1` chip (danger tint), spacer, `Run now R` button.
+- Output body mono 13/22, each line = 52px stream column (`stdout` dim / `stderr` danger) + text; stderr lines get danger tint .08 background.
+- Hints: `J K Move · Space On / off · R Run now · ⌘K Commands`.
+
+## 8. Unit page
+
+Toolbar: unit title, subtitle `<unit-slug> · <workspace>` (mono).
+Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pane** (flex 1). No right sidebar.
+
+- Status strip: "Your turn" pill (warn tint, glowing dot) · pips (16×5) + "1 of 3" · "Next" + `@you` tag + next task (500) · spacer ·
+  agent state ("agent offline", grey dot / working blue when live).
+- **Tab bar** (`F.layout.tab_bar_height`, bottom hairline): **Agent ⌃1 · Brief ⌃2 · Shell ⌃3**.
+  Each tab: 14px icon, label, extra (Agent = 6px state dot; Brief = "1/3" mono), small keycap.
+  - `tab_style = "pill"`: 30-high rounded tabs (`F.radius.button`); active = white .08 fill + 2px accent underline + accent icon.
+  - `"segment"`: full-height cells divided by hairlines; active = terminal-coloured fill + 2px accent line on top.
+  - Right side meta (mono 12, tertiary): Agent → "agent stopped · 120×38"; Shell → folder icon (accent) + cwd + grid size.
+- **Agent**: the real terminal grid (`B.type.terminal`, padding 14/18), surface `terminal`. When the agent is not running:
+  centred message + accent **Resume agent ⌘↵** button (38 high, accent glow + 4px accent.soft ring).
+- **Shell**: a terminal grid that **starts with cwd = the unit's folder**. Prompt `ws-cli/<unit> ❯` (dir in accent, ❯ ok green),
+  block caret in accent. The cwd is also shown in the tab bar meta.
+- **Brief**: surface `reading`; column max 680, top 36: title `display` 28, "1 of 3 done · next is yours" mono, "TASKS" label,
+  task rows (checkbox 17, `@owner` tag, text 15/1.5; done = struck, tertiary). The next task for you = `accent.soft` + `accent.line`.
+  "T Add task" hint under the list.
+- Tab shortcuts are **Control+1/2/3** (no ⌘[ ] combos on this page). Hints change with the tab:
+  - Agent: `⌨ Typing goes to the agent · ⌘↵ Start · ⌃1 ⌃2 ⌃3 Agent · Brief · Shell · ⌘K Commands`
+  - Shell: `⌨ Typing goes to the shell · ⌃1 ⌃2 ⌃3 … · ⌘K Commands`
+  - Brief: `J K Move · Space Done · T Add task · ⌃1 ⌃2 ⌃3 … · ⌘K Commands`
+
+## 9. Prompt (small modal over any screen)
+
+- Veil, then overlay panel **600 wide**, centred horizontally, top **236**, padding 18/18/14.
+- Header: 28px icon tile (accent.soft / accent icon) · title 15/600 ("Send to control") · spacer · `esc` keycap.
+- Field 46 high, radius `F.radius.button`, fill `#05060B` @ .80, **always focused**: 1.5px accent border + 4px `accent.soft` ring,
+  input 15/400, caret accent, placeholder "Say it; control decides where it belongs".
+- Footer row: `↵ Done · esc Cancel`.
+
+---
+
+## 10. Interaction states (all screens)
+
+| state | treatment |
+|---|---|
+| hover | `B.fill.hover` |
+| selected (list has focus) | `accent.soft` fill, 1px `accent.line`, 3px `accent.glow` outer ring, accent kind icon, ↵ keycap |
+| selected (list not focused, e.g. palette open) | white .07 fill, white .10 border, no ring |
+| keyboard focus on a control | 2px accent ring with 2px surface-coloured offset |
+| focused text field | 1.5px accent border + 4px `accent.soft` ring |
+| disabled / dropped | 55% opacity, layout unchanged |
+
+Only one place looks "live" at a time: the focused pane carries the accent; everything else falls back to neutral.

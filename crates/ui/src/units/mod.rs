@@ -6,8 +6,9 @@ mod commands;
 mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
+use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::IconName;
-use uplink_api::{Lane, Target};
+use uplink_api::{Kind, Lane, Target};
 
 use crate::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, switch_workspace};
 
@@ -30,12 +31,18 @@ impl UiPlugin for Core {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
+        let on_you = ctx::host(cx)
+            .units(&ctx::workspace(cx))
+            .map(|u| u.board().count(Lane::YourTurn))
+            .ok();
         vec![Page {
             route: Route::new(ID, "board"),
             title: "Board".into(),
             icon: IconName::Inbox,
             pinned: false,
+            badge: on_you,
+            live: None,
         }]
     }
 
@@ -55,33 +62,46 @@ impl UiPlugin for Core {
 
     fn commands(&self, cx: &App) -> Vec<Command> {
         let mut out = vec![
-            Command::new("Units", "New unit…", commands::new_unit).key("⌘N"),
-            Command::new("Units", "Next on you", next_on_you).key("⌘⇧J"),
+            Command::new("Units", "New unit…", commands::new_unit)
+                .key("⌘N")
+                .icon(AnyIcon::Plus),
+            Command::new("Units", "Next on you", next_on_you)
+                .key("⌘⇧J")
+                .icon(AnyIcon::ArrowRight),
         ];
         let host = ctx::host(cx);
         if let Ok(units) = host.units(&ctx::workspace(cx)) {
             for row in units.board().sections.into_iter().flat_map(|s| s.rows) {
                 let target = row.target.clone();
-                out.push(Command::new(
-                    "Open",
-                    row.title,
-                    move |window, cx| match &target {
+                let icon = match row.kind {
+                    Kind::Unit => AnyIcon::Terminal,
+                    Kind::Pr => AnyIcon::GitPullRequest,
+                    Kind::Ready => AnyIcon::CircleCheck,
+                    Kind::Failed => AnyIcon::TriangleAlert,
+                };
+                out.push(
+                    Command::new("Open", row.title, move |window, cx| match &target {
                         Target::Unit(slug) => navigate(unit_route(slug), window, cx),
                         Target::Plugin { plugin, key } => {
                             navigate(Route::new(plugin, key.clone()), window, cx)
                         }
-                    },
-                ));
+                    })
+                    .icon(icon)
+                    .lane(row.lane),
+                );
             }
         }
         let here = ctx::workspace(cx);
         for ws in host.workspaces().into_iter().filter(|w| *w.name != *here) {
             let name = ws.name.clone();
-            out.push(Command::new(
-                "Workspaces",
-                format!("Switch to {name}"),
-                move |window, cx| switch_workspace(name.clone().into(), window, cx),
-            ));
+            out.push(
+                Command::new(
+                    "Workspaces",
+                    format!("Switch to {name}"),
+                    move |window, cx| switch_workspace(name.clone().into(), window, cx),
+                )
+                .icon(AnyIcon::ChevronsUpDown),
+            );
         }
         out
     }
@@ -96,9 +116,16 @@ impl UiPlugin for Core {
             KeyBinding::new("u", Surface, Some("Board && !Input")),
             KeyBinding::new("cmd-n", NewUnit, None),
             KeyBinding::new("cmd-shift-j", NextOnYou, None),
-            KeyBinding::new("cmd-]", unit::ToggleInspector, Some("Unit")),
-            KeyBinding::new("cmd-shift-]", unit::NextTab, Some("Unit")),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
+            KeyBinding::new("ctrl-1", unit::AgentTab, Some("Unit")),
+            KeyBinding::new("ctrl-2", unit::BriefTab, Some("Unit")),
+            KeyBinding::new("ctrl-3", unit::ShellTab, Some("Unit")),
+            KeyBinding::new("j", unit::NextTask, Some("UnitBrief")),
+            KeyBinding::new("k", unit::PrevTask, Some("UnitBrief")),
+            KeyBinding::new("down", unit::NextTask, Some("UnitBrief")),
+            KeyBinding::new("up", unit::PrevTask, Some("UnitBrief")),
+            KeyBinding::new("space", unit::ToggleTask, Some("UnitBrief")),
+            KeyBinding::new("t", unit::AddTask, Some("UnitBrief")),
         ]
     }
 }

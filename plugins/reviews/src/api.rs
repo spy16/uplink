@@ -5,7 +5,7 @@ use uplink_api::core::Workspace;
 use uplink_api::core::github::{self, LineComment};
 use uplink_api::core::review::{self, Review};
 use uplink_api::core::workspace::REVIEWER;
-use uplink_api::{Host, Lane, Plugin, Row, Target};
+use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 
@@ -110,7 +110,7 @@ impl Plugin for Reviews {
     fn rows(&self, ws: &Workspace) -> Vec<Row> {
         let prs = views(ws);
         let count = |s| prs.iter().filter(|p| p.section() == s).count();
-        let row = |id: String, lane, title: String, context: String, key: String| Row {
+        let row = |id: String, lane, kind, title: String, context: String, key: String| Row {
             id: format!("{ID}:{id}"),
             lane,
             title,
@@ -119,6 +119,7 @@ impl Plugin for Reviews {
             progress: None,
             since: None,
             asking: false,
+            kind,
             target: Target::Plugin { plugin: ID, key },
         };
         let mut out: Vec<Row> = prs
@@ -129,6 +130,7 @@ impl Plugin for Reviews {
                 ..row(
                     p.key.clone(),
                     Lane::YourTurn,
+                    Kind::Pr,
                     format!("{} · {}", short(&p.key), p.title),
                     needs(p),
                     format!("pr/{}", p.key),
@@ -140,6 +142,7 @@ impl Plugin for Reviews {
             out.push(row(
                 "ready".into(),
                 Lane::YourTurn,
+                Kind::Ready,
                 format!("{ready} {} ready to approve", plural(ready)),
                 "every rule passed".into(),
                 "list".into(),
@@ -150,6 +153,7 @@ impl Plugin for Reviews {
             out.push(row(
                 "pre-reviewing".into(),
                 Lane::Working,
+                Kind::Pr,
                 format!("Pre-reviewing {pending} {}", plural(pending)),
                 "the reviewer is checking them against your rules".into(),
                 "list".into(),
@@ -211,6 +215,12 @@ pub fn rules(host: &Host, ws: &str) -> Result<PathBuf> {
 /// The reviewer agent's unit.
 pub fn reviewer_slug() -> &'static str {
     REVIEWER
+}
+
+/// Whether the reviewer agent is running.
+pub fn reviewer_live(host: &Host, ws: &str) -> bool {
+    host.core(ws)
+        .is_ok_and(|w| w.unit(REVIEWER).is_ok_and(|u| w.live(&u)))
 }
 
 /// What a needs-you PR is waiting on you for.

@@ -5,7 +5,8 @@ use uplink_core::queue::{self, Entry};
 use uplink_core::{Actor, Phase, Unit, Workspace, session, time, transcript, when};
 
 use crate::{
-    Attach, Board, CheckoutView, Event, Host, Lane, Row, Section, Target, TaskView, Turn, UnitView,
+    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Row, Section, Target, TaskView, Turn,
+    UnitView,
 };
 
 /// The core API on one workspace. Every change it makes is announced on the
@@ -82,7 +83,7 @@ impl<'a> Units<'a> {
                     dirty: c.dirty,
                 })
                 .collect(),
-            body: u.body().to_string(),
+            brief: u.brief().trim().to_string(),
             activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
             turn,
         })
@@ -224,6 +225,7 @@ impl<'a> Units<'a> {
                 _ => modified(u),
             },
             asking: turn == Turn::Asking,
+            kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
         }
     }

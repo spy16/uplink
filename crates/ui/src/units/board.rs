@@ -3,14 +3,17 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Task,
+    Window, div, prelude::*, px, relative,
 };
-use uplink_api::{Lane, Row as ApiRow, Target};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use uplink_api::{Kind, Lane, Row as ApiRow, Target};
 
 use super::{AddTask, Close, Defer, Open, Start, Surface, commands, unit_route};
+use crate::appearance::{self, Density};
 use crate::list::{List, Row, Section};
-use crate::{Hint, Route, Screen, ctx, fmt, navigate, theme};
+use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
 
 pub struct BoardScreen {
     list: Entity<List<BoardRow>>,
@@ -23,7 +26,7 @@ struct BoardRow(ApiRow);
 
 impl BoardScreen {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(px(52.), cx));
+        let list = cx.new(List::new);
         let events = ctx::subscribe(cx, |this, event, cx| {
             if ctx::concerns(event, cx) {
                 this.reload(cx);
@@ -62,7 +65,8 @@ impl BoardScreen {
             .filter(|s| s.lane != Lane::Pinned)
             .map(|s| Section {
                 title: s.lane.title().into(),
-                color: Some(lane_color(s.lane)),
+                color: Some(lane_color(s.lane, cx)),
+                aside: None,
                 rows: s.rows.into_iter().map(BoardRow).collect(),
             })
             .collect();
@@ -106,13 +110,8 @@ impl BoardScreen {
     }
 }
 
-fn lane_color(lane: Lane) -> u32 {
-    match lane {
-        Lane::YourTurn => theme::ORANGE,
-        Lane::Working => theme::ACCENT,
-        Lane::Owed => theme::PURPLE,
-        Lane::Deferred | Lane::Pinned => theme::GRAY,
-    }
+fn lane_color(lane: Lane, cx: &App) -> Hsla {
+    appearance::get(cx).lane(lane)
 }
 
 impl Screen for BoardScreen {
@@ -120,9 +119,13 @@ impl Screen for BoardScreen {
         "Board".into()
     }
 
-    fn subtitle(&self, _: &App) -> Option<SharedString> {
+    fn subtitle(&self, cx: &App) -> Vec<Span> {
         let [on_you, working, owed] = self.counts;
-        Some(format!("{on_you} on you · {working} working · {owed} owed").into())
+        vec![
+            Span::dot(lane_color(Lane::YourTurn, cx), format!("{on_you} on you")),
+            Span::dot(lane_color(Lane::Working, cx), format!("{working} working")),
+            Span::dot(lane_color(Lane::Owed, cx), format!("{owed} owed")),
+        ]
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -156,7 +159,6 @@ impl Render for BoardScreen {
         div()
             .key_context("Board")
             .size_full()
-            .pt_2()
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
             .on_action(cx.listener(|this, _: &Defer, w, cx| this.on_unit(w, cx, commands::defer)))
             .on_action(
@@ -180,77 +182,194 @@ impl Row for BoardRow {
         self.0.id.clone()
     }
 
-    fn render(&self, selected: bool, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, selected: bool, _: &mut Window, cx: &mut App) -> AnyElement {
+        let a = appearance::get(cx);
         let r = &self.0;
-        let (title, muted) = if selected {
-            (theme::TEXT_STRONG, theme::TEXT_ON_SELECTION)
+        let compact = a.density == Density::Compact;
+        let metric = if compact {
+            a.base.rows.board_compact
         } else {
-            (theme::TEXT, theme::TEXT_MUTED)
+            a.base.rows.board_comfortable
         };
-        let context = if r.asking && !selected {
-            theme::ORANGE
+        let types = &a.base.text_style;
+        let text = &a.base.text;
+        let deferred = r.lane == Lane::Deferred;
+        let title = a
+            .text(div(), &types.row_title)
+            .when(compact, |el| el.text_size(px(13.5)).max_w(relative(0.64)))
+            .text_color(if deferred {
+                text.primary.alpha(0.74)
+            } else {
+                text.primary.0
+            })
+            .truncate()
+            .child(r.title.clone());
+        let context = a
+            .text(div(), &types.meta)
+            .min_w_0()
+            .text_color(if r.asking {
+                a.base.status.warn.color.0
+            } else {
+                text.secondary.0
+            })
+            .truncate()
+            .child(r.context.clone());
+        let words = if compact {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(title)
+                .child(context)
         } else {
-            muted
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(title)
+                .child(context)
         };
         div()
-            .size_full()
-            .px(px(12.))
-            .py(px(2.))
+            .h(px(metric.height))
+            .py(px(metric.padding_y))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(tile(r, metric.tile, selected, cx))
+            .child(words.flex_1().min_w_0())
+            .child(div().w(px(160.)).child(who(&r.who, cx)))
             .child(
                 div()
-                    .size_full()
+                    .w(px(84.))
+                    .children(r.progress.map(|(d, t)| progress(d, t, cx))),
+            )
+            .child(
+                a.text(div(), &types.mono_meta)
+                    .w(px(70.))
                     .flex()
                     .items_center()
-                    .gap(px(16.))
-                    .px(px(12.))
-                    .rounded(px(7.))
-                    .when(selected, |el| el.bg(rgb(theme::SELECTION)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_color(rgb(title))
-                                    .child(r.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(context))
-                                    .child(r.context.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(150.))
-                            .truncate()
-                            .text_xs()
-                            .text_color(rgb(muted))
-                            .child(r.who.clone()),
-                    )
-                    .child(
-                        div()
-                            .w(px(70.))
-                            .text_xs()
-                            .text_color(rgb(muted))
-                            .children(r.progress.map(|(d, t)| format!("{d}/{t}"))),
-                    )
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .flex()
-                            .justify_end()
-                            .text_xs()
-                            .text_color(rgb(muted))
-                            .children(r.since.map(fmt::ago)),
-                    ),
+                    .justify_end()
+                    .gap(px(6.))
+                    .text_color(text.tertiary.0)
+                    .when(selected, |el| el.child(enter_keycap(cx)))
+                    .children(r.since.map(fmt::ago)),
             )
             .into_any_element()
     }
+}
+
+/// The kind of row, as a tinted icon on a small tile.
+fn tile(r: &ApiRow, size: f32, selected: bool, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let s = &a.base.status;
+    let (icon, color) = match (r.lane, r.kind) {
+        (Lane::Working, _) => (IconName::LoaderCircle, s.working.color.0),
+        (Lane::Owed, _) => (IconName::Clock, s.owed.color.0),
+        (Lane::Deferred, _) => (IconName::Moon, s.deferred.color.0),
+        (_, Kind::Pr) => (IconName::GitPullRequest, s.warn.color.0),
+        (_, Kind::Ready) => (IconName::CircleCheck, s.ok.color.0),
+        (_, Kind::Failed) => (IconName::TriangleAlert, s.danger.color.0),
+        (_, Kind::Unit) if selected => (IconName::Terminal, a.accent.accent),
+        (_, Kind::Unit) => (IconName::Terminal, a.base.text.secondary.0),
+    };
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.control.max(4.)))
+        .bg(a.base.text.chrome.alpha(0.06))
+        .child(Icon::new(icon).size(px(a.base.icon.size)).text_color(color))
+}
+
+/// An initial in a circle, then the name; yours in the accent.
+fn who(name: &str, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let (fill, ink) = match name {
+        "you" => (a.accent.accent, a.accent.ink),
+        "agent" => (
+            a.base
+                .owner_tag
+                .agent
+                .tint
+                .0
+                .alpha(a.base.owner_tag.agent.tint_alpha),
+            a.base.owner_tag.agent.color.0,
+        ),
+        _ => (
+            a.base
+                .owner_tag
+                .other
+                .tint
+                .0
+                .alpha(a.base.owner_tag.other.tint_alpha),
+            a.base.owner_tag.other.color.0,
+        ),
+    };
+    a.text(div(), &a.base.text_style.meta)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_color(a.base.text.secondary.0)
+        .when(!name.is_empty(), |el| {
+            el.child(
+                div()
+                    .size(px(20.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(fill)
+                    .text_color(ink)
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        name.chars()
+                            .next()
+                            .unwrap_or('?')
+                            .to_uppercase()
+                            .to_string(),
+                    ),
+            )
+            .child(div().truncate().child(name.to_string()))
+        })
+}
+
+/// A pip per task, the done ones filled, then `1/3`.
+fn progress(done: usize, total: usize, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let p = &a.base.progress_pips;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .gap(px(p.gap))
+                .children((0..total.min(8)).map(|i| {
+                    div()
+                        .w(px(p.width))
+                        .h(px(p.height))
+                        .rounded_full()
+                        .bg(if i < done { a.accent.accent } else { p.empty.0 })
+                })),
+        )
+        .child(
+            a.text(div(), &a.base.text_style.mono_meta)
+                .text_color(a.base.text.tertiary.0)
+                .child(format!("{done}/{total}")),
+        )
+}
+
+/// The ↵ cap a selected row carries.
+fn enter_keycap(cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    widgets::keycap("↵", cx)
+        .bg(a.accent.accent)
+        .border_color(a.accent.accent)
+        .text_color(a.accent.ink)
 }

@@ -5,12 +5,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Context, FocusHandle, Global, IntoElement, KeyBinding, MouseButton, SharedString,
-    Task, WeakEntity, Window, actions, div, prelude::*, px, rgb,
+    AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
+    MouseButton, ObjectFit, Pixels, SharedString, Stateful, Task, WeakEntity, Window, actions, div,
+    img, linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 use gpui_kit::component::{Icon, IconName};
 
-use crate::{AnyScreen, Page, Route, UiPlugin, ctx, theme};
+use crate::appearance::{self, Band, NavActive, Surface, TitleLayout, ToolbarMode};
+use crate::{AnyScreen, Page, Route, UiPlugin, ctx, widgets};
 
 actions!(
     shell,
@@ -29,8 +31,15 @@ actions!(
     ]
 );
 
+/// The traffic lights' row at the top of the sidebar.
+const TRAFFIC_LIGHTS_ROW: f32 = 26.;
+/// Room the traffic lights take when the sidebar is hidden.
+const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
+
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
+    /// The sidebar's entries, asked of the plugins when something changes.
+    pages: Vec<Page>,
     screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
@@ -59,8 +68,9 @@ impl Shell {
     ) -> Self {
         cx.set_global(Nav(cx.entity().downgrade()));
         cx.set_global(Plugins(plugins.clone()));
-        let events = ctx::subscribe(cx, |_, _, cx| cx.notify());
+        let events = ctx::subscribe(cx, |this, _, cx| this.refresh_pages(cx));
         let mut shell = Self {
+            pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
             plugins,
             screen: None,
             route: None,
@@ -70,7 +80,7 @@ impl Shell {
             focus_handle: cx.focus_handle(),
             _events: events,
         };
-        if let Some(first) = shell.pages(cx).into_iter().next() {
+        if let Some(first) = shell.pages.first().cloned() {
             shell.open(first.route, false, window, cx);
         }
         shell
@@ -93,8 +103,9 @@ impl Shell {
         ]
     }
 
-    fn pages(&self, cx: &App) -> Vec<Page> {
-        self.plugins.iter().flat_map(|p| p.pages(cx)).collect()
+    fn refresh_pages(&mut self, cx: &mut Context<Self>) {
+        self.pages = self.plugins.iter().flat_map(|p| p.pages(cx)).collect();
+        cx.notify();
     }
 
     fn open(&mut self, route: Route, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -119,7 +130,7 @@ impl Shell {
     }
 
     fn open_page(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let main: Vec<Page> = self.pages(cx).into_iter().filter(|p| !p.pinned).collect();
+        let main: Vec<Page> = self.pages.iter().filter(|p| !p.pinned).cloned().collect();
         if let Some(page) = main.into_iter().nth(n) {
             self.open(page.route, true, window, cx);
         }
@@ -146,6 +157,7 @@ impl Shell {
         let at = all.iter().position(|w| *w.name == *current).unwrap_or(0);
         if let Some(next) = all.get((at + 1) % all.len().max(1)) {
             ctx::set_workspace(next.name.clone().into(), cx);
+            self.refresh_pages(cx);
             self.reopen(window, cx);
         }
     }
@@ -159,48 +171,92 @@ impl Shell {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pages = self.pages(cx);
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
+        let [top, right, bottom, left] = l.sidebar_padding;
+        // A flush sidebar runs its rows edge to edge and pads inside them.
+        let inner = if left == 0. { l.panel_padding_x } else { 10. };
+        let margin = left.max(right).max(12.);
+        let pages = self.pages.clone();
         let workspace = ctx::workspace(cx);
         let current = self.route.clone();
-        let entry = |page: Page, shortcut: Option<String>, cx: &mut Context<Self>| {
-            let selected = current
-                .as_ref()
-                .is_some_and(|r| r.plugin == page.route.plugin && r.path == page.route.path);
-            let route = page.route.clone();
-            div()
-                .id(SharedString::from(format!(
-                    "page-{}-{}",
-                    page.route.plugin, page.route.path
-                )))
-                .h(px(28.))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded_md()
-                .cursor_pointer()
-                .when(selected, |el| {
-                    el.bg(rgb(theme::SIDEBAR_SELECTED))
-                        .text_color(rgb(theme::TEXT_STRONG))
-                })
-                .hover(|el| el.bg(rgb(theme::HOVER)))
-                .child(
-                    Icon::new(page.icon)
-                        .size_4()
-                        .text_color(rgb(if page.pinned {
-                            theme::TEXT_MUTED
+        let entry =
+            |page: Page, shortcut: Option<String>, cx: &mut Context<Self>| {
+                let selected = current
+                    .as_ref()
+                    .is_some_and(|r| r.plugin == page.route.plugin && r.path == page.route.path);
+                let route = page.route.clone();
+                let rows = &a.base.rows;
+                let height = if page.pinned {
+                    rows.pinned_item.height
+                } else {
+                    rows.nav_item.height
+                };
+                let edge_bar = a.frame.layout.nav_active == NavActive::EdgeBar;
+                div()
+                    .id(SharedString::from(format!(
+                        "page-{}-{}",
+                        page.route.plugin, page.route.path
+                    )))
+                    .relative()
+                    .h(px(height))
+                    .px(px(inner))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .when(!edge_bar, |el| el.rounded(px(a.frame.radius.control)))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(a.base.text.secondary.alpha(0.74))
+                    .cursor_pointer()
+                    .hover(|el| el.bg(a.base.fill.hover.0))
+                    .when(selected, |el| {
+                        el.bg(a.base.fill.raised.0)
+                            .text_color(a.base.text.primary.0)
+                            .when(edge_bar, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top_0()
+                                        .bottom_0()
+                                        .w(px(2.))
+                                        .bg(a.accent.accent),
+                                )
+                            })
+                    })
+                    .child(Icon::new(page.icon).size(px(a.base.icon.size)).text_color(
+                        if selected {
+                            a.accent.accent
                         } else {
-                            theme::ACCENT
-                        })),
-                )
-                .child(div().flex_1().child(page.title.clone()))
-                .when_some(shortcut, |el, k| {
-                    el.child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(k))
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open(route.clone(), true, window, cx)
-                }))
-        };
+                            a.base.text.secondary.0
+                        },
+                    ))
+                    .child(div().flex_1().child(page.title.clone()))
+                    .when_some(page.badge.filter(|&n| n > 0), |el, n| {
+                        el.child(
+                            div()
+                                .px(px(6.))
+                                .rounded_full()
+                                .bg(a.accent.accent)
+                                .text_color(a.accent.ink)
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(n.to_string()),
+                        )
+                    })
+                    .when_some(page.live, |el, live| {
+                        el.child(div().size(px(7.)).rounded_full().bg(if live {
+                            a.base.status.working.color.0
+                        } else {
+                            a.base.text.chrome.alpha(0.3)
+                        }))
+                    })
+                    .when_some(shortcut, |el, k| el.child(widgets::keycap(&k, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open(route.clone(), true, window, cx)
+                    }))
+            };
         let (pinned, main): (Vec<Page>, Vec<Page>) = pages.into_iter().partition(|p| p.pinned);
         let main: Vec<_> = main
             .into_iter()
@@ -208,38 +264,50 @@ impl Shell {
             .map(|(i, p)| entry(p, (i < 6).then(|| format!("⌘{}", i + 1)), cx))
             .collect();
         let pinned: Vec<_> = pinned.into_iter().map(|p| entry(p, None, cx)).collect();
-        div()
-            .w(px(theme::SIDEBAR_WIDTH))
+        let rows = |children: Vec<Stateful<Div>>| {
+            div()
+                .px(px(left.min(right)))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children(children)
+        };
+        let label = &a.base.text_style.label;
+        widgets::panel(Surface::Sidebar, cx)
+            .w(px(l.sidebar_width))
+            .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .bg(rgb(theme::SIDEBAR))
-            .border_r_1()
-            .border_color(rgb(theme::EDGE))
-            .child(drag_area(
-                div().h(px(theme::TOOLBAR_HEIGHT)).flex_shrink_0(),
-            ))
+            .pt(px(top))
+            .pb(px(bottom))
+            .when(a.hairline(), |el| {
+                el.border_r_1().border_color(a.frame.panel.hairline.0)
+            })
+            .child(drag_area(div().h(px(TRAFFIC_LIGHTS_ROW)).flex_shrink_0()))
             .child(
-                div().px(px(10.)).pb(px(10.)).child(
+                div().px(px(margin)).pb(px(10.)).child(
                     div()
                         .id("workspace")
+                        .h(px(40.))
+                        .px(px(8.))
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .px_2()
-                        .py(px(6.))
-                        .rounded_md()
-                        .bg(rgb(theme::CHIP))
+                        .gap(px(10.))
+                        .rounded(px(a.frame.radius.button))
+                        .bg(a.base.fill.raised.0)
                         .border_1()
-                        .border_color(rgb(theme::CONTROL_EDGE))
+                        .border_color(a.base.fill.raised.0)
                         .cursor_pointer()
                         .child(
                             div()
-                                .size(px(20.))
-                                .rounded(px(5.))
-                                .bg(rgb(theme::ACCENT))
-                                .text_color(rgb(theme::TEXT_STRONG))
-                                .text_xs()
+                                .size(px(24.))
+                                .flex_shrink_0()
+                                .rounded(px(a.frame.radius.chip + 2.))
+                                .bg(a.accent.accent)
+                                .text_color(a.accent.ink)
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -252,133 +320,160 @@ impl Shell {
                                         .to_string(),
                                 ),
                         )
-                        .child(div().flex_1().child(workspace.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(workspace.clone()),
+                        )
                         .child(
                             Icon::new(IconName::ChevronsUpDown)
-                                .size_3()
-                                .text_color(rgb(theme::TEXT_MUTED)),
+                                .size(px(a.base.icon.size_small))
+                                .text_color(a.base.text.tertiary.0),
                         )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.next_workspace(window, cx)),
                         ),
                 ),
             )
-            .child(
-                div()
-                    .px(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .children(main),
-            )
+            .child(rows(main))
             .when(!pinned.is_empty(), |el| {
                 el.child(
-                    div()
-                        .px(px(18.))
-                        .pt(px(18.))
+                    a.text(div(), label)
+                        .px(px(left.min(right) + inner))
+                        .pt(px(16. + 8.))
                         .pb(px(6.))
-                        .text_xs()
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .child("Pinned"),
+                        .text_color(a.base.text.tertiary.0)
+                        .child(label.case("Pinned")),
                 )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .children(pinned),
-                )
+                .child(rows(pinned))
             })
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
         let (title, subtitle) = self
             .screen
             .as_ref()
             .map(|s| (s.title(cx), s.subtitle(cx)))
             .unwrap_or_default();
-        div()
-            .h(px(theme::TOOLBAR_HEIGHT))
+        let floating = l.toolbar_mode == ToolbarMode::Floating;
+        let heading = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .overflow_hidden()
+            .map(|el| match l.toolbar_title_layout {
+                TitleLayout::Stacked => el.flex_col().justify_center(),
+                TitleLayout::Inline => el.items_center().gap(px(10.)),
+            })
+            .child(
+                a.text(div(), &a.base.text_style.title)
+                    .text_size(px(l.toolbar_title_size))
+                    .text_color(if floating {
+                        a.base.text.chrome.0
+                    } else {
+                        a.base.text.primary.0
+                    })
+                    .min_w_0()
+                    .truncate()
+                    .child(title),
+            )
+            .when(!subtitle.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_color(a.base.text.secondary.0)
+                        .whitespace_nowrap()
+                        .children(subtitle.into_iter().map(|s| {
+                            let style = if s.mono {
+                                &a.base.text_style.mono_meta
+                            } else {
+                                &a.base.text_style.meta
+                            };
+                            a.text(div(), style)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .when_some(s.dot, |el, c| {
+                                    el.child(div().size(px(8.)).rounded_full().bg(c))
+                                })
+                                .child(s.text)
+                        })),
+                )
+            });
+        let bar = if floating {
+            div()
+        } else {
+            widgets::panel(Surface::Toolbar, cx)
+        };
+        bar.h(px(l.toolbar_height))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_3()
-            .pr_4()
-            .pl(px(if self.sidebar {
-                12.
-            } else {
-                theme::TRAFFIC_LIGHTS
-            }))
-            .bg(rgb(theme::TOOLBAR))
-            .border_b_1()
-            .border_color(rgb(theme::EDGE))
-            .child(icon_button(
-                "toggle-sidebar",
-                IconName::PanelLeft,
-                cx.listener(|this, _, _, cx| {
-                    this.sidebar = !this.sidebar;
-                    cx.notify();
-                }),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .text_color(rgb(theme::TEXT_STRONG))
-                            .child(title),
-                    )
-                    .when_some(subtitle, |el, s| {
-                        el.child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(s))
-                    }),
-            )
-            .child(drag_area(div().flex_1().h_full()))
+            .gap(px(12.))
+            .px(px(l.panel_padding_x))
+            .when(!self.sidebar, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
+            .when(a.hairline(), |el| {
+                el.border_b_1().border_color(a.frame.panel.hairline.0)
+            })
+            .child(drag_area(heading))
             .child(
                 div()
                     .id("search")
-                    .w(px(240.))
-                    .h(px(28.))
-                    .px_2()
+                    .w(px(l.search_width))
+                    .h(px(l.search_height))
+                    .flex_shrink_0()
+                    .px(px(10.))
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .rounded(px(7.))
-                    .bg(rgb(theme::CONTROL))
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .gap(px(8.))
+                    .rounded(px(a.frame.radius.button))
+                    .bg(a.base.surface.terminal.alpha(0.70))
+                    .border_1()
+                    .border_color(a.base.text.chrome.alpha(0.09))
+                    .text_color(a.base.text.tertiary.0)
                     .cursor_pointer()
-                    .child(Icon::new(IconName::Search).size_4())
-                    .child(div().flex_1().child("Search or run…"))
-                    .child(div().text_xs().child("⌘K"))
+                    .child(Icon::new(IconName::Search).size(px(a.base.icon.size_small)))
+                    .child(
+                        a.text(div(), &a.base.text_style.meta)
+                            .flex_1()
+                            .child("Search or run…"),
+                    )
+                    .child(widgets::keycap("⌘K", cx))
                     .on_click(cx.listener(|_, _, window, cx| {
                         window.dispatch_action(Box::new(OpenPalette), cx)
                     })),
             )
     }
 
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_hints(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
         let hints = self
             .screen
             .as_ref()
             .map(|s| s.hints(cx))
             .unwrap_or_default();
-        div()
-            .h(px(theme::FOOTER_HEIGHT))
+        widgets::panel(Surface::HintBar, cx)
+            .h(px(a.frame.layout.hint_bar_height))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(18.))
-            .px(px(20.))
-            .bg(rgb(theme::FOOTER))
-            .border_t_1()
-            .border_color(rgb(theme::SEPARATOR))
-            .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED))
-            .children(hints.into_iter().map(|h| hint(h.key, h.label)))
+            .gap(px(20.))
+            .px(px(a.frame.layout.panel_padding_x))
+            .overflow_hidden()
+            .when(a.hairline(), |el| {
+                el.border_t_1().border_color(a.frame.panel.hairline.0)
+            })
+            .children(hints.into_iter().map(|h| widgets::hint(h.key, h.label, cx)))
             .child(div().flex_1())
-            .child(hint("⌘K", "Commands"))
+            .child(widgets::hint("⌘K", "Commands", cx))
     }
 }
 
@@ -406,7 +501,10 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
     ctx::set_workspace(name, cx);
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.reopen(window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.refresh_pages(cx);
+            shell.reopen(window, cx)
+        });
     }
 }
 
@@ -421,17 +519,26 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
         let content = self.screen.as_ref().map(|s| s.view());
+        let scrim = a.base.surface.scrim;
+        let band = |angle: f32, b: &Band| {
+            div().absolute().bg(linear_gradient(
+                angle,
+                linear_color_stop(scrim.alpha(b.alpha), 0.),
+                linear_color_stop(scrim.alpha(0.), 1.),
+            ))
+        };
+        let s = &a.frame.scrim;
         div()
             .key_context("Shell")
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()
-            .flex()
-            .bg(rgb(theme::WINDOW))
-            .text_color(rgb(theme::TEXT))
-            .font_family(theme::FONT)
-            .text_size(px(theme::TEXT_SIZE))
+            .text_color(a.base.text.primary.0)
+            .font_family(a.font.clone())
+            .text_size(px(a.base.text_style.body.size))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
                 cx.notify();
@@ -449,16 +556,61 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Page4, window, cx| this.open_page(3, window, cx)))
             .on_action(cx.listener(|this, _: &Page5, window, cx| this.open_page(4, window, cx)))
             .on_action(cx.listener(|this, _: &Page6, window, cx| this.open_page(5, window, cx)))
-            .when(self.sidebar, |el| el.child(self.render_sidebar(cx)))
+            .child(
+                img(a.backdrop.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .absolute()
+                    .inset_0()
+                    .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
+            )
+            .when(s.bands, |el| {
+                el.child(
+                    band(180., &s.band_top)
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(s.band_top.length)),
+                )
+                .child(
+                    band(0., &s.band_bottom)
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(s.band_bottom.length)),
+                )
+                .child(
+                    band(90., &s.band_left)
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(s.band_left.length)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .p(px(l.window_inset))
                     .flex()
-                    .flex_col()
-                    .child(self.render_toolbar(cx))
-                    .child(div().flex_1().min_h_0().children(content))
-                    .child(self.render_footer(cx)),
+                    .gap(px(l.panel_gap))
+                    .when(self.sidebar, |el| el.child(self.render_sidebar(cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(l.panel_gap))
+                            .child(self.render_toolbar(cx))
+                            .child(div().flex_1().min_h_0().children(content))
+                            .child(self.render_hints(cx)),
+                    ),
             )
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(
@@ -466,37 +618,23 @@ impl Render for Shell {
                         .key_context("Overlay")
                         .absolute()
                         .inset_0()
-                        .bg(gpui::rgba(theme::SCRIM))
+                        .bg(a.base.surface.veil.0)
                         .child(view),
                 )
             })
     }
 }
 
-fn hint(key: &str, label: &str) -> impl IntoElement {
-    div()
-        .flex()
-        .gap_1()
-        .child(div().text_color(rgb(theme::TEXT)).child(key.to_string()))
-        .child(label.to_string())
-}
-
-fn icon_button(
-    id: &'static str,
-    icon: IconName,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .size(px(28.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .cursor_pointer()
-        .hover(|el| el.bg(rgb(theme::HOVER)))
-        .child(Icon::new(icon).size_4().text_color(rgb(theme::TEXT_MUTED)))
-        .on_click(on_click)
+/// Where the traffic lights sit in the window, so they line up with the
+/// sidebar's first row.
+pub fn traffic_lights(cx: &App) -> gpui::Point<Pixels> {
+    let a = appearance::get(cx);
+    let l = &a.frame.layout;
+    let [top, right, _, left] = l.sidebar_padding;
+    point(
+        px(l.window_inset + left.max(right).max(12.) + 2.),
+        px(l.window_inset + top + 2.),
+    )
 }
 
 /// Empty space the window can be dragged by; the title bar is drawn by us.

@@ -1,19 +1,23 @@
 mod doc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Task,
-    WeakEntity, Window, actions, div, prelude::*, px, rgb,
+    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
+    SharedString, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
 };
-use gpui_kit::component::IconName;
+use gpui_kit::component::{Icon, IconName};
+use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, UiPlugin, ctx, navigate, prompt, report, theme,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
+    widgets,
 };
 
 use crate::api::{self, ID, NoteView};
 use doc::{Doc, Save};
 
 actions!(notes, [Edit, Leave, TogglePreview, NewNote, OpenExternal]);
+
+const LIST_WIDTH: f32 = 276.;
 
 pub struct NotesUi;
 
@@ -33,6 +37,8 @@ impl UiPlugin for NotesUi {
             title: "Notes".into(),
             icon: IconName::BookOpen,
             pinned: false,
+            badge: None,
+            live: None,
         }]
     }
 
@@ -45,8 +51,9 @@ impl UiPlugin for NotesUi {
         vec![
             Command::new("Go to", "Notes", |window, cx| {
                 navigate(route(None), window, cx)
-            }),
-            Command::new("Notes", "New note…", new_note),
+            })
+            .icon(IconName::BookOpen),
+            Command::new("Notes", "New note…", new_note).icon(IconName::Plus),
         ]
     }
 
@@ -76,7 +83,7 @@ struct Item(NoteView);
 impl NotesScreen {
     /// Opens on `note`, in its editor, when it names one.
     fn new(note: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let list = cx.new(|cx| List::new(px(44.), cx));
+        let list = cx.new(|cx| List::new(cx).plain());
         cx.observe_in(&list, window, |this, _, window, cx| {
             this.show_selected(window, cx)
         })
@@ -111,22 +118,12 @@ impl NotesScreen {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
         self.notes = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
-        let mut sections: Vec<Section<Item>> = Vec::new();
-        for note in &self.notes {
-            let title: SharedString = if note.folder.is_empty() {
-                "notes".into()
-            } else {
-                note.folder.clone().into()
-            };
-            match sections.last_mut() {
-                Some(s) if s.title == title => s.rows.push(Item(note.clone())),
-                _ => sections.push(Section {
-                    title,
-                    color: None,
-                    rows: vec![Item(note.clone())],
-                }),
-            }
-        }
+        let sections = vec![Section {
+            title: "Notes".into(),
+            color: None,
+            aside: None,
+            rows: self.notes.iter().cloned().map(Item).collect(),
+        }];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
         if let Some(doc) = &self.doc {
             if self.notes.iter().any(|n| n.id == doc.read(cx).id) {
@@ -231,9 +228,12 @@ impl NotesScreen {
         f: fn(&mut Doc, &mut Window, &mut Context<Doc>),
     ) -> Option<Command> {
         let doc = self.doc.clone()?;
-        Some(Command::new("This note", title, move |window, cx| {
-            doc.update(cx, |d, cx| f(d, window, cx))
-        }))
+        Some(
+            Command::new("This note", title, move |window, cx| {
+                doc.update(cx, |d, cx| f(d, window, cx))
+            })
+            .icon(IconName::FileText),
+        )
     }
 }
 
@@ -242,17 +242,12 @@ impl Screen for NotesScreen {
         "Notes".into()
     }
 
-    fn subtitle(&self, cx: &App) -> Option<SharedString> {
-        let state = self.doc.as_ref().map(|d| d.read(cx)).map(|d| {
-            if d.conflict {
-                " · changed on disk, ⌘K to resolve"
-            } else if d.dirty() {
-                " · edited"
-            } else {
-                " · saved"
-            }
-        });
-        Some(format!("{} notes{}", self.notes.len(), state.unwrap_or_default()).into())
+    fn subtitle(&self, _: &App) -> Vec<Span> {
+        let n = self.notes.len();
+        vec![Span::text(format!(
+            "{n} note{}",
+            if n == 1 { "" } else { "s" }
+        ))]
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -290,11 +285,117 @@ impl Focusable for NotesScreen {
 }
 
 impl Render for NotesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        let hairline = a.frame.panel.hairline.0;
+        let editing = self.doc.as_ref().is_some_and(|d| {
+            !d.read(cx).preview && d.read(cx).focus_handle(cx).contains_focused(window, cx)
+        });
+        let document = match (&self.doc, self.selected(cx)) {
+            (Some(doc), Some(note)) => {
+                let d = doc.read(cx);
+                let state = if d.conflict {
+                    div()
+                        .text_color(a.base.status.warn.color.0)
+                        .child("changed on disk · ⌘K")
+                } else if editing {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().size(px(6.)).rounded_full().bg(a.accent.accent))
+                        .child("editing")
+                } else if d.dirty() {
+                    div().child("unsaved")
+                } else {
+                    div().child("✓ saved")
+                };
+                let preview = d.preview;
+                let segment = |label: &'static str, on: bool, cx: &mut Context<Self>| {
+                    div()
+                        .id(label)
+                        .h(px(24.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(a.frame.radius.chip))
+                        .cursor_pointer()
+                        .when(on, |el| {
+                            el.bg(a.base.fill.raised.0)
+                                .text_color(a.base.text.primary.0)
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.doc.as_ref().is_some_and(|d| d.read(cx).preview)
+                                != (label == "Preview")
+                            {
+                                this.toggle_preview(window, cx);
+                            }
+                        }))
+                        .child(label)
+                };
+                let bar = div()
+                    .h(px(48.))
+                    .flex_shrink_0()
+                    .px(px(18.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(hairline)
+                    .child(
+                        a.text(div(), &a.base.text_style.meta)
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(a.base.text.tertiary.0)
+                            .child("notes / ")
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(a.base.text.primary.0)
+                                    .child(note.title.clone()),
+                            )
+                            .flex()
+                            .gap(px(4.)),
+                    )
+                    .child(
+                        a.text(state, &a.base.text_style.meta)
+                            .text_color(a.base.text.secondary.0),
+                    )
+                    .child(
+                        a.text(div(), &a.base.text_style.meta)
+                            .p(px(3.))
+                            .flex()
+                            .rounded(px(a.frame.radius.button))
+                            .bg(a.base.surface.terminal.alpha(0.5))
+                            .text_color(a.base.text.secondary.0)
+                            .child(segment("Preview", preview, cx))
+                            .child(segment("Markdown", !preview, cx)),
+                    )
+                    .child(widgets::keycap("⌘E", cx));
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(bar)
+                    .child(div().flex_1().min_h_0().child(doc.clone()))
+                    .into_any_element()
+            }
+            _ => div()
+                .p(px(24.))
+                .text_color(a.base.text.secondary.0)
+                .child(if self.notes.is_empty() {
+                    "No notes yet. N makes one."
+                } else {
+                    "Select a note."
+                })
+                .into_any_element(),
+        };
         div()
             .key_context("Notes")
             .size_full()
             .flex()
+            .gap(px(a.frame.layout.panel_gap))
             .on_action(cx.listener(|this, _: &Edit, window, cx| this.edit(window, cx)))
             .on_action(cx.listener(|this, _: &Leave, window, cx| this.leave(window, cx)))
             .on_action(
@@ -307,27 +408,32 @@ impl Render for NotesScreen {
                 }
             }))
             .child(
-                div()
-                    .w(px(320.))
+                widgets::panel(Surface::Card, cx)
+                    .w(px(LIST_WIDTH))
                     .flex_shrink_0()
-                    .pt_2()
-                    .border_r_1()
-                    .border_color(rgb(theme::SEPARATOR))
+                    .h_full()
+                    .pt(px(2.))
                     .child(self.list.clone()),
             )
             .child(
-                div().flex_1().min_w_0().h_full().child(match &self.doc {
-                    Some(doc) => doc.clone().into_any_element(),
-                    None => div()
-                        .p(px(24.))
-                        .text_color(rgb(theme::TEXT_MUTED))
-                        .child(if self.notes.is_empty() {
-                            "No notes yet. N makes one."
-                        } else {
-                            "Select a note."
-                        })
-                        .into_any_element(),
-                }),
+                widgets::panel(Surface::Reading, cx)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .when(a.hairline(), |el| el.border_l_1().border_color(hairline))
+                    .when(editing, |el| {
+                        el.border_1()
+                            .border_color(a.accent.line)
+                            .shadow(vec![BoxShadow {
+                                color: a.accent.glow,
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(3.),
+                                inset: false,
+                            }])
+                    })
+                    .child(document),
             )
     }
 }
@@ -339,25 +445,46 @@ impl Row for Item {
         self.0.id.clone()
     }
 
-    fn render(&self, selected: bool, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, selected: bool, _: &mut Window, cx: &mut App) -> AnyElement {
+        let a = appearance::get(cx);
+        let note = &self.0;
         div()
-            .size_full()
-            .px(px(8.))
-            .py(px(2.))
+            .px(px(12.))
+            .py(px(a.base.rows.note_item.padding))
+            .flex()
+            .gap(px(10.))
+            .child(
+                Icon::new(IconName::FileText)
+                    .size(px(a.base.icon.size))
+                    .text_color(if selected {
+                        a.accent.accent
+                    } else {
+                        a.base.text.secondary.0
+                    }),
+            )
             .child(
                 div()
-                    .size_full()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .px(px(10.))
-                    .rounded(px(6.))
-                    .when(selected, |el| el.bg(rgb(theme::SELECTION)))
-                    .text_color(rgb(if selected {
-                        theme::TEXT_STRONG
-                    } else {
-                        theme::TEXT
-                    }))
-                    .child(div().truncate().child(self.0.title.clone())),
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(note.title.clone()),
+                    )
+                    .when(!note.folder.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(a.base.text.secondary.0)
+                                .truncate()
+                                .child(note.folder.clone()),
+                        )
+                    }),
             )
             .into_any_element()
     }
