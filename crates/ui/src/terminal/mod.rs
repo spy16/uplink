@@ -14,12 +14,14 @@ use std::sync::mpsc;
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use anyhow::Result;
 use gpui::{
-    App, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollDelta,
-    ScrollWheelEvent, Size, Task, TouchPhase, Window, div, point, prelude::*, px, size,
+    App, Context, Entity, FocusHandle, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    NoAction, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size, Task, TouchPhase, Window, div,
+    point, prelude::*, px, size,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -27,6 +29,11 @@ use element::TerminalElement;
 use palette::Palette;
 
 const READ_CHUNK: usize = 64 * 1024;
+/// Keys gpui-kit binds window-wide (to move focus) that a terminal's
+/// program needs: completion, and ⇧Tab in agents.
+const PROGRAM_KEYS: [&str; 2] = ["tab", "shift-tab"];
+/// What ends a URL in a line of text, besides whitespace.
+const URL_STOPS: &[char] = &['"', '\'', '`', '<', '>', '(', ')', '[', ']', '{', '}'];
 
 // ===========================================================================
 // Terminal
@@ -178,6 +185,43 @@ impl Terminal {
         }
     }
 
+    /// Focuses the terminal; ⌘-click opens the link under the pointer.
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        if event.modifiers.platform
+            && let Some(url) = self.link_at(event.position)
+        {
+            cx.open_url(&url);
+        }
+    }
+
+    /// The program's own hyperlink at `position`, else a URL in that line.
+    fn link_at(&self, position: Point<Pixels>) -> Option<String> {
+        let at = position - self.origin;
+        if at.x < px(0.) || at.y < px(0.) {
+            return None;
+        }
+        let col = (at.x / self.cell.width) as usize;
+        let row = (at.y / self.cell.height) as usize;
+        if col >= self.term.columns() || row >= self.term.screen_lines() {
+            return None;
+        }
+        let grid = self.term.grid();
+        let line = &grid[Line(row as i32 - grid.display_offset() as i32)];
+        if let Some(link) = line[Column(col)].hyperlink() {
+            return Some(link.uri().to_string());
+        }
+        let text: Vec<char> = (0..self.term.columns())
+            .map(|c| line[Column(c)].c)
+            .collect();
+        url_at(&text, col)
+    }
+
     fn on_scroll_wheel(
         &mut self,
         event: &ScrollWheelEvent,
@@ -208,6 +252,32 @@ impl Terminal {
     }
 }
 
+/// Bindings that hand [`PROGRAM_KEYS`] to a focused terminal. The app's own
+/// shortcuts still win; any key nothing binds reaches the program anyway.
+pub fn bindings() -> Vec<KeyBinding> {
+    PROGRAM_KEYS
+        .iter()
+        .map(|k| KeyBinding::new(k, NoAction, Some("Terminal")))
+        .collect()
+}
+
+/// The URL `text` holds around `col`, if the word there is one.
+fn url_at(text: &[char], col: usize) -> Option<String> {
+    let stop = |c: &char| c.is_whitespace() || URL_STOPS.contains(c);
+    if stop(text.get(col)?) {
+        return None;
+    }
+    let start = text[..col].iter().rposition(stop).map_or(0, |i| i + 1);
+    let end = text[col..]
+        .iter()
+        .position(stop)
+        .map_or(text.len(), |i| col + i);
+    let word: String = text[start..end].iter().collect();
+    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let from = word.find("https://").or_else(|| word.find("http://"))?;
+    Some(word[from..].to_string())
+}
+
 // ===========================================================================
 // Trait impls
 // ===========================================================================
@@ -223,10 +293,7 @@ impl Render for Terminal {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| window.focus(&this.focus_handle, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .map(|el| {
                 if self.exited {
                     el.flex()

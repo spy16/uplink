@@ -127,6 +127,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         cx.bind_keys(plugin.bindings());
         plugin.install(cx);
     }
+    cx.bind_keys(terminal::bindings());
     cx.set_menus([Menu::new("Uplink").items([
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),

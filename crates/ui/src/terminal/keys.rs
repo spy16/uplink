@@ -62,6 +62,8 @@ pub fn encode(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     }
 
     let mut out = match keystroke.key.as_str() {
+        // What iTerm sends for ⇧↵, which agents read as a newline in the prompt.
+        "enter" if m.shift => vec![0x1b, b'\r'],
         "enter" => vec![b'\r'],
         "tab" => vec![b'\t'],
         "escape" => vec![0x1b],
@@ -70,6 +72,9 @@ pub fn encode(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
         "space" if m.control => vec![0x00],
         "space" => vec![b' '],
         key if m.control => vec![ctrl(key)?],
+        // ⌥ is Meta: the key itself after ESC, not the character macOS
+        // composes for it (∫ for ⌥B).
+        key if m.alt && key.chars().count() == 1 => key.as_bytes().to_vec(),
         key => {
             let text = keystroke
                 .key_char
