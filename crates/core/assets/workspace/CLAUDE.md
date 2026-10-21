@@ -52,7 +52,7 @@ Writer drops the first bucket after a gap: the aggregator keys on arrival, not e
 | a decision and its one-line reason | how the decision was reached |
 | PRs and their merge order | what the diff contained |
 
-Everything in `units/<slug>/` except README.md is scratch and is **deleted when the unit closes**. Anything worth keeping in six months becomes a note the moment you know it is — see the `uplink-note` skill.
+Closing a unit stops its agent and moves `units/<slug>/` to `closed/<slug>/`. Anything worth keeping in six months becomes a note the moment you know it is — see the `uplink-note` skill.
 
 ## Verbs
 
@@ -63,7 +63,7 @@ uplink new <title…>                       # uplink picks the slug
 uplink task ls|add|done|undo <slug> …
 uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
 uplink surface <slug>
-uplink close <slug> -m <what happened>    # deletes the unit's working files
+uplink close <slug> -m <what happened>    # stops the agent, moves the unit to closed/
 uplink send <slug> <text…>                # hand another unit's agent something
 uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
 uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]

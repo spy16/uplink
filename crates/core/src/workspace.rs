@@ -30,6 +30,8 @@ use crate::{Error, Result};
 
 /// Committed work: one folder per unit.
 pub const UNITS: &str = "units";
+/// Closed units, moved here whole.
+pub const CLOSED: &str = "closed";
 /// Durable prose. Subfolders are the agent's business, never the user's.
 pub const NOTES: &str = "notes";
 /// Rebuildable and gitignored.
@@ -528,9 +530,8 @@ impl Workspace {
         Ok(u)
     }
 
-    /// Closes a unit and **deletes its working files**, keeping only the
-    /// README. Anything worth keeping should have become a note while the
-    /// work was happening.
+    /// Closes a unit: stops its agent and moves its folder, whole, to
+    /// `closed/`.
     pub fn close(&self, slug: &str, conclusion: &str) -> Result<Unit> {
         if self.unit(slug)?.pinned() {
             return Err(Error::Pinned(slug.to_string()));
@@ -544,20 +545,21 @@ impl Workspace {
             }
         })?;
         checkout::release(&self.root.join(INTERNAL), slug, &self.space.env);
-        if let Ok(entries) = std::fs::read_dir(&u.path) {
-            for e in entries.flatten() {
-                let p = e.path();
-                if p.file_name().is_some_and(|n| n == README) {
-                    continue;
-                }
-                let _ = if p.is_dir() {
-                    std::fs::remove_dir_all(&p)
-                } else {
-                    std::fs::remove_file(&p)
-                };
-            }
+        let closed = self.root.join(CLOSED);
+        store::mkdir(&closed)?;
+        let mut to = closed.join(slug);
+        let mut n = 2;
+        while to.exists() {
+            to = closed.join(format!("{slug}-{n}"));
+            n += 1;
         }
-        self.unit(slug)
+        std::fs::rename(&u.path, &to).map_err(|source| Error::Write {
+            path: to.clone(),
+            source,
+        })?;
+        // Last: when the agent closes its own unit, this ends the command too.
+        session::kill(&self.space, slug)?;
+        self.read_unit(slug, &to)
     }
 
     /// What a session's hooks call. Writing the unit file is deliberate: the

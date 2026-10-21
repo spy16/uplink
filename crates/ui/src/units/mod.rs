@@ -37,7 +37,7 @@ impl UiPlugin for Core {
             .map(|u| u.board().count(Lane::YourTurn))
             .ok();
         vec![Page {
-            route: Route::new(ID, "board"),
+            route: board_route(),
             title: "Board".into(),
             icon: IconName::Inbox,
             pinned: false,
@@ -148,6 +148,10 @@ fn next_on_you(window: &mut Window, cx: &mut App) {
         Some(Target::Plugin { plugin, key }) => navigate(Route::new(plugin, key), window, cx),
         None => {}
     }
+}
+
+pub fn board_route() -> Route {
+    Route::new(ID, "board")
 }
 
 /// Where a unit's page lives.
