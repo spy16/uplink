@@ -26,6 +26,10 @@ impl Runtime {
     pub fn start(host: Arc<Host>) -> Self {
         let mut watchers = Vec::new();
         for (name, ws) in host.each() {
+            // A workspace made by an older build still has that build's skills.
+            if let Err(e) = ws.ensure_skills() {
+                eprintln!("uplink: skills for {name}: {e}");
+            }
             let units = ws.root().join(UNITS);
             watchers.extend(watch(
                 &host,

@@ -1,6 +1,6 @@
 ---
 name: uplink-review
-description: Review someone else's PR for the person and return a draft — the review body, line comments, and a write-up of the PR's approach — as your structured output. You publish nothing. Use on "Review owner/repo#n", "Re-review owner/repo#n …", or "Amend your draft of owner/repo#n …".
+description: Review someone else's PR for the person and return a draft — what the PR changes, the review body, and line comments — as your structured output. You publish nothing. Use on "Review owner/repo#n", "Re-review owner/repo#n …", or "Amend your draft of owner/repo#n …".
 ---
 
 # Draft a PR review
@@ -25,7 +25,7 @@ write to GitHub (no `gh pr review`, no `gh pr comment`, no `gh api -X POST`/`PAT
 
 1. Read only what changed: `gh api repos/<o>/<r>/compare/<old>...<new>`, and the replies on the threads (`gh api graphql` on `pullRequest.reviewThreads { comments { body author { login } } }`).
 2. For each earlier comment: is it fixed, or answered with a reason you accept? Read the new code for new findings. Read the full diff again only when the new commits change more than half of the PR's files.
-3. Return a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `approach` unless the approach changed.
+3. Return a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `kinds` and `overview` unless the new commits change what the PR does.
 
 ## Amend
 
@@ -36,17 +36,14 @@ write to GitHub (no `gh pr review`, no `gh pr comment`, no `gh api -X POST`/`PAT
 - `head`: the `headRefOid` you read.
 - `summary`: the review body GitHub shows. Start with `## Preliminary review: Pass`, `Needs changes` or `Fail`. Then one GFM alert (`> [!NOTE]` for Pass, `> [!WARNING]` for Needs changes, `> [!CAUTION]` for Fail) with the reason in one sentence. Then a findings table when there are several findings: `| # | File | Finding | Severity |`. No stage headings and no praise.
 - `comments`: `line` is a line in the new file, inside a hunk of the diff. GitHub rejects a comment on any other line, and that fails the whole review. `severity` is `blocking` or `nit`. `excerpt` is 3–7 lines of the new file around `line`, starting at `excerpt_from`.
-- `approach`: for the person, who has not read the PR. GitHub markdown, in ASD-STE100: short sentences, active voice, one word for one thing (the code's own name, in `code` font), no "this PR", no "should". No diagrams. Keep it under 200 words for a PR under 400 lines.
+- `kinds`: what kind of change the PR is, 1–3 of `feature`, `fix`, `performance`, `security`, `refactor`, `config`, `docs`, `test`, `chore`. The first is the main one.
+- `overview`: what the PR changes, for the person, who has not read it. It describes the change, never your review or how you read it. GitHub markdown, in ASD-STE100: short sentences, active voice, one word for one thing (the code's own name, in `code` font), no "this PR", no "should". No diagrams. Keep it under 150 words for a PR under 400 lines.
 
   ```markdown
-  ## What it does
-  <1–3 sentences: the behaviour change, and why>
+  **What:** <1–3 sentences: the behaviour change, and why>
 
-  ## How
+  **How:**
   - `<component>`: <what changes in it, one line>
-
-  ## Look at
-  - <the risk, or the part that is hard to get right, one line each>
   ```
 
   Use a table when it is clearer than a list, for example old and new behaviour.

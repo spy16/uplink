@@ -271,7 +271,7 @@ pub fn submit(
         .args(["api", "-X", "POST", "--input", "-"])
         .arg(format!("repos/{owner}/{name}/pulls/{number}/reviews"))
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| Error::Invalid {
@@ -286,9 +286,22 @@ pub fn submit(
         value: e.to_string(),
     })?;
     if !out.status.success() {
+        // gh says only the status on stderr; GitHub's reason is in the body.
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let reasons: Vec<&str> = body["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str().or(e["message"].as_str()))
+            .collect();
+        let value = match (body["message"].as_str(), reasons.is_empty()) {
+            (Some(m), true) => m.to_string(),
+            (Some(m), false) => format!("{m}: {}", reasons.join("; ")),
+            (None, _) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        };
         return Err(Error::Invalid {
             what: "gh api reviews".into(),
-            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            value,
         });
     }
     Ok(())
