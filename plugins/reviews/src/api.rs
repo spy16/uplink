@@ -134,6 +134,7 @@ impl Plugin for Reviews {
             progress: None,
             since: None,
             asking: false,
+            live: false,
             kind: Kind::Pr,
             target: Target::Plugin {
                 plugin: ID,

@@ -38,6 +38,7 @@ the frame's id.
   system font, then SF Mono or Menlo.
 - **Floating toolbar title.** It has no text shadow, because GPUI cannot
   draw one. The scrim band carries it.
+- **Toolbar.** It has no search field; ⌘K opens the palette.
 - **Pre-reviewing.** Every queued PR is listed; the list has no "N more
   queued" footer.
 - **Data the app does not have.** Design-doc chips, avatar images,
