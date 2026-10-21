@@ -5,8 +5,8 @@ use gpui::{
     App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Window, actions, div, point,
     prelude::*, px,
 };
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::appearance::{self, Surface};
 use crate::shell::Dismiss;
@@ -86,8 +86,8 @@ impl Palette {
         let (mut near, far): (Vec<&Command>, Vec<&Command>) = self
             .all
             .iter()
-            .filter(|c| matches(&query, &c.title.to_lowercase()))
-            .partition(|c| c.title.to_lowercase().contains(query.trim()));
+            .filter(|c| matches(&query, &label(c)))
+            .partition(|c| label(c).contains(query.trim()));
         near.extend(far);
         self.shown = near.into_iter().cloned().collect();
         self.selected = 0;
@@ -109,15 +109,14 @@ impl Palette {
         }
         let n = self.shown.len() as isize;
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
-        // Each group's label is a row of its own above its commands.
-        let labels = self.shown[..=self.selected]
-            .iter()
-            .enumerate()
-            .filter(|(i, c)| *i == 0 || self.shown[i - 1].group != c.group)
-            .count();
-        self.scroll.scroll_to_item(self.selected + labels);
+        self.scroll.scroll_to_item(self.selected);
         cx.notify();
     }
+}
+
+/// What a command is found by and shown as: `group: title`.
+fn label(c: &Command) -> String {
+    format!("{}: {}", c.group, c.title).to_lowercase()
 }
 
 /// Every character of `query`, in order, somewhere in `text`.
@@ -135,21 +134,7 @@ impl Render for Palette {
         let tallest = (window.viewport_size().height - px(TOP + BOTTOM)).min(px(MAX_HEIGHT));
         let types = &a.base.text_style;
         let mut rows = Vec::new();
-        let mut group = None;
         for (i, c) in self.shown.iter().enumerate() {
-            if group.as_ref() != Some(&c.group) {
-                group = Some(c.group.clone());
-                rows.push(
-                    a.text(div(), &types.label)
-                        .text_size(px(10.))
-                        .pt(px(8.))
-                        .pb(px(3.))
-                        .px(px(14.))
-                        .text_color(a.base.text.tertiary.0)
-                        .child(types.label.case(&c.group))
-                        .into_any_element(),
-                );
-            }
             let selected = i == self.selected;
             let right = match (&c.key, c.lane) {
                 (Some(k), _) => {
@@ -204,7 +189,19 @@ impl Render for Palette {
                             },
                         ))
                     })
-                    .child(div().flex_1().truncate().child(c.title.clone()))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            gpui::StyledText::new(format!(
+                                "{}: {}",
+                                c.group.to_lowercase(),
+                                c.title
+                            ))
+                            .with_highlights([(
+                                0..c.group.len() + 1,
+                                gpui::HighlightStyle::color(a.base.text.tertiary.0),
+                            )]),
+                        ),
+                    )
                     .children(right)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected = i;
