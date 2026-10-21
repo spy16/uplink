@@ -25,6 +25,7 @@ impl<'a> Units<'a> {
     /// Every lane, the core's rows first, then what plugins add.
     pub fn board(&self) -> Board {
         let q = self.ws.board();
+        let live = session::list(self.ws.space());
         let mut sections: Vec<Section> = [
             (Lane::YourTurn, &q.on_you),
             (Lane::Working, &q.working),
@@ -35,7 +36,10 @@ impl<'a> Units<'a> {
         .into_iter()
         .map(|(lane, entries)| Section {
             lane,
-            rows: entries.iter().map(|e| self.row(e)).collect(),
+            rows: entries
+                .iter()
+                .map(|e| self.row(e, live.contains(&e.unit.slug)))
+                .collect(),
         })
         .collect();
         for plugin in self.host.plugins() {
@@ -196,7 +200,7 @@ impl<'a> Units<'a> {
         self.host.publish(Event::Units(self.name.to_string()));
     }
 
-    fn row(&self, e: &Entry) -> Row {
+    fn row(&self, e: &Entry, live: bool) -> Row {
         let u = &e.unit;
         let turn = turn(u, e.turn == uplink_core::Turn::Agent);
         let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
@@ -232,6 +236,7 @@ impl<'a> Units<'a> {
                 _ => modified(u),
             },
             asking: turn == Turn::Asking,
+            live,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
         }
