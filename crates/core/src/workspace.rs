@@ -553,6 +553,27 @@ impl Workspace {
         self.read_unit(slug, &to)
     }
 
+    /// Moves `closed/<slug>/` back to `units/<slug>/`, open. `slug` is the
+    /// folder's name in `closed/`.
+    pub fn reopen(&self, slug: &str) -> Result<Unit> {
+        let from = self.root.join(CLOSED).join(slug);
+        if !unit::is_unit(&from) {
+            return Err(Error::NoSuchUnit(slug.to_string()));
+        }
+        let to = self.root.join(UNITS).join(slug);
+        if to.exists() {
+            return Err(Error::SlugTaken(slug.to_string()));
+        }
+        std::fs::rename(&from, &to).map_err(|source| Error::Write {
+            path: to.clone(),
+            source,
+        })?;
+        self.update(slug, |d| {
+            d.set_front(unit::STATE, State::Open.as_str());
+            d.remove_front(unit::CONCLUSION);
+        })
+    }
+
     /// What a session's hooks call. Writing the unit file is deliberate: the
     /// app's watcher fires on it, so the UI flips the moment a turn starts.
     ///
