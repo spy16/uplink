@@ -2,10 +2,9 @@
 //!
 //! [`appearance`]: crate::appearance
 
-use crate::px;
 use gpui::{
     App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement, SharedString, Stateful, div,
-    point, prelude::*,
+    point, prelude::*, px,
 };
 use gpui_kit::component::{Icon, IconName};
 

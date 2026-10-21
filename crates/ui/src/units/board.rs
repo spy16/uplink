@@ -2,10 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::px;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Task,
-    Window, div, prelude::*, relative,
+    Window, div, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
