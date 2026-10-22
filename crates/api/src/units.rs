@@ -80,10 +80,14 @@ impl<'a> Units<'a> {
                 u.prs()
                     .iter()
                     .map(|p| {
-                        let known = self.ws.pr_key(&p.pr).and_then(|k| cache.prs.get(&k));
+                        let key = self.ws.pr_key(&p.pr);
+                        let known = key.as_ref().and_then(|k| cache.prs.get(k));
                         UnitPr {
                             label: p.pr.label(),
-                            url: known.map(|k| k.url.clone()).or_else(|| p.pr.url.clone()),
+                            url: known
+                                .map(|k| k.url.clone())
+                                .or_else(|| p.pr.url.clone())
+                                .or_else(|| key.map(|k| github_url(&k))),
                             title: known.map(|k| k.title.clone()),
                             state: known.map(|k| k.state.clone()),
                         }
@@ -265,6 +269,11 @@ impl<'a> Units<'a> {
     fn activity(&self, u: &Unit) -> Option<String> {
         transcript::activity(self.ws.space(), &u.path, u.session()?)
     }
+}
+
+/// `owner/repo#n` as its page on GitHub.
+fn github_url(key: &str) -> String {
+    format!("https://github.com/{}", key.replacen('#', "/pull/", 1))
 }
 
 fn turn(u: &Unit, live: bool) -> Turn {
