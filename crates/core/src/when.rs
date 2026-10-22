@@ -2,7 +2,7 @@
 //!
 //! `2d` · `3h` · `30m` · `1w` · `monday` · `tomorrow` · `tomorrow 9am` ·
 //! `9am` · `16:00` · an RFC 3339 instant. A leading `+` is tolerated for
-//! muscle memory.
+//! muscle memory. `indef`, `not sure` and the like mean no date.
 //!
 //! Durations need no calendar, so they are plain arithmetic. Anything naming
 //! a time of day does, and the local offset comes from `date +%z` — one exec
@@ -14,6 +14,19 @@ use crate::time;
 // ===== constants =====
 
 const DAY: i64 = 86_400_000;
+/// What a deferral without a date is said as.
+const INDEFINITE: &[&str] = &[
+    "manual",
+    "indefinitely",
+    "indefinite",
+    "indef",
+    "someday",
+    "not sure",
+    "unsure",
+    "no idea",
+];
+/// The most words a `when` runs to: `tomorrow 9:30 am`.
+const MOST_WORDS: usize = 3;
 const WEEKDAYS: &[&str] = &[
     "sunday",
     "monday",
@@ -30,7 +43,7 @@ const WEEKDAYS: &[&str] = &[
 /// uplink could not place, which is never treated as a guess.
 pub fn parse(raw: &str, now: i64) -> Result<Option<i64>, String> {
     let s = raw.trim().trim_start_matches('+').trim().to_lowercase();
-    if s.is_empty() || s == "manual" || s == "indefinitely" || s == "someday" {
+    if s.is_empty() || INDEFINITE.contains(&s.as_str()) {
         return Ok(None);
     }
     if let Some(ms) = time::from_rfc3339(&s) {
@@ -42,6 +55,9 @@ pub fn parse(raw: &str, now: i64) -> Result<Option<i64>, String> {
 
     let (word, rest) = s.split_once(' ').unwrap_or((s.as_str(), ""));
     let clock = time_of_day(rest.trim());
+    if !rest.trim().is_empty() && clock.is_none() {
+        return Err(format!("cannot place {raw:?}"));
+    }
     let midnight = |days: i64| start_of_day(now) + days * DAY;
 
     let at = match word {
@@ -62,6 +78,18 @@ pub fn parse(raw: &str, now: i64) -> Result<Option<i64>, String> {
         }
     };
     Ok(Some(at))
+}
+
+/// Splits `when, then why` — `2d after the release`, `not sure waiting on
+/// infra` — at the longest run of leading words [`parse`] places. Without
+/// one, the first word is the `when`, for [`parse`] to say what is wrong.
+pub fn split(answer: &str, now: i64) -> (String, String) {
+    let words: Vec<&str> = answer.split_whitespace().collect();
+    let n = (1..=MOST_WORDS.min(words.len()))
+        .rev()
+        .find(|&n| parse(&words[..n].join(" "), now).is_ok())
+        .unwrap_or(1.min(words.len()));
+    (words[..n].join(" "), words[n..].join(" "))
 }
 
 // ===== private =====
@@ -142,6 +170,30 @@ mod tests {
         assert_eq!(parse("manual", 0), Ok(None));
         assert_eq!(parse("  ", 0), Ok(None));
         assert!(parse("next thursdayish", 0).is_err());
+    }
+
+    #[test]
+    fn the_when_is_the_longest_time_the_answer_starts_with() {
+        let now = 1_700_000_000_000;
+        let split = |a: &str| split(a, now);
+        assert_eq!(
+            split("2d after the release"),
+            ("2d".into(), "after the release".into())
+        );
+        assert_eq!(
+            split("not sure waiting on infra"),
+            ("not sure".into(), "waiting on infra".into())
+        );
+        assert_eq!(
+            split("tomorrow 9am fix the bucket"),
+            ("tomorrow 9am".into(), "fix the bucket".into())
+        );
+        assert_eq!(split("soonish maybe"), ("soonish".into(), "maybe".into()));
+        assert_eq!(split(""), (String::new(), String::new()));
+        assert!(
+            parse("monday after standup", now).is_err(),
+            "trailing words are not a time"
+        );
     }
 
     #[test]

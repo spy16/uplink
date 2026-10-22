@@ -42,6 +42,8 @@ pub struct Command {
     pub icon: Option<gpui_kit::assets::IconName>,
     /// Where an opened item sits on the board.
     pub lane: Option<Lane>,
+    /// Said at the right when there is no key or lane: `in 2d`, `merged`.
+    pub aside: Option<SharedString>,
     pub run: Run,
 }
 
@@ -69,6 +71,12 @@ pub trait UiPlugin: 'static {
 
     /// What the palette offers for `text` when no command matches it.
     fn fallback(&self, _text: &str, _cx: &App) -> Vec<Command> {
+        Vec::new()
+    }
+
+    /// The palette's items once its text starts with `prefix`: `>` units,
+    /// `#` deferred units, `?` notes. Filtered by title.
+    fn search(&self, _prefix: char, _cx: &App) -> Vec<Command> {
         Vec::new()
     }
 
@@ -108,6 +116,7 @@ impl Command {
             key: None,
             icon: None,
             lane: None,
+            aside: None,
             run: Rc::new(run),
         }
     }
@@ -124,6 +133,11 @@ impl Command {
 
     pub fn lane(mut self, lane: Lane) -> Self {
         self.lane = Some(lane);
+        self
+    }
+
+    pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
+        self.aside = Some(aside.into());
         self
     }
 }

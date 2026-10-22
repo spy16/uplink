@@ -3,12 +3,16 @@
 //! and stays in view.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, Hsla, MouseButton, Render,
     ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*, px,
 };
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 
 use crate::appearance::{self, Surface};
 use crate::widgets;
@@ -29,6 +33,8 @@ pub struct Section<R> {
     pub color: Option<Hsla>,
     /// Said at the right of the header.
     pub aside: Option<SharedString>,
+    /// Shown as its header alone until the header is clicked open.
+    pub foldable: bool,
     pub rows: Vec<R>,
 }
 
@@ -42,6 +48,8 @@ pub struct List<R: Row> {
     plain: bool,
     /// Each row on a card of its own, for rows with more to say.
     cards: bool,
+    /// Foldable sections clicked open, by title.
+    unfolded: HashSet<SharedString>,
     focus_handle: FocusHandle,
 }
 
@@ -54,6 +62,7 @@ impl<R: Row> List<R> {
             reveal: Rc::default(),
             plain: false,
             cards: false,
+            unfolded: HashSet::new(),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -94,12 +103,24 @@ impl<R: Row> List<R> {
         cx.notify();
     }
 
-    /// Every row's id, in display order.
+    /// Every shown row's id, in display order.
     fn ids(&self) -> Vec<R::Id> {
         self.sections
             .iter()
+            .filter(|s| !self.folded(s))
             .flat_map(|s| s.rows.iter().map(Row::id))
             .collect()
+    }
+
+    fn folded(&self, section: &Section<R>) -> bool {
+        section.foldable && !self.unfolded.contains(&section.title)
+    }
+
+    fn toggle_fold(&mut self, title: SharedString, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(&title) {
+            self.unfolded.insert(title);
+        }
+        cx.notify();
     }
 
     fn position(&self) -> Option<usize> {
@@ -168,7 +189,9 @@ impl<R: Row> List<R> {
                     .text_color(a.base.text.tertiary.0)
                     .child(types.label.case(&section.title)),
             };
+        let folded = self.folded(section);
         let header = div()
+            .id(section.title.clone())
             .flex()
             .items_center()
             .gap(px(8.))
@@ -176,6 +199,22 @@ impl<R: Row> List<R> {
             .pb(px(7.))
             .pl(px(18.))
             .pr(px(16.))
+            .when(section.foldable, |el| {
+                let title = section.title.clone();
+                el.cursor_pointer()
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_fold(title.clone(), cx)),
+                    )
+                    .child(
+                        Icon::new(if folded {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .size(px(a.base.icon.size_small))
+                        .text_color(a.base.text.tertiary.0),
+                    )
+            })
             .child(title)
             .child(
                 a.text(div(), &types.mono_meta)
@@ -194,8 +233,8 @@ impl<R: Row> List<R> {
                         .child(aside),
                 )
             });
-        let rows: Vec<Div> = section
-            .rows
+        let shown = if folded { &[][..] } else { &section.rows[..] };
+        let rows: Vec<Div> = shown
             .iter()
             .map(|row| {
                 let id = row.id();
@@ -263,7 +302,13 @@ impl<R: Row> List<R> {
         let gap = if self.cards { 8. } else { 2. };
         section
             .flex_shrink_0()
-            .pb(px(if self.cards { 8. } else { 6. }))
+            .pb(px(if folded {
+                4.
+            } else if self.cards {
+                8.
+            } else {
+                6.
+            }))
             .child(header)
             .child(div().flex().flex_col().gap(px(gap)).children(rows))
     }

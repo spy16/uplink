@@ -57,6 +57,24 @@ impl UiPlugin for NotesUi {
         ]
     }
 
+    fn search(&self, prefix: char, cx: &App) -> Vec<Command> {
+        if prefix != '?' {
+            return Vec::new();
+        }
+        let notes = api::list(&ctx::host(cx), &ctx::workspace(cx)).unwrap_or_default();
+        notes
+            .into_iter()
+            .map(|n| {
+                let id = n.id.clone();
+                Command::new("Note", n.title, move |window, cx| {
+                    navigate(route(Some(&id)), window, cx)
+                })
+                .icon(IconName::BookOpen)
+                .aside(n.folder)
+            })
+            .collect()
+    }
+
     fn bindings(&self) -> Vec<KeyBinding> {
         let list = Some("Notes && !Input");
         vec![
@@ -122,6 +140,7 @@ impl NotesScreen {
             title: "Notes".into(),
             color: None,
             aside: None,
+            foldable: false,
             rows: self.notes.iter().cloned().map(Item).collect(),
         }];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));

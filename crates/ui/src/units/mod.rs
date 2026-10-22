@@ -8,9 +8,9 @@ mod unit;
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::IconName;
-use uplink_api::{Kind, Lane, Target};
+use uplink_api::{Kind, Lane, Row, Target};
 
-use crate::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, switch_workspace};
+use crate::{AnyScreen, Command, Page, Route, UiPlugin, ctx, fmt, navigate, switch_workspace};
 
 pub use board::BoardScreen;
 pub use unit::UnitScreen;
@@ -69,28 +69,8 @@ impl UiPlugin for Core {
                 .key("⌘⇧J")
                 .icon(AnyIcon::ArrowRight),
         ];
+        out.extend(rows(cx, |r| r.lane != Lane::Deferred, "Open"));
         let host = ctx::host(cx);
-        if let Ok(units) = host.units(&ctx::workspace(cx)) {
-            for row in units.board().sections.into_iter().flat_map(|s| s.rows) {
-                let target = row.target.clone();
-                let icon = match row.kind {
-                    Kind::Unit => AnyIcon::Terminal,
-                    Kind::Pr => AnyIcon::GitPullRequest,
-                    Kind::Ready => AnyIcon::CircleCheck,
-                    Kind::Failed => AnyIcon::TriangleAlert,
-                };
-                out.push(
-                    Command::new("Open", row.title, move |window, cx| match &target {
-                        Target::Unit(slug) => navigate(unit_route(slug), window, cx),
-                        Target::Plugin { plugin, key } => {
-                            navigate(Route::new(plugin, key.clone()), window, cx)
-                        }
-                    })
-                    .icon(icon)
-                    .lane(row.lane),
-                );
-            }
-        }
         let here = ctx::workspace(cx);
         for ws in host.workspaces().into_iter().filter(|w| *w.name != *here) {
             let name = ws.name.clone();
@@ -104,6 +84,18 @@ impl UiPlugin for Core {
             );
         }
         out
+    }
+
+    fn search(&self, prefix: char, cx: &App) -> Vec<Command> {
+        match prefix {
+            '>' => rows(
+                cx,
+                |r| r.lane != Lane::Deferred && r.kind == Kind::Unit,
+                "Unit",
+            ),
+            '#' => rows(cx, |r| r.lane == Lane::Deferred, "Deferred"),
+            _ => Vec::new(),
+        }
     }
 
     fn bindings(&self) -> Vec<KeyBinding> {
@@ -128,6 +120,43 @@ impl UiPlugin for Core {
             KeyBinding::new("t", unit::AddTask, Some("UnitBrief")),
         ]
     }
+}
+
+/// The board's rows that `keep` keeps, each opening its item. A deferred one
+/// says when it comes back.
+fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Command> {
+    let host = ctx::host(cx);
+    let Ok(units) = host.units(&ctx::workspace(cx)) else {
+        return Vec::new();
+    };
+    units
+        .board()
+        .sections
+        .into_iter()
+        .flat_map(|s| s.rows)
+        .filter(|r| keep(r))
+        .map(|row| {
+            let target = row.target.clone();
+            let icon = match row.kind {
+                Kind::Unit => AnyIcon::Terminal,
+                Kind::Pr => AnyIcon::GitPullRequest,
+                Kind::Ready => AnyIcon::CircleCheck,
+                Kind::Failed => AnyIcon::TriangleAlert,
+            };
+            let command = Command::new(group, row.title, move |window, cx| match &target {
+                Target::Unit(slug) => navigate(unit_route(slug), window, cx),
+                Target::Plugin { plugin, key } => {
+                    navigate(Route::new(plugin, key.clone()), window, cx)
+                }
+            })
+            .icon(icon);
+            if row.lane == Lane::Deferred {
+                command.aside(row.since.map_or("indefinitely".into(), fmt::ago))
+            } else {
+                command.lane(row.lane)
+            }
+        })
+        .collect()
 }
 
 /// The first unit on you, opened.

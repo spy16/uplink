@@ -27,7 +27,7 @@ use uplink_api::Host;
 
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, UiPlugin};
-pub use prompt::prompt;
+pub use prompt::{prompt, prompt_previewed};
 pub use screen::{AnyScreen, Screen, Span};
 pub use shell::{Plugins, current_screen_commands, dismiss, navigate, overlay, switch_workspace};
 pub use units::unit_route;

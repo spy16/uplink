@@ -19,10 +19,14 @@ const WIDTH: f32 = 600.;
 const TOP: f32 = 236.;
 
 type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+/// What the answer so far means, and whether it can be submitted as is.
+type Preview = Rc<dyn Fn(&str) -> (String, bool)>;
 
 pub struct Prompt {
     title: SharedString,
     input: Entity<InputState>,
+    preview: Option<Preview>,
+    said: Option<(SharedString, bool)>,
     _sub: Subscription,
 }
 
@@ -34,33 +38,82 @@ pub fn prompt(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let submit: Submit = Rc::new(submit);
-    let title = title.into();
-    let placeholder = placeholder.into();
+    open(
+        title.into(),
+        placeholder.into(),
+        None,
+        Rc::new(submit),
+        window,
+        cx,
+    );
+}
+
+/// [`prompt`], with a line under the field saying what `preview` makes of
+/// the answer as it is typed.
+pub fn prompt_previewed(
+    title: impl Into<SharedString>,
+    placeholder: impl Into<SharedString>,
+    preview: impl Fn(&str) -> (String, bool) + 'static,
+    submit: impl Fn(String, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let preview: Preview = Rc::new(preview);
+    open(
+        title.into(),
+        placeholder.into(),
+        Some(preview),
+        Rc::new(submit),
+        window,
+        cx,
+    );
+}
+
+fn open(
+    title: SharedString,
+    placeholder: SharedString,
+    preview: Option<Preview>,
+    submit: Submit,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let view = cx.new(|cx| {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let sub = cx.subscribe_in(
             &input,
             window,
-            move |this: &mut Prompt, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
+            move |this: &mut Prompt, _, event, window, cx| match event {
+                InputEvent::Change => {
+                    let answer = this.input.read(cx).value().to_string();
+                    this.said = this.preview.as_ref().map(|p| said(p, &answer));
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
                     let answer = this.input.read(cx).value().trim().to_string();
                     dismiss(window, cx);
                     if !answer.is_empty() {
                         submit(answer, window, cx);
                     }
                 }
+                _ => {}
             },
         );
         Prompt {
             title,
             input,
+            said: preview.as_ref().map(|p| said(p, "")),
+            preview,
             _sub: sub,
         }
     });
     overlay(view.clone().into(), window, cx);
     let input = view.read(cx).input.clone();
     input.update(cx, |i, cx| i.focus(window, cx));
+}
+
+fn said(preview: &Preview, answer: &str) -> (SharedString, bool) {
+    let (text, ok) = preview(answer);
+    (text.into(), ok)
 }
 
 impl Render for Prompt {
@@ -130,6 +183,18 @@ impl Render for Prompt {
                             }])
                             .child(Input::new(&self.input).appearance(false)),
                     )
+                    .when_some(self.said.clone(), |el, (text, ok)| {
+                        el.child(
+                            a.text(div(), &a.base.text_style.meta)
+                                .px(px(4.))
+                                .text_color(if ok {
+                                    a.base.text.secondary.0
+                                } else {
+                                    a.base.status.warn.color.0
+                                })
+                                .child(text),
+                        )
+                    })
                     .child(
                         div()
                             .flex()

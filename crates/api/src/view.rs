@@ -93,7 +93,7 @@ pub struct UnitView {
     pub progress: (usize, usize),
     pub next: Option<String>,
     pub tasks: Vec<TaskView>,
-    pub prs: Vec<String>,
+    pub prs: Vec<UnitPr>,
     pub checkouts: Vec<CheckoutView>,
     /// The prose between the title and the first section, as Markdown.
     pub brief: String,
@@ -106,6 +106,17 @@ pub struct TaskView {
     pub who: String,
     pub what: String,
     pub done: bool,
+}
+
+/// A PR the unit names, with what GitHub last said of it when uplink knows.
+#[derive(Debug, Clone)]
+pub struct UnitPr {
+    /// `repo#n`, as the unit wrote it.
+    pub label: String,
+    pub url: Option<String>,
+    pub title: Option<String>,
+    /// `open` · `draft` · `merged` · `closed`.
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone)]

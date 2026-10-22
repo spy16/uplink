@@ -53,6 +53,7 @@ impl ReviewsScreen {
             title: title.to_string().into(),
             color: Some(color),
             aside: aside.map(|a| a.to_string().into()),
+            foldable: false,
             rows: self
                 .prs
                 .iter()

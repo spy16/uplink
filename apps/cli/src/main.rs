@@ -248,7 +248,12 @@ fn show(units: &Units, slug: &str) -> Result<()> {
     println!();
     print_tasks(&u.tasks);
     if !u.prs.is_empty() {
-        println!("\nPRs: {}", u.prs.join(", "));
+        println!("\nPRs:");
+    }
+    for pr in &u.prs {
+        let state = pr.state.as_deref().unwrap_or("unknown");
+        let title = pr.title.as_deref().unwrap_or("");
+        println!("  {}  {state}  {title}", pr.label);
     }
     for c in &u.checkouts {
         let dirty = if c.dirty { " (dirty)" } else { "" };
