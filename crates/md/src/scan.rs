@@ -30,7 +30,9 @@ pub struct Parts {
     pub front: Frontmatter,
     pub front_span: Option<Span>,
     pub title: Option<String>,
-    pub brief: String,
+    pub title_span: Option<Span>,
+    /// `## Tasks` from its heading to the next section.
+    pub tasks_span: Option<Span>,
     pub tasks: Vec<Task>,
     pub prs: Vec<PrEntry>,
     pub notes: Vec<NoteLink>,
@@ -53,7 +55,7 @@ pub fn scan(src: &str, config: &Config) -> Parts {
 
     let mut section = Section::Front;
     let mut fenced = false;
-    let mut brief = String::new();
+    let mut tasks_from = None;
 
     for line in src[at..].split('\n') {
         let start = at;
@@ -71,8 +73,15 @@ pub fn scan(src: &str, config: &Config) -> Parts {
         if let Some(level) = heading(trimmed) {
             if level == 1 && p.title.is_none() {
                 p.title = Some(trimmed[1..].trim().to_string());
+                p.title_span = Some(Span::new(start, start + line.len()));
             } else if level >= 2 {
+                if let Some(from) = tasks_from.take() {
+                    p.tasks_span = Some(Span::new(from, start));
+                }
                 section = config.section(&trimmed[level..]);
+                if section == Section::Tasks && p.tasks_span.is_none() {
+                    tasks_from = Some(start);
+                }
             }
             continue;
         }
@@ -80,14 +89,6 @@ pub fn scan(src: &str, config: &Config) -> Parts {
         scan_tags(line, &mut p.tags);
 
         match section {
-            Section::Front => {
-                if p.title.is_some() && !trimmed.is_empty() {
-                    if !brief.is_empty() {
-                        brief.push(' ');
-                    }
-                    brief.push_str(trimmed);
-                }
-            }
             Section::Tasks => {
                 if !trimmed.is_empty() {
                     p.tasks_tail = Some(Span::new(start, start + line.len()));
@@ -106,11 +107,13 @@ pub fn scan(src: &str, config: &Config) -> Parts {
                     p.notes.push(NoteLink { text, target, span });
                 }
             }
-            Section::Other => {}
+            Section::Front | Section::Other => {}
         }
     }
 
-    p.brief = brief;
+    if let Some(from) = tasks_from {
+        p.tasks_span = Some(Span::new(from, src.len()));
+    }
     p
 }
 

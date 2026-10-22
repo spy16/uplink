@@ -8,7 +8,7 @@ use uplink_api::units::Units;
 use uplink_api::core::{time, when};
 
 use super::{board_route, unit_route};
-use crate::{Command, ctx, fmt, navigate, prompt, prompt_previewed, report};
+use crate::{Command, ctx, fmt, navigate, prompt, prompt_described, prompt_previewed, report};
 
 /// Runs `f` on the workspace on show, toasting any error.
 fn with_units(window: &mut Window, cx: &mut App, f: impl FnOnce(&Units) -> anyhow::Result<()>) {
@@ -18,14 +18,15 @@ fn with_units(window: &mut Window, cx: &mut App, f: impl FnOnce(&Units) -> anyho
 }
 
 pub fn new_unit(window: &mut Window, cx: &mut App) {
-    prompt(
+    prompt_described(
         "New unit",
         "What needs doing?",
-        |title, window, cx| {
+        "What it needs to do, and anything the agent should know",
+        |title, brief, window, cx| {
             let host = ctx::host(cx);
             match host
                 .units(&ctx::workspace(cx))
-                .and_then(|u| u.create(&title))
+                .and_then(|u| u.create(&title, &brief))
             {
                 Ok(slug) => navigate(unit_route(&slug), window, cx),
                 Err(e) => report(Err(e), window, cx),
