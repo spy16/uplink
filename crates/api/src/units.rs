@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow};
 use uplink_core::queue::{self, Entry};
-use uplink_core::{Actor, Phase, Unit, Workspace, session, time, transcript, when};
+use uplink_core::{Actor, Phase, Unit, Workspace, session, spawn, time, transcript, when};
 
 use crate::{
     Attach, Board, CheckoutView, Event, Host, Kind, Lane, Row, Section, Target, TaskView, Turn,
@@ -192,7 +192,7 @@ impl<'a> Units<'a> {
         let space = self.ws.space();
         Attach {
             argv: session::attach_argv(space, slug),
-            env: space.env.clone().into_iter().collect(),
+            env: spawn::environment(&space.env).into_iter().collect(),
         }
     }
 

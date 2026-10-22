@@ -97,7 +97,10 @@ impl UnitScreen {
         };
         let attach = units.attach(&self.slug);
         match Terminal::spawn(&self.slug, &attach.argv, &attach.env, None, cx) {
-            Ok(t) => self.agent = Some(t),
+            Ok(t) => {
+                self.agent = Some(t);
+                self.error = None;
+            }
             Err(e) => self.error = Some(format!("attach: {e}").into()),
         }
     }
@@ -344,10 +347,12 @@ impl UnitScreen {
             .child(
                 div()
                     .text_color(a.base.text.secondary.0)
-                    .child(if view.resumable {
-                        "The agent is not running. Its conversation can be resumed."
-                    } else {
-                        "No agent yet."
+                    .child(match &self.error {
+                        Some(e) => e.clone(),
+                        None if view.resumable => {
+                            "The agent is not running. Its conversation can be resumed.".into()
+                        }
+                        None => "No agent yet.".into(),
                     }),
             )
             .child(button)

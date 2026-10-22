@@ -1,7 +1,7 @@
 use anyhow::Result;
 use uplink_api::core::Workspace;
 use uplink_api::core::control::{self, Source};
-use uplink_api::core::session;
+use uplink_api::core::{session, spawn};
 use uplink_api::{Attach, Host, Plugin};
 
 pub const ID: &str = "control";
@@ -34,7 +34,7 @@ pub fn attach(host: &Host, ws: &str) -> Result<Attach> {
     let space = host.core(ws)?.space();
     Ok(Attach {
         argv: control::attach_argv(space),
-        env: space.env.clone().into_iter().collect(),
+        env: spawn::environment(&space.env).into_iter().collect(),
     })
 }
 
