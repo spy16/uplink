@@ -493,7 +493,12 @@ pub fn init(config: &toml::Table, cx: &mut App) {
             eprintln!("uplink: [appearance]: {e}");
             Settings::default()
         });
-    let base: Base = toml::from_str(BASE).expect("base.toml");
+    let mut base: Base = toml::from_str(BASE).expect("base.toml");
+    if let Some(size) = settings.terminal_font_size {
+        let term = &mut base.text_style.terminal;
+        term.line_px = term.line_px.map(|l| l * size / term.size);
+        term.size = size;
+    }
     let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
     let frame = settings.frame.as_deref().unwrap_or(DEFAULT_FRAME);
     let frame = FRAMES
@@ -697,6 +702,8 @@ struct Settings {
     scrim_boost: f32,
     /// For a folder of backdrops: minutes on each image; 0 keeps one.
     rotate_minutes: Option<u64>,
+    /// Every terminal pane's, in px; rows keep their proportion.
+    terminal_font_size: Option<f32>,
 }
 
 #[derive(Deserialize)]

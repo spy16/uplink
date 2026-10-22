@@ -18,6 +18,7 @@ backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image 
 # rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
 density = "comfortable"   # comfortable | compact: board and reviews rows
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
+# terminal_font_size = 16 # px, every terminal pane; 13 when unset
 ```
 
 ## Code
