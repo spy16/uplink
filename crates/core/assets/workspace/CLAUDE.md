@@ -79,9 +79,7 @@ uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
 | --- | --- |
 | open or update a PR | `uplink-pr` |
 | act on a `[github · …]` message | `uplink-pr-feedback` |
-| review someone else's PR | `uplink-review` |
 | keep a finding | `uplink-note` |
-| sort out something said to control | `uplink-triage` |
 
 ## Voice
 

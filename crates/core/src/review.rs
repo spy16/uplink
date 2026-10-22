@@ -2,7 +2,7 @@
 //! per round. The run returns its draft on stdout; nothing else is kept.
 //!
 //! ```text
-//! <root>/review.md                                  your standing instructions to the reviewer
+//! <root>/review.md                                  your instructions to the reviewer
 //! <root>/.uplink/reviews/<owner>--<repo>--<n>.json  the record: round, draft, last run's cost
 //! ```
 //!
@@ -31,7 +31,9 @@ const RULES_BODY: &str = include_str!("../assets/workspace/review.md");
 pub const DIR: &str = "reviews";
 /// The first review and at most 3 re-reviews.
 pub const MAX_ROUNDS: u32 = 4;
-const SKILL: &str = "uplink-review";
+/// What holds whatever `review.md` says: the run publishes nothing, and its
+/// draft is one GitHub accepts.
+const CONTRACT: &str = include_str!("../assets/reviewer.md");
 const DEFAULT_BUDGET_USD: f64 = 2.0;
 /// `--max-budget-usd` bounds tokens, not a hung call.
 const TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -228,21 +230,18 @@ pub fn prompt(record: &Record, pr: Option<&Pr>, ask: &Ask) -> String {
             .unwrap_or_default()
     };
     match ask {
-        Ask::Review => format!("Review {key}. Follow `{SKILL}`."),
+        Ask::Review => format!("Review {key}."),
         Ask::Again => {
             let since = pr
                 .and_then(|p| p.mine.as_ref())
                 .map(|m| m.commit.clone())
                 .unwrap_or_default();
             format!(
-                "Re-review {key}: new commits since {since}, and every thread is resolved. Your last draft: {}. Follow `{SKILL}`.",
+                "Re-review {key}: new commits since {since}, and every thread is resolved. Your last draft: {}.",
                 draft()
             )
         }
-        Ask::Amend(how) => format!(
-            "Amend your draft of {key}: {how}. The draft: {}. Follow `{SKILL}`.",
-            draft()
-        ),
+        Ask::Amend(how) => format!("Amend your draft of {key}: {how}. The draft: {}.", draft()),
     }
 }
 
@@ -258,6 +257,8 @@ pub fn run(
     mut on_step: impl FnMut(Step),
 ) -> std::result::Result<Outcome, String> {
     let budget = cfg.budget_usd.unwrap_or(DEFAULT_BUDGET_USD).to_string();
+    ensure_rules(root).map_err(|e| e.to_string())?;
+    let rules = store::read(&root.join(RULES)).map_err(|e| e.to_string())?;
     let mut cmd = spawn::command(command, env);
     cmd.current_dir(root)
         .args(["-p", "--output-format", "stream-json", "--verbose"])
@@ -265,6 +266,7 @@ pub fn run(
         .args(["--json-schema", SCHEMA])
         .args(["--permission-prompts", "none"])
         .args(["--max-budget-usd", &budget])
+        .args(["--append-system-prompt", &format!("{CONTRACT}\n{rules}")])
         .arg("--allowedTools")
         .args(TOOLS);
     if let Some(model) = &cfg.model {

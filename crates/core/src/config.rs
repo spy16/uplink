@@ -81,6 +81,7 @@ pub struct AgentConfig {
     pub resume_flag: Option<String>,
     pub session_id_flag: Option<String>,
     pub add_dir_flag: Option<String>,
+    pub append_prompt_flag: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -157,6 +158,7 @@ impl Default for AgentConfig {
             resume_flag: a.resume_flag,
             session_id_flag: a.session_id_flag,
             add_dir_flag: a.add_dir_flag,
+            append_prompt_flag: a.append_prompt_flag,
         }
     }
 }
@@ -170,6 +172,7 @@ impl AgentConfig {
             resume_flag: self.resume_flag.clone(),
             session_id_flag: self.session_id_flag.clone(),
             add_dir_flag: self.add_dir_flag.clone(),
+            append_prompt_flag: self.append_prompt_flag.clone(),
         }
     }
 }

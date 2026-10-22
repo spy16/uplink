@@ -8,6 +8,7 @@
 //!
 //! It runs in the workspace root, so it sees every unit and note, and it is
 //! kept up: the app starts it at launch and the tick restarts it if it dies.
+//! Its instructions are `<root>/control.md`, the person's to edit.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,8 @@ use crate::{Error, Result, store, transcript};
 
 /// Machine-local: which conversation control is, so a restart resumes it.
 const STATE: &str = "control.state.json";
+pub const INSTRUCTIONS: &str = "control.md";
+const INSTRUCTIONS_BODY: &str = include_str!("../assets/workspace/control.md");
 
 // ===== public types =====
 
@@ -34,8 +37,13 @@ pub struct Source {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct State {
     session: String,
+    /// What the conversation was started with. The agent keeps a
+    /// conversation's first system prompt across resumes, so new instructions
+    /// need a new conversation.
+    instructions: String,
 }
 
 // ===== public API =====
@@ -101,10 +109,14 @@ fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Res
     if session::alive_at(&name) {
         return Ok(false);
     }
+    let instructions = instructions(root)?;
     let mut state = read(root);
-    let resume = !state.session.is_empty() && transcript::exists(space, root, &state.session);
+    let resume = !state.session.is_empty()
+        && state.instructions == instructions
+        && transcript::exists(space, root, &state.session);
     if !resume && agent.session_id_flag.is_some() {
         state.session = session::new_id();
+        state.instructions = instructions.clone();
         write(root, &state)?;
     }
     let launch = Launch {
@@ -115,9 +127,19 @@ fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Res
         resume,
         settings: None,
         extra: None,
+        instructions: Some(&instructions),
         prompt,
     };
     session::spawn_at(&launch, agent).map_err(fail)
+}
+
+/// `control.md`, written from the starter if missing.
+fn instructions(root: &Path) -> Result<String> {
+    let path = root.join(INSTRUCTIONS);
+    if !path.exists() {
+        store::write(&path, INSTRUCTIONS_BODY)?;
+    }
+    store::read(&path)
 }
 
 /// The text as control receives it: bare from you, otherwise headed with where
