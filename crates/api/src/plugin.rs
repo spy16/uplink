@@ -1,8 +1,10 @@
 //! What a plugin's backend gives the host.
 
+use std::sync::Arc;
+
 use uplink_core::Workspace;
 
-use crate::Row;
+use crate::{Host, Row};
 
 /// A feature beyond units and their agents: reviews, schedules, notes,
 /// control. Each method has a default, so a plugin implements only what it
@@ -28,6 +30,16 @@ pub trait Plugin: Send + Sync + 'static {
 
     /// Folders under the workspace root whose changes it shows.
     fn watches(&self) -> &[&'static str] {
+        &[]
+    }
+
+    /// Long-lived work of its own, such as a connection; called once when the
+    /// app's runtime starts. Spawns its own thread and returns.
+    fn start(&self, _host: &Arc<Host>) {}
+
+    /// Skills it gives every workspace's agents, as (name, `SKILL.md`). The
+    /// name starts with `uplink-`, so switching the plugin off removes it.
+    fn skills(&self) -> &[(&'static str, &'static str)] {
         &[]
     }
 }

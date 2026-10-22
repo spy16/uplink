@@ -41,16 +41,18 @@ pub fn instruct(root: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(PathBuf::from(INSTRUCTIONS)))
 }
 
-/// Makes every `uplink-*` skill equal to what this build ships, removing any it
-/// no longer ships. Returns what it wrote or removed, relative to `root`.
-pub fn ensure(root: &Path) -> Result<Vec<PathBuf>> {
+/// Makes every `uplink-*` skill equal to what this build ships, plus `extra`
+/// from the plugins switched on, removing any other. Returns what it wrote or
+/// removed, relative to `root`.
+pub fn ensure(root: &Path, extra: &[(&str, &str)]) -> Result<Vec<PathBuf>> {
+    let skills: Vec<(&str, &str)> = SKILLS.iter().chain(extra).copied().collect();
     let dir = root.join(SKILLS_DIR);
     let mut changed = Vec::new();
 
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let shipped = SKILLS.iter().any(|(s, _)| *s == name);
+            let shipped = skills.iter().any(|(s, _)| *s == name);
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
             if !name.starts_with(OWNED) || (shipped && is_dir) {
                 continue;
@@ -71,9 +73,9 @@ pub fn ensure(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
 
-    for (skill, body) in SKILLS {
+    for (skill, body) in skills {
         let rel = Path::new(SKILLS_DIR).join(skill).join(SKILL_FILE);
-        if store::read(&root.join(&rel)).ok().as_deref() != Some(*body) {
+        if store::read(&root.join(&rel)).ok().as_deref() != Some(body) {
             store::write(&root.join(&rel), body)?;
             changed.push(rel);
         }
@@ -96,9 +98,9 @@ mod tests {
     fn skills_are_uplinks_and_instructions_are_the_persons() {
         let root = scratch("own");
         assert!(instruct(&root).unwrap().is_some());
-        assert_eq!(ensure(&root).unwrap().len(), SKILLS.len());
+        assert_eq!(ensure(&root, &[]).unwrap().len(), SKILLS.len());
         assert!(
-            ensure(&root).unwrap().is_empty(),
+            ensure(&root, &[]).unwrap().is_empty(),
             "a second pass writes nothing"
         );
 
@@ -116,7 +118,7 @@ mod tests {
         std::fs::write(skills.join("uplink-stray"), "a file").unwrap();
         std::fs::create_dir_all(skills.join("deploy")).unwrap();
 
-        assert_eq!(ensure(&root).unwrap().len(), 3);
+        assert_eq!(ensure(&root, &[]).unwrap().len(), 3);
         assert_ne!(std::fs::read_to_string(&pr).unwrap(), "edited");
         assert!(
             !skills.join("uplink-gone").exists(),
@@ -127,6 +129,15 @@ mod tests {
             skills.join("deploy").exists(),
             "a skill that is not uplink's stays"
         );
+
+        let plugin = [("uplink-plugin", "a plugin's")];
+        assert_eq!(ensure(&root, &plugin).unwrap().len(), 1);
+        assert!(ensure(&root, &plugin).unwrap().is_empty());
+        ensure(&root, &[]).unwrap();
+        assert!(
+            !skills.join("uplink-plugin").exists(),
+            "a plugin switched off takes its skill"
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -136,7 +147,7 @@ mod tests {
         let skills = root.join(SKILLS_DIR);
         std::fs::create_dir_all(&skills).unwrap();
         std::fs::write(skills.join("uplink-pr"), "not a folder").unwrap();
-        ensure(&root).unwrap();
+        ensure(&root, &[]).unwrap();
         assert!(skills.join("uplink-pr").join(SKILL_FILE).is_file());
         std::fs::remove_dir_all(&root).ok();
     }

@@ -36,6 +36,7 @@ reviews = true
 schedules = true
 notes = true
 control = true
+slack = false                          # off unless switched on: docs/slack.md
 ```
 
 Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. Agents run on Uplink's own tmux server: `tmux -L uplink ls`.
@@ -61,5 +62,5 @@ uplink --help
 | `crates/core` | units, tasks, sessions, the store |
 | `crates/api` | the host's backend: workspaces, the core API (`units`), the plugin trait, the runtime threads |
 | `crates/ui` | the window shell, the core's screens, widgets plugins share |
-| `plugins/*` | control, reviews, schedules, notes: each a backend (`api.rs`) and screens (`ui.rs`, behind the `ui` feature) |
+| `plugins/*` | control, reviews, schedules, notes: each a backend (`api.rs`) and screens (`ui.rs`, behind the `ui` feature); slack, a backend only |
 | `apps/cli`, `apps/app` | the two binaries |

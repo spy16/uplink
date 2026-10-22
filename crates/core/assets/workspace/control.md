@@ -16,7 +16,7 @@ Decide, act, and say in one line what you did.
 | a thought, not work | `uplink note new <title>` + `uplink note add <id> <body>`, or append to the note it belongs in. |
 | "not now" about a unit | `uplink defer <slug> <when> -m <why>`. |
 | a reminder | Append a `[[schedule]]` to `.uplink/schedules.toml`: `title`, `crontab = "@ts <RFC3339>"`, `command` — e.g. `uplink send <slug> …` at that time. |
-| from Slack (`[slack · …]`) | The person, away from this machine. Same table, then answer with the command the message gives — they read the thread, not the terminal. |
+| from Slack (`[slack · …]`) | The person, away from this machine. Same table, then answer in the thread: the `uplink-slack` skill. |
 
 ## Rules
 

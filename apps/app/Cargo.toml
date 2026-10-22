@@ -10,6 +10,7 @@ uplink-control = { path = "../../plugins/control" }
 uplink-notes = { path = "../../plugins/notes" }
 uplink-reviews = { path = "../../plugins/reviews" }
 uplink-schedules = { path = "../../plugins/schedules" }
+uplink-slack = { path = "../../plugins/slack" }
 uplink-ui = { path = "../../crates/ui" }
 
 [lints]

@@ -13,6 +13,7 @@ pub fn backends() -> Vec<Arc<dyn Plugin>> {
         Arc::new(uplink_reviews::Reviews),
         Arc::new(uplink_notes::Notes),
         Arc::new(uplink_schedules::Schedules),
+        Arc::new(uplink_slack::Slack),
     ]
 }
 
