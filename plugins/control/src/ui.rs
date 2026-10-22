@@ -1,6 +1,6 @@
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*, px,
+    prelude::*,
 };
 use gpui_kit::component::IconName;
 use uplink_ui::appearance::{self, Surface};
@@ -152,8 +152,6 @@ impl Render for ControlScreen {
             .track_focus(&self.focus_handle)
             .size_full()
             .overflow_hidden()
-            .py(px(14.))
-            .px(px(18.))
             .child(match &self.terminal {
                 Some(t) => t.clone().into_any_element(),
                 None => div()
