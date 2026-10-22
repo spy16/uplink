@@ -391,6 +391,7 @@ impl UnitScreen {
             )
             .flex()
             .justify_center()
+            .items_start()
             .child(
                 div()
                     .w_full()

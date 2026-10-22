@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::mpsc;
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
@@ -164,7 +164,9 @@ impl Terminal {
         cx.notify();
     }
 
+    /// Input goes to the live screen, so the view leaves the scrollback.
     fn write(&mut self, bytes: &[u8]) {
+        self.term.scroll_display(Scroll::Bottom);
         let _ = self.writer.write_all(bytes);
     }
 
@@ -239,7 +241,12 @@ impl Terminal {
         let notches = self.scroll_carry.trunc();
         self.scroll_carry -= notches;
         let mode = *self.term.mode();
-        if notches == 0. || !mode.intersects(TermMode::MOUSE_MODE) {
+        if notches == 0. {
+            return;
+        }
+        if !mode.intersects(TermMode::MOUSE_MODE) {
+            self.term.scroll_display(Scroll::Delta(notches as i32));
+            cx.notify();
             return;
         }
         let at = event.position - self.origin;

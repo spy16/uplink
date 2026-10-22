@@ -1,10 +1,12 @@
 //! What needs you, lane by lane.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString, Task,
-    Window, div, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable,
+    FontWeight, Hsla, SharedString, Task, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -17,6 +19,10 @@ use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
 
 /// Above and below a card's lines.
 const CARD_PADDING_Y: f32 = 12.;
+/// One pass of the light along a working card's top border.
+const SWEEP: Duration = Duration::from_millis(3000);
+/// How much of the top border the light's tail covers.
+const TRAIL: f32 = 0.35;
 
 pub struct BoardScreen {
     list: Entity<List<BoardRow>>,
@@ -226,9 +232,12 @@ impl Row for BoardRow {
             .w(px(84.))
             .flex_shrink_0()
             .children(r.progress.map(|(d, t)| progress(d, t, cx)));
+        let sweep = (r.lane == Lane::Working).then(|| sweep(r, cx));
         if a.density == Density::Compact {
             let m = a.base.rows.board_compact;
             return div()
+                .relative()
+                .children(sweep)
                 .h(px(m.height))
                 .py(px(m.padding_y))
                 .px(px(10.))
@@ -254,6 +263,8 @@ impl Row for BoardRow {
         }
         let m = a.base.rows.board_comfortable;
         div()
+            .relative()
+            .children(sweep)
             .py(px(CARD_PADDING_Y))
             .px(px(14.))
             .flex()
@@ -294,6 +305,57 @@ impl Row for BoardRow {
 
 fn live_id(r: &ApiRow) -> SharedString {
     format!("live-{}", r.id).into()
+}
+
+/// A light running along the card's top border while its agent works. It
+/// sits over the list's 1px card border, between the rounded corners.
+fn sweep(r: &ApiRow, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let inset = a.frame.radius.button.max(6.) - 1.;
+    let color = a.base.status.working.color.0;
+    div()
+        .absolute()
+        .top(px(-1.))
+        .left(px(inset))
+        .right(px(inset))
+        .h(px(1.))
+        .with_animation(
+            SharedString::from(format!("sweep-{}", r.id)),
+            Animation::new(SWEEP).repeat(),
+            move |el, t| {
+                el.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |b, _, window, _| paint_sweep(b, t, color, window),
+                    )
+                    .size_full(),
+                )
+            },
+        )
+}
+
+/// The lit stretch at `t` of a pass: it enters at the left and leaves at the
+/// right, fading to nothing behind its head.
+fn paint_sweep(b: Bounds<gpui::Pixels>, t: f32, color: Hsla, window: &mut Window) {
+    let len = b.size.width / px(1.);
+    let trail = TRAIL * len;
+    let head = t * (len + trail);
+    let (from, to) = ((head - trail).max(0.), head.min(len));
+    if to <= from {
+        return;
+    }
+    let lit = |x: f32| (x - head + trail) / trail;
+    window.paint_quad(fill(
+        Bounds::from_corners(
+            b.origin + point(px(from), px(0.)),
+            b.origin + point(px(to), b.size.height),
+        ),
+        linear_gradient(
+            90.,
+            linear_color_stop(color.alpha(lit(from)), 0.),
+            linear_color_stop(color.alpha(lit(to)), 1.),
+        ),
+    ));
 }
 
 /// The kind of row, as a tinted icon on a small tile.
