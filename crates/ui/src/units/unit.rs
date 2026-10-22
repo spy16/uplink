@@ -311,12 +311,7 @@ impl UnitScreen {
 
     fn render_agent(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
         if let Some(agent) = &self.agent {
-            return div()
-                .size_full()
-                .py(px(14.))
-                .px(px(18.))
-                .child(agent.clone())
-                .into_any_element();
+            return div().size_full().child(agent.clone()).into_any_element();
         }
         let button = widgets::button(
             "start",
@@ -524,8 +519,6 @@ impl Render for UnitScreen {
             Tab::Brief => self.render_brief(&view, &a, cx),
             Tab::Shell => div()
                 .size_full()
-                .py(px(14.))
-                .px(px(18.))
                 .children(self.shell.clone())
                 .into_any_element(),
         };

@@ -17,7 +17,7 @@ use super::Terminal;
 use super::palette::Palette;
 
 /// Space between the grid and the element's edge.
-pub const PADDING: f32 = 10.0;
+pub const PADDING: f32 = 2.0;
 
 pub struct TerminalElement {
     terminal: Entity<Terminal>,
