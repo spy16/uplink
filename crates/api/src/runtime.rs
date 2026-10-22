@@ -25,10 +25,15 @@ pub struct Runtime {
 impl Runtime {
     pub fn start(host: Arc<Host>) -> Self {
         let mut watchers = Vec::new();
+        let skills: Vec<_> = host
+            .plugins()
+            .iter()
+            .flat_map(|p| p.skills().iter().copied())
+            .collect();
         for (name, ws) in host.each() {
             // A workspace made by an older build still has that build's skills
             // and ignore lines.
-            if let Err(e) = ws.ensure_skills().and_then(|_| ws.ensure_ignored()) {
+            if let Err(e) = ws.ensure_skills(&skills).and_then(|_| ws.ensure_ignored()) {
                 eprintln!("uplink: syncing {name}: {e}");
             }
             let units = ws.root().join(UNITS);
@@ -62,6 +67,9 @@ impl Runtime {
                     ));
                 }
             }
+        }
+        for plugin in host.plugins() {
+            plugin.start(&host);
         }
         let every = host.config().tick_every();
         std::thread::spawn(move || {

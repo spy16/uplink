@@ -69,8 +69,8 @@ uplink send <slug> <text…>                # hand another unit's agent somethin
 uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
 uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
 uplink review <PR link|owner/repo#n>      # hand a PR to the reviewer; the app runs it
-uplink slack reply <channel> <thread> <text…>   # answer a [slack · …] message
-uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
+uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin
+uplink slack notify [text…]               # DM the person on Slack
 ```
 
 ## Skills
@@ -80,6 +80,7 @@ uplink sched ls | add <title> <crontab> <command> [--unit <slug>]
 | open or update a PR | `uplink-pr` |
 | act on a `[github · …]` message | `uplink-pr-feedback` |
 | keep a finding | `uplink-note` |
+| act on a `[slack · …]` message, or page the person | `uplink-slack` |
 
 ## Voice
 

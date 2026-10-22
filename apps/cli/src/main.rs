@@ -88,6 +88,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NoteCmd,
     },
+    /// Post to Slack as the bot.
+    Slack {
+        #[command(subcommand)]
+        cmd: SlackCmd,
+    },
     /// What an agent hook reports: agent, asking or you.
     #[command(hide = true)]
     Turn { slug: String, phase: String },
@@ -108,6 +113,27 @@ enum NoteCmd {
     /// A note, or one section of it as `id#heading`.
     Read {
         id: String,
+    },
+}
+
+/// Text comes from the arguments, else stdin, and is Markdown. With
+/// `--blocks` (a JSON array of Block Kit blocks) it is only the notification.
+#[derive(Subcommand)]
+enum SlackCmd {
+    /// Answer a `[slack · …]` message.
+    Reply {
+        channel: String,
+        #[arg(long)]
+        thread: Option<String>,
+        #[arg(long)]
+        blocks: Option<String>,
+        text: Vec<String>,
+    },
+    /// DM the person.
+    Notify {
+        #[arg(long)]
+        blocks: Option<String>,
+        text: Vec<String>,
     },
 }
 
@@ -206,6 +232,7 @@ fn exec(cli: Cli) -> Result<()> {
             println!("{}", c.path.display());
         }
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
+        Cmd::Slack { cmd } => slack(&host, cmd)?,
         Cmd::Turn { slug, phase } => units.report(&slug, &phase)?,
     }
     Ok(())
@@ -292,6 +319,40 @@ fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
         NoteCmd::Read { id } => print!("{}", api::read(host, ws, &id)?),
     }
     Ok(())
+}
+
+fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {
+    match cmd {
+        SlackCmd::Reply {
+            channel,
+            thread,
+            blocks,
+            text,
+        } => uplink_slack::reply(
+            host,
+            &channel,
+            thread.as_deref(),
+            &message(text)?,
+            blocks.as_deref(),
+        ),
+        SlackCmd::Notify { blocks, text } => {
+            uplink_slack::notify(host, &message(text)?, blocks.as_deref())
+        }
+    }
+}
+
+/// The words given, else all of stdin.
+fn message(words: Vec<String>) -> Result<String> {
+    let text = if words.is_empty() {
+        std::io::read_to_string(std::io::stdin())?
+    } else {
+        words.join(" ")
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("nothing to send");
+    }
+    Ok(text.to_string())
 }
 
 fn task(units: &Units, cmd: TaskCmd) -> Result<()> {

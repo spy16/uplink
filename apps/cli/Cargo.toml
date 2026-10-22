@@ -14,6 +14,7 @@ clap = { version = "4", features = ["derive"] }
 uplink-api = { path = "../../crates/api" }
 uplink-notes = { path = "../../plugins/notes", default-features = false }
 uplink-reviews = { path = "../../plugins/reviews", default-features = false }
+uplink-slack = { path = "../../plugins/slack" }
 
 [lints]
 workspace = true

@@ -130,7 +130,7 @@ impl Workspace {
         let ws = Self::open(root)?;
         ws.ensure_ignored()?;
         skills::instruct(&ws.root)?;
-        ws.ensure_skills()?;
+        ws.ensure_skills(&[])?;
         Ok(ws)
     }
 
@@ -360,8 +360,9 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn ensure_skills(&self) -> Result<Vec<PathBuf>> {
-        skills::ensure(&self.root)
+    /// `extra`: the skills the plugins switched on ship, as (name, SKILL.md).
+    pub fn ensure_skills(&self, extra: &[(&str, &str)]) -> Result<Vec<PathBuf>> {
+        skills::ensure(&self.root, extra)
     }
 
     /// The workspace's `CLAUDE.md`, written only if it has none.
