@@ -8,7 +8,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::text::TextView;
-use uplink_api::{TaskView, Turn, UnitView};
+use uplink_api::{TaskView, Turn, UnitPr, UnitView};
 
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
@@ -465,8 +465,13 @@ impl Screen for UnitScreen {
         }
     }
 
+    /// The unit's actions, then its PRs: `pr:` narrows to them.
     fn commands(&self, _: &App) -> Vec<crate::Command> {
-        commands::for_unit(&self.slug)
+        let mut out = commands::for_unit(&self.slug);
+        if let Some(view) = &self.view {
+            out.extend(view.prs.iter().map(pr_command));
+        }
+        out
     }
 }
 
@@ -613,8 +618,24 @@ fn status(view: &UnitView, a: &Appearance) -> Div {
                 .rounded(px(a.frame.radius.chip))
                 .bg(a.base.fill.raised.0)
                 .text_color(a.base.text.secondary.0)
-                .child(pr.clone())
+                .child(pr.label.clone())
         }))
+}
+
+/// Opens the PR on GitHub; says its state at the right.
+fn pr_command(pr: &UnitPr) -> crate::Command {
+    let title = match &pr.title {
+        Some(t) => format!("{} · {t}", pr.label),
+        None => pr.label.clone(),
+    };
+    let url = pr.url.clone();
+    crate::Command::new("PR", title, move |_, cx| {
+        if let Some(url) = &url {
+            cx.open_url(url);
+        }
+    })
+    .icon(IconName::GitPullRequest)
+    .aside(pr.state.clone().unwrap_or_else(|| "unknown".into()))
 }
 
 /// `@who`, yours in the accent.

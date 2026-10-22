@@ -5,8 +5,10 @@ use gpui::{App, Window};
 use gpui_kit::assets::IconName;
 use uplink_api::units::Units;
 
+use uplink_api::core::{time, when};
+
 use super::{board_route, unit_route};
-use crate::{Command, ctx, navigate, prompt, report};
+use crate::{Command, ctx, fmt, navigate, prompt, prompt_previewed, report};
 
 /// Runs `f` on the workspace on show, toasting any error.
 fn with_units(window: &mut Window, cx: &mut App, f: impl FnOnce(&Units) -> anyhow::Result<()>) {
@@ -35,12 +37,26 @@ pub fn new_unit(window: &mut Window, cx: &mut App) {
 }
 
 pub fn defer(slug: String, window: &mut Window, cx: &mut App) {
-    prompt(
+    prompt_previewed(
         format!("Defer {slug}"),
-        "When, then why: 2d after the release · monday · 9am · blank for indefinitely",
+        "When, then why: 2d after the release · monday 9am · not sure",
+        |answer| {
+            let now = time::now_ms();
+            let (when, why) = when::split(answer, now);
+            let back = match when::parse(&when, now) {
+                Ok(Some(at)) => format!("Back {} ({})", fmt::at(at), fmt::ago(at)),
+                Ok(None) => "No date: back when you bring it back".to_string(),
+                Err(e) => return (e, false),
+            };
+            if why.is_empty() {
+                (back, true)
+            } else {
+                (format!("{back} · because {why}"), true)
+            }
+        },
         move |answer, window, cx| {
-            let (when, why) = answer.split_once(' ').unwrap_or((&answer, ""));
-            with_units(window, cx, |u| u.defer(&slug, when, why.trim()));
+            let (when, why) = when::split(&answer, time::now_ms());
+            with_units(window, cx, |u| u.defer(&slug, &when, &why));
         },
         window,
         cx,

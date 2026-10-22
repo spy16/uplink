@@ -1,5 +1,6 @@
 //! ⌘K: the screen's commands first, then every plugin's, filtered as you
-//! type. Enter runs, arrows move, Escape leaves.
+//! type. A leading [`PREFIXES`] character searches one kind of thing instead.
+//! Enter runs, arrows move, Escape leaves.
 
 use gpui::{
     App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Window, actions, div, point,
@@ -20,6 +21,8 @@ const MARGIN: f32 = 48.;
 /// Its height, fixed so it stays put while the list narrows.
 const HEIGHT: f32 = 520.;
 const ITEM_HEIGHT: f32 = 34.;
+/// What a leading character searches: `>` units, `#` deferred, `?` notes.
+const PREFIXES: [char; 3] = ['>', '#', '?'];
 
 pub struct Palette {
     input: Entity<InputState>,
@@ -59,7 +62,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
         );
     }
     let view = cx.new(|cx| {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search or run…"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search or run…   > units   # deferred   ? notes")
+        });
         let sub = cx.subscribe_in(
             &input,
             window,
@@ -87,18 +93,29 @@ pub fn open(window: &mut Window, cx: &mut App) {
 
 impl Palette {
     fn filter(&mut self, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).value().to_lowercase();
-        // Whole-substring matches first, then scattered ones; each in order.
-        let (mut near, far): (Vec<&Command>, Vec<&Command>) = self
-            .all
-            .iter()
-            .filter(|c| matches(&query, &label(c)))
-            .partition(|c| label(c).contains(query.trim()));
-        near.extend(far);
-        self.shown = near.into_iter().cloned().collect();
         let text = self.input.read(cx).value().trim().to_string();
-        if self.shown.is_empty() && !text.is_empty() {
-            let plugins = cx.global::<Plugins>().clone();
+        let plugins = cx.global::<Plugins>().clone();
+        let prefix = text.chars().next().filter(|c| PREFIXES.contains(c));
+        let (pool, query, key): (Vec<Command>, String, fn(&Command) -> String) = match prefix {
+            Some(p) => (
+                plugins
+                    .0
+                    .iter()
+                    .flat_map(|plugin| plugin.search(p, cx))
+                    .collect(),
+                text[p.len_utf8()..].trim().to_lowercase(),
+                |c| c.title.to_lowercase(),
+            ),
+            None => (self.all.clone(), text.to_lowercase(), label),
+        };
+        // Whole-substring matches first, then scattered ones; each in order.
+        let (mut near, far): (Vec<Command>, Vec<Command>) = pool
+            .into_iter()
+            .filter(|c| matches(&query, &key(c)))
+            .partition(|c| key(c).contains(&query));
+        near.extend(far);
+        self.shown = near;
+        if self.shown.is_empty() && prefix.is_none() && !text.is_empty() {
             self.shown = plugins
                 .0
                 .iter()
@@ -175,7 +192,11 @@ impl Render for Palette {
                         .child(div().size(px(8.)).rounded_full().bg(a.lane(lane)))
                         .child(lane.title()),
                 ),
-                (None, None) => None,
+                (None, None) => c.aside.clone().map(|aside| {
+                    a.text(div(), &types.mono_meta)
+                        .text_color(a.base.text.tertiary.0)
+                        .child(aside)
+                }),
             };
             rows.push(
                 div()

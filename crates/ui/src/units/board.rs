@@ -19,6 +19,9 @@ use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
 
 /// Above and below a card's lines.
 const CARD_PADDING_Y: f32 = 12.;
+const DAY_MS: i64 = 86_400_000;
+/// The most characters of a title a section header quotes.
+const SHORT_TITLE: usize = 36;
 /// One pass of the light along a working card's top border.
 const SWEEP: Duration = Duration::from_millis(3000);
 /// How much of the top border the light's tail covers.
@@ -73,11 +76,15 @@ impl BoardScreen {
             .sections
             .into_iter()
             .filter(|s| s.lane != Lane::Pinned)
-            .map(|s| Section {
-                title: s.lane.title().into(),
-                color: Some(lane_color(s.lane, cx)),
-                aside: None,
-                rows: s.rows.into_iter().map(BoardRow).collect(),
+            .map(|s| {
+                let deferred = s.lane == Lane::Deferred;
+                Section {
+                    title: s.lane.title().into(),
+                    color: Some(lane_color(s.lane, cx)),
+                    aside: deferred.then(|| coming_back(&s.rows).into()),
+                    foldable: deferred,
+                    rows: s.rows.into_iter().map(BoardRow).collect(),
+                }
             })
             .collect();
         self.list
@@ -117,6 +124,38 @@ impl BoardScreen {
             }
             None => {}
         }
+    }
+}
+
+/// How many deferred units come back within a day, and which is next.
+fn coming_back(rows: &[ApiRow]) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let soon = rows
+        .iter()
+        .filter(|r| r.since.is_some_and(|t| t - now < DAY_MS))
+        .count();
+    let next = rows
+        .iter()
+        .filter_map(|r| Some((r.since?, r)))
+        .min_by_key(|(t, _)| *t);
+    let mut parts = Vec::new();
+    if soon > 0 {
+        parts.push(format!("{soon} back within a day"));
+    }
+    match next {
+        Some((t, r)) => parts.push(format!("next: {} {}", short(&r.title), fmt::ago(t))),
+        None => parts.push("none dated".to_string()),
+    }
+    parts.join(" · ")
+}
+
+/// A title cut to fit a header.
+fn short(title: &str) -> String {
+    match title.char_indices().nth(SHORT_TITLE) {
+        Some((at, _)) => format!("{}…", title[..at].trim_end()),
+        None => title.to_string(),
     }
 }
 

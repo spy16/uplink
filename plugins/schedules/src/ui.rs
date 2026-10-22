@@ -96,6 +96,7 @@ impl SchedulesScreen {
             title: "Entries".into(),
             color: None,
             aside: None,
+            foldable: false,
             rows,
         }];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));

@@ -6,7 +6,7 @@ use uplink_core::{Actor, Phase, Unit, Workspace, session, time, transcript, when
 
 use crate::{
     Attach, Board, CheckoutView, Event, Host, Kind, Lane, Row, Section, Target, TaskView, Turn,
-    UnitView,
+    UnitPr, UnitView,
 };
 
 /// The core API on one workspace. Every change it makes is announced on the
@@ -75,7 +75,21 @@ impl<'a> Units<'a> {
                     done: t.done,
                 })
                 .collect(),
-            prs: u.prs().iter().map(|p| p.pr.label()).collect(),
+            prs: {
+                let cache = self.ws.prs();
+                u.prs()
+                    .iter()
+                    .map(|p| {
+                        let known = self.ws.pr_key(&p.pr).and_then(|k| cache.prs.get(&k));
+                        UnitPr {
+                            label: p.pr.label(),
+                            url: known.map(|k| k.url.clone()).or_else(|| p.pr.url.clone()),
+                            title: known.map(|k| k.title.clone()),
+                            state: known.map(|k| k.state.clone()),
+                        }
+                    })
+                    .collect()
+            },
             checkouts: self
                 .ws
                 .checkouts(slug)
