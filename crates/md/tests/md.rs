@@ -36,7 +36,9 @@ fn reads_the_whole_unit() {
     assert_eq!(d.front().get("session"), Some("d8eed3fc"));
     assert!(d.front().flag("working"));
     assert_eq!(d.title(), Some("Candle gap on resume"));
-    assert!(d.brief().starts_with("The aggregator keys"));
+    let (above, below) = d.prose();
+    assert!(above.starts_with("The aggregator keys"));
+    assert!(below.starts_with("## PRs") && below.contains("## Notes"));
     assert_eq!(d.tags(), ["feed", "group/market-data"]);
 
     assert_eq!(d.progress(), (1, 4));

@@ -56,6 +56,7 @@ impl<'a> Units<'a> {
         let u = self.ws.unit(slug)?;
         let live = self.ws.live(&u);
         let turn = turn(&u, live);
+        let (above_tasks, below_tasks) = u.prose();
         Ok(UnitView {
             slug: u.slug.clone(),
             title: u.title().to_string(),
@@ -105,15 +106,16 @@ impl<'a> Units<'a> {
                     dirty: c.dirty,
                 })
                 .collect(),
-            brief: u.brief().trim().to_string(),
+            above_tasks,
+            below_tasks,
             activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
             turn,
         })
     }
 
-    /// Opens a unit for `title`; returns the slug it picked.
-    pub fn create(&self, title: &str) -> Result<String> {
-        let u = self.ws.new_unit(title)?;
+    /// Opens a unit for `title`, `brief` under it; returns the slug it picked.
+    pub fn create(&self, title: &str, brief: &str) -> Result<String> {
+        let u = self.ws.new_unit_with(title, brief)?;
         self.changed();
         Ok(u.slug)
     }

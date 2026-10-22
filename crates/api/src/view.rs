@@ -95,8 +95,10 @@ pub struct UnitView {
     pub tasks: Vec<TaskView>,
     pub prs: Vec<UnitPr>,
     pub checkouts: Vec<CheckoutView>,
-    /// The prose between the title and the first section, as Markdown.
-    pub brief: String,
+    /// The README's Markdown above its tasks, title left out.
+    pub above_tasks: String,
+    /// The README's Markdown below its tasks.
+    pub below_tasks: String,
     pub activity: Option<String>,
 }
 

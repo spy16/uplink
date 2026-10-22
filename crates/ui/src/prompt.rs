@@ -1,5 +1,5 @@
-//! A one-line question over the window: new unit, defer, add task. Enter
-//! answers, Escape leaves.
+//! A one-line question over the window, with an optional description under
+//! it: new unit, defer, add task. Enter answers, Escape leaves.
 
 use std::rc::Rc;
 
@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 
 use crate::appearance::{self, Surface};
 use crate::{dismiss, overlay, widgets};
@@ -17,17 +17,21 @@ use crate::{dismiss, overlay, widgets};
 const WIDTH: f32 = 600.;
 /// From the window's top.
 const TOP: f32 = 236.;
+/// The description's height, in lines, as it grows.
+const BODY_ROWS: (usize, usize) = (3, 12);
 
-type Submit = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type Submit = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 /// What the answer so far means, and whether it can be submitted as is.
 type Preview = Rc<dyn Fn(&str) -> (String, bool)>;
 
 pub struct Prompt {
     title: SharedString,
     input: Entity<InputState>,
+    body: Option<Entity<TextareaState>>,
     preview: Option<Preview>,
     said: Option<(SharedString, bool)>,
-    _sub: Subscription,
+    submit: Submit,
+    _subs: Vec<Subscription>,
 }
 
 /// Asks `title`; `submit` gets the answer, trimmed, when it is not empty.
@@ -41,6 +45,28 @@ pub fn prompt(
     open(
         title.into(),
         placeholder.into(),
+        None,
+        None,
+        Rc::new(move |answer, _, window, cx| submit(answer, window, cx)),
+        window,
+        cx,
+    );
+}
+
+/// [`prompt`], with a description under the answer; `submit` gets both, the
+/// description trimmed and possibly empty.
+pub fn prompt_described(
+    title: impl Into<SharedString>,
+    placeholder: impl Into<SharedString>,
+    body_placeholder: impl Into<SharedString>,
+    submit: impl Fn(String, String, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open(
+        title.into(),
+        placeholder.into(),
+        Some(body_placeholder.into()),
         None,
         Rc::new(submit),
         window,
@@ -62,16 +88,33 @@ pub fn prompt_previewed(
     open(
         title.into(),
         placeholder.into(),
+        None,
         Some(preview),
-        Rc::new(submit),
+        Rc::new(move |answer, _, window, cx| submit(answer, window, cx)),
         window,
         cx,
     );
 }
 
+impl Prompt {
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = self.input.read(cx).value().trim().to_string();
+        let body = self
+            .body
+            .as_ref()
+            .map(|b| b.read(cx).value().trim().to_string())
+            .unwrap_or_default();
+        dismiss(window, cx);
+        if !answer.is_empty() {
+            (self.submit)(answer, body, window, cx);
+        }
+    }
+}
+
 fn open(
     title: SharedString,
     placeholder: SharedString,
+    body_placeholder: Option<SharedString>,
     preview: Option<Preview>,
     submit: Submit,
     window: &mut Window,
@@ -79,31 +122,45 @@ fn open(
 ) {
     let view = cx.new(|cx| {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let sub = cx.subscribe_in(
-            &input,
-            window,
-            move |this: &mut Prompt, _, event, window, cx| match event {
-                InputEvent::Change => {
-                    let answer = this.input.read(cx).value().to_string();
-                    this.said = this.preview.as_ref().map(|p| said(p, &answer));
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => {
-                    let answer = this.input.read(cx).value().trim().to_string();
-                    dismiss(window, cx);
-                    if !answer.is_empty() {
-                        submit(answer, window, cx);
+        let body = body_placeholder.map(|p| {
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(p)
+                    .auto_grow(BODY_ROWS.0, BODY_ROWS.1)
+                    .submit_on_enter(true)
+            })
+        });
+        let mut subs =
+            vec![
+                cx.subscribe_in(&input, window, |this: &mut Prompt, _, event, window, cx| {
+                    match event {
+                        InputEvent::Change => {
+                            let answer = this.input.read(cx).value().to_string();
+                            this.said = this.preview.as_ref().map(|p| said(p, &answer));
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { .. } => this.submit(window, cx),
+                        _ => {}
                     }
-                }
-                _ => {}
-            },
-        );
+                }),
+            ];
+        if let Some(body) = &body {
+            subs.push(
+                cx.subscribe_in(body, window, |this: &mut Prompt, _, event, window, cx| {
+                    if let InputEvent::PressEnter { shift: false, .. } = event {
+                        this.submit(window, cx);
+                    }
+                }),
+            );
+        }
         Prompt {
             title,
             input,
+            body,
             said: preview.as_ref().map(|p| said(p, "")),
             preview,
-            _sub: sub,
+            submit,
+            _subs: subs,
         }
     });
     overlay(view.clone().into(), window, cx);
@@ -183,6 +240,19 @@ impl Render for Prompt {
                             }])
                             .child(Input::new(&self.input).appearance(false)),
                     )
+                    .when_some(self.body.as_ref(), |el, body| {
+                        el.child(
+                            div()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .text_size(px(14.))
+                                .rounded(px(a.frame.radius.button))
+                                .bg(a.base.surface.terminal.alpha(0.80))
+                                .border_1()
+                                .border_color(a.frame.panel.border.0)
+                                .child(Textarea::new(body).appearance(false)),
+                        )
+                    })
                     .when_some(self.said.clone(), |el, (text, ok)| {
                         el.child(
                             a.text(div(), &a.base.text_style.meta)
@@ -200,6 +270,10 @@ impl Render for Prompt {
                             .flex()
                             .gap(px(20.))
                             .child(widgets::hint("↵", "Done", cx))
+                            .when(self.body.is_some(), |el| {
+                                el.child(widgets::hint("⇥", "Description", cx))
+                                    .child(widgets::hint("⇧↵", "New line", cx))
+                            })
                             .child(widgets::hint("esc", "Cancel", cx)),
                     ),
             )

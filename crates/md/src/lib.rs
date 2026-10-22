@@ -93,10 +93,27 @@ impl Doc {
         self.parts.title.as_deref()
     }
 
-    /// The prose between the title and the first `##` — problem, fix, blast
-    /// radius. Not a field, so nothing enforces its length but a lint.
-    pub fn brief(&self) -> &str {
-        &self.parts.brief
+    /// Everything below the frontmatter but the title, verbatim, cut around
+    /// the tasks section: what is above it and what is below it.
+    pub fn prose(&self) -> (String, String) {
+        let start = self.parts.front_span.map_or(0, |s| s.end);
+        let end = self.src.len();
+        let (above, below) = match self.parts.tasks_span {
+            Some(t) => ((start, t.start), (t.end, end)),
+            None => ((start, end), (end, end)),
+        };
+        let cut = |(from, to): (usize, usize)| {
+            let mut s = self.src[from..to].to_string();
+            if let Some(t) = self
+                .parts
+                .title_span
+                .filter(|t| t.start >= from && t.end <= to)
+            {
+                s.replace_range(t.start - from..t.end - from, "");
+            }
+            s.trim().to_string()
+        };
+        (cut(above), cut(below))
     }
 
     pub fn tasks(&self) -> &[Task] {

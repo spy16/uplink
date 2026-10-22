@@ -32,7 +32,12 @@ enum Cmd {
     /// A unit: its turn, tasks, PRs and checkouts.
     Show { slug: String },
     /// Open a unit; prints the slug it picked.
-    New { title: Vec<String> },
+    New {
+        title: Vec<String>,
+        /// What it needs to do, under the title.
+        #[arg(short, long, default_value = "")]
+        message: String,
+    },
     /// A unit's tasks.
     Task {
         #[command(subcommand)]
@@ -156,7 +161,9 @@ fn exec(cli: Cli) -> Result<()> {
         Cmd::Init { .. } => unreachable!(),
         Cmd::Ls => ls(&units),
         Cmd::Show { slug } => show(&units, &slug)?,
-        Cmd::New { title } => println!("{}", units.create(&title.join(" "))?),
+        Cmd::New { title, message } => {
+            println!("{}", units.create(&title.join(" "), &message)?)
+        }
         Cmd::Task { cmd } => task(&units, cmd)?,
         Cmd::Defer {
             slug,

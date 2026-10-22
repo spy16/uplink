@@ -414,11 +414,11 @@ impl UnitScreen {
                                 .child(progress),
                         )
                     })
-                    .when(!view.brief.is_empty(), |el| {
+                    .when(!view.above_tasks.is_empty(), |el| {
                         el.child(
                             a.text(div(), &a.base.text_style.prose)
                                 .pt(px(8.))
-                                .child(TextView::markdown("brief-md", view.brief.clone())),
+                                .child(TextView::markdown("above-md", view.above_tasks.clone())),
                         )
                     })
                     .child(
@@ -428,7 +428,14 @@ impl UnitScreen {
                             .child(label.case("Tasks")),
                     )
                     .child(div().flex().flex_col().gap(px(2.)).children(rows))
-                    .child(div().pt(px(6.)).child(widgets::hint("T", "Add task", cx))),
+                    .child(div().pt(px(6.)).child(widgets::hint("T", "Add task", cx)))
+                    .when(!view.below_tasks.is_empty(), |el| {
+                        el.child(
+                            a.text(div(), &a.base.text_style.prose)
+                                .pt(px(18.))
+                                .child(TextView::markdown("below-md", view.below_tasks.clone())),
+                        )
+                    }),
             )
             .into_any_element()
     }

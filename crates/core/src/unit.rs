@@ -163,8 +163,8 @@ impl Unit {
         self.doc.title().unwrap_or(&self.slug)
     }
 
-    pub fn brief(&self) -> &str {
-        self.doc.brief()
+    pub fn prose(&self) -> (String, String) {
+        self.doc.prose()
     }
 
     /// The markdown a reader sees: everything below the frontmatter.
