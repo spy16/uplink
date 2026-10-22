@@ -177,6 +177,7 @@ impl Render for Doc {
                     .pb(px(32.))
                     .flex()
                     .justify_center()
+                    .items_start()
                     .child(
                         a.text(div(), &a.base.text_style.prose)
                             .w_full()
