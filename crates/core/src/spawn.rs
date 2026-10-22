@@ -16,6 +16,14 @@ pub fn command(program: &str, env: &Env) -> Command {
     cmd
 }
 
+/// What [`command`] sets, for a process something else spawns: the app's
+/// terminals.
+pub fn environment(env: &Env) -> Env {
+    let mut all = login_env().clone();
+    all.extend(env.clone());
+    all
+}
+
 /// An app opened from Finder inherits launchd's bare environment: no
 /// Homebrew on `PATH`, no shell profile. A terminal already has the login
 /// environment, so it is read only when there is no `TERM`.
