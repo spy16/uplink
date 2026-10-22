@@ -57,6 +57,9 @@ pub struct Agent {
     /// How this agent is given access to a directory outside its own — the
     /// unit's checkouts. `None` means it cannot be, and is not told.
     pub add_dir_flag: Option<String>,
+    /// How this agent is given instructions on top of its own system prompt.
+    /// `None` means it cannot be, and control runs without them.
+    pub append_prompt_flag: Option<String>,
 }
 
 /// Which workspace a session belongs to: its tmux namespace, and the
@@ -80,6 +83,7 @@ impl Default for Agent {
             resume_flag: Some("--resume".into()),
             session_id_flag: Some("--session-id".into()),
             add_dir_flag: Some("--add-dir".into()),
+            append_prompt_flag: Some("--append-system-prompt".into()),
         }
     }
 }
@@ -158,6 +162,7 @@ pub fn spawn(
         id: unit.session().filter(|s| !s.is_empty()),
         resume,
         settings: settings.as_deref(),
+        instructions: None,
         prompt,
     };
     spawn_at(&launch, agent).map_err(|detail| Error::Session {
@@ -179,6 +184,8 @@ pub struct Launch<'a> {
     pub settings: Option<&'a Path>,
     /// A directory outside `dir` the agent may work in.
     pub extra: Option<&'a Path>,
+    /// Appended to the agent's system prompt.
+    pub instructions: Option<&'a str>,
     pub prompt: Option<&'a str>,
 }
 
@@ -197,6 +204,10 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
     if let (Some(flag), Some(extra)) = (&agent.add_dir_flag, l.extra) {
         argv.push(flag.clone());
         argv.push(extra.display().to_string());
+    }
+    if let (Some(flag), Some(text)) = (&agent.append_prompt_flag, l.instructions) {
+        argv.push(flag.clone());
+        argv.push(text.to_string());
     }
     let flag = if l.resume {
         &agent.resume_flag

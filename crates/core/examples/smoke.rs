@@ -21,6 +21,7 @@ fn main() {
         resume_flag: None,
         session_id_flag: None,
         add_dir_flag: None,
+        append_prompt_flag: None,
     };
     say(
         "spawned",
@@ -58,6 +59,7 @@ fn main() {
         resume_flag: None,
         session_id_flag: None,
         add_dir_flag: None,
+        append_prompt_flag: None,
     };
     session::spawn(ws.root(), ws.space(), &h, &hooked, false, None).unwrap();
     let settings = session::settings_path(ws.root(), &h.slug);
@@ -79,6 +81,7 @@ fn main() {
         resume_flag: None,
         session_id_flag: None,
         add_dir_flag: None,
+        append_prompt_flag: None,
     };
     say(
         "instant exit is caught",
@@ -99,6 +102,7 @@ fn main() {
         resume_flag: None,
         session_id_flag: None,
         add_dir_flag: None,
+        append_prompt_flag: None,
     };
     let wd = Workspace::open(ws.root()).unwrap().with_agent(echo);
     wd.start(&d.slug, None).unwrap();

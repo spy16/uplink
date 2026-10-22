@@ -29,13 +29,15 @@ A PR with a record is not handed over again.
 
 ## A round
 
-`review::run` starts the agent in print mode in the workspace root, so the
-`uplink-review` skill and `review.md` (your standing instructions) apply:
+`review::run` starts the agent in print mode in the workspace root. Its
+instructions are the app's fixed contract (publish nothing; a draft GitHub
+accepts) followed by `review.md`, which holds everything else and is yours to
+edit:
 
 ```sh
 claude -p --output-format stream-json --verbose --no-session-persistence --json-schema <draft schema> \
-  --permission-prompts none --max-budget-usd <budget> --allowedTools <read-only gh, Read, Grep, Glob> \
-  [--model <model>] -- "<prompt>"
+  --permission-prompts none --max-budget-usd <budget> --append-system-prompt <contract + review.md> \
+  --allowedTools <read-only gh, Read, Grep, Glob> [--model <model>] -- "<prompt>"
 ```
 
 Each tool call in the stream becomes a step, kept in memory while the run

@@ -170,7 +170,7 @@ None of it is interactive. Answering, steering, stopping — all of it is keys i
 
 **The agent is configuration.** `[agent] command = "claude"` with its flags, as `uplink-core`'s `Agent`; a second CLI is a config block, and a unit can name one in its frontmatter when created.
 
-**Control** is the same kind of session in the workspace root, with the `uplink-triage` skill, always up.
+**Control** is the same kind of session in the workspace root, with `control.md` as its instructions, always up.
 
 ### Reviews — the PR loop
 
