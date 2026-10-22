@@ -628,11 +628,16 @@ fn pr_command(pr: &UnitPr) -> crate::Command {
         Some(t) => format!("{} · {t}", pr.label),
         None => pr.label.clone(),
     };
-    let url = pr.url.clone();
-    crate::Command::new("PR", title, move |_, cx| {
-        if let Some(url) = &url {
-            cx.open_url(url);
-        }
+    let (url, label) = (pr.url.clone(), pr.label.clone());
+    crate::Command::new("PR", title, move |window, cx| match &url {
+        Some(url) => cx.open_url(url),
+        None => crate::report(
+            Err(anyhow::anyhow!(
+                "no link for {label}: name its owner (owner/repo#n), or set [github] org"
+            )),
+            window,
+            cx,
+        ),
     })
     .icon(IconName::GitPullRequest)
     .aside(pr.state.clone().unwrap_or_else(|| "unknown".into()))
