@@ -1,5 +1,7 @@
 //! What the terminal writes to the pty for a key, a paste, or a wheel notch.
 
+use std::path::PathBuf;
+
 use gpui::Keystroke;
 
 /// The bytes for `keystroke`, or `None` when it is not the terminal's: every
@@ -32,6 +34,9 @@ pub fn encode(keystroke: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     };
 
     let named = match keystroke.key.as_str() {
+        // What Terminal.app sends for ⌥← and ⌥→: readline's word motions.
+        "left" if param == 3 => Some(b"\x1bb".to_vec()),
+        "right" if param == 3 => Some(b"\x1bf".to_vec()),
         "up" => Some(cursor(b'A')),
         "down" => Some(cursor(b'B')),
         "right" => Some(cursor(b'C')),
@@ -99,6 +104,28 @@ pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
     } else {
         text.into_bytes()
     }
+}
+
+/// Paths as a shell reads them, each with a space after, the way a terminal
+/// types a dropped file.
+pub fn paths(paths: &[PathBuf]) -> String {
+    let mut out = String::new();
+    for path in paths {
+        for c in path.to_string_lossy().chars() {
+            if !(c.is_alphanumeric() || "/._-+,:@%=~".contains(c)) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push(' ');
+    }
+    out
+}
+
+/// One arrow key up or down, as DECCKM (`app_cursor`) has it.
+pub fn arrow(up: bool, app_cursor: bool) -> Vec<u8> {
+    let end = if up { b'A' } else { b'B' };
+    vec![0x1b, if app_cursor { b'O' } else { b'[' }, end]
 }
 
 /// A mouse-wheel notch reported at a 0-based cell, as SGR (`ESC [ <`) or the
