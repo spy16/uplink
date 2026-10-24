@@ -117,9 +117,17 @@ impl Element for TerminalElement {
             };
             let content = terminal.term.renderable_content();
             let offset = content.display_offset as i32;
+            let selection = content.selection;
             for indexed in content.display_iter {
                 let row = (indexed.point.line.0 + offset) as usize;
-                frame.cell(row, indexed.point.column.0, indexed.cell, content.colors);
+                let selected = selection.is_some_and(|s| s.contains(indexed.point));
+                frame.cell(
+                    row,
+                    indexed.point.column.0,
+                    indexed.cell,
+                    selected,
+                    content.colors,
+                );
             }
             frame.flush();
             let cursor = content.cursor;
@@ -192,13 +200,15 @@ impl FrameBuilder<'_> {
         row: usize,
         col: usize,
         cell: &alacritty_terminal::term::cell::Cell,
+        selected: bool,
         colors: &alacritty_terminal::term::color::Colors,
     ) {
         let flags = cell.flags;
         if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
             return;
         }
-        let (fg, bg) = if flags.contains(Flags::INVERSE) {
+        // A selected cell is drawn inverted, as in xterm.
+        let (fg, bg) = if flags.contains(Flags::INVERSE) != selected {
             (cell.bg, cell.fg)
         } else {
             (cell.fg, cell.bg)

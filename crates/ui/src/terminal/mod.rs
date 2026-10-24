@@ -12,16 +12,18 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc;
 
-use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb};
 use anyhow::Result;
 use gpui::{
-    App, Context, Entity, FocusHandle, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    NoAction, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size, Task, TouchPhase, Window, div,
-    point, prelude::*, px, size,
+    App, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, Pixels, Point, Rgba,
+    ScrollDelta, ScrollWheelEvent, Size, Task, TouchPhase, Window, div, point, prelude::*, px,
+    size,
 };
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -157,21 +159,62 @@ impl Terminal {
     fn feed(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         self.parser.advance(&mut self.term, bytes);
         while let Ok(event) = self.events.try_recv() {
-            if let Event::PtyWrite(reply) = event {
-                self.write(reply.as_bytes());
-            }
+            let reply = match event {
+                Event::PtyWrite(reply) => reply,
+                Event::ColorRequest(index, format) => format(self.color(index, cx)),
+                Event::TextAreaSizeRequest(format) => format(WindowSize {
+                    num_lines: self.term.screen_lines() as u16,
+                    num_cols: self.term.columns() as u16,
+                    cell_width: (self.cell.width / px(1.)) as u16,
+                    cell_height: (self.cell.height / px(1.)) as u16,
+                }),
+                Event::ClipboardStore(_, text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    continue;
+                }
+                _ => continue,
+            };
+            let _ = self.writer.write_all(reply.as_bytes());
         }
         cx.notify();
     }
 
-    /// Input goes to the live screen, so the view leaves the scrollback.
+    /// Input goes to the live screen, so the view leaves the scrollback and
+    /// the selection.
     fn write(&mut self, bytes: &[u8]) {
         self.term.scroll_display(Scroll::Bottom);
+        self.term.selection = None;
         let _ = self.writer.write_all(bytes);
+    }
+
+    /// What an OSC 4/10/11/12 query asks for: a palette slot, or the
+    /// foreground (256), background (257) or cursor (258).
+    fn color(&self, index: usize, cx: &App) -> Rgb {
+        let color = match index {
+            0..=255 => Color::Indexed(index as u8),
+            257 => Color::Named(NamedColor::Background),
+            258 => Color::Named(NamedColor::Cursor),
+            _ => Color::Named(NamedColor::Foreground),
+        };
+        let c = Rgba::from(cx.global::<Palette>().resolve(color, self.term.colors()));
+        let byte = |v: f32| (v * 255.).round() as u8;
+        Rgb {
+            r: byte(c.r),
+            g: byte(c.g),
+            b: byte(c.b),
+        }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if keystroke.modifiers.platform
+            && keystroke.key == "c"
+            && let Some(text) = self.term.selection_to_string()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.stop_propagation();
+            return;
+        }
         if keystroke.modifiers.platform && keystroke.key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
@@ -187,7 +230,9 @@ impl Terminal {
         }
     }
 
-    /// Focuses the terminal; ⌘-click opens the link under the pointer.
+    /// Focuses the terminal. ⌘-click opens the link under the pointer; any
+    /// other click starts a selection: a word on a double click, a line on a
+    /// triple, a block with ⌥. ⇧-click extends the selection there is.
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -195,11 +240,80 @@ impl Terminal {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
-        if event.modifiers.platform
-            && let Some(url) = self.link_at(event.position)
-        {
-            cx.open_url(&url);
+        let m = event.modifiers;
+        if m.platform {
+            if let Some(url) = self.link_at(event.position) {
+                cx.open_url(&url);
+            }
+            return;
         }
+        let (point, side) = self.grid_point(event.position);
+        match &mut self.term.selection {
+            Some(selection) if m.shift => selection.update(point, side),
+            selection => {
+                let ty = match event.click_count {
+                    2 => SelectionType::Semantic,
+                    3.. => SelectionType::Lines,
+                    _ if m.alt => SelectionType::Block,
+                    _ => SelectionType::Simple,
+                };
+                *selection = Some(Selection::new(ty, point, side));
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let (point, side) = self.grid_point(event.position);
+        if let Some(selection) = &mut self.term.selection {
+            selection.update(point, side);
+            cx.notify();
+        }
+    }
+
+    /// A click that selected nothing clears the selection.
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .term
+            .selection
+            .as_ref()
+            .is_some_and(Selection::is_empty)
+        {
+            self.term.selection = None;
+            cx.notify();
+        }
+    }
+
+    /// A dropped file is typed as its path, escaped for a shell.
+    fn on_drop(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        let bracketed = self.term.mode().contains(TermMode::BRACKETED_PASTE);
+        self.write(&keys::paste(&keys::paths(paths.paths()), bracketed));
+    }
+
+    /// The screen cell under `position`, clamped to the grid, as column and
+    /// row.
+    fn cell_at(&self, position: Point<Pixels>) -> (usize, usize) {
+        let at = position - self.origin;
+        let col = ((at.x / self.cell.width).max(0.) as usize).min(self.term.columns() - 1);
+        let row = ((at.y / self.cell.height).max(0.) as usize).min(self.term.screen_lines() - 1);
+        (col, row)
+    }
+
+    /// The grid cell under `position`, and which half of it.
+    fn grid_point(&self, position: Point<Pixels>) -> (GridPoint, Side) {
+        let (col, row) = self.cell_at(position);
+        let x = (position.x - self.origin.x) / self.cell.width;
+        let side = if x - col as f32 > 0.5 {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        let line = Line(row as i32 - self.term.grid().display_offset() as i32);
+        (GridPoint::new(line, Column(col)), side)
     }
 
     /// The program's own hyperlink at `position`, else a URL in that line.
@@ -245,13 +359,20 @@ impl Terminal {
             return;
         }
         if !mode.intersects(TermMode::MOUSE_MODE) {
-            self.term.scroll_display(Scroll::Delta(notches as i32));
-            cx.notify();
+            // A full-screen program without the mouse (less, man) has no
+            // scrollback; the wheel moves it by arrow keys, as in xterm.
+            if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+                let arrow = keys::arrow(notches > 0., mode.contains(TermMode::APP_CURSOR));
+                for _ in 0..notches.abs() as usize {
+                    self.write(&arrow);
+                }
+            } else {
+                self.term.scroll_display(Scroll::Delta(notches as i32));
+                cx.notify();
+            }
             return;
         }
-        let at = event.position - self.origin;
-        let col = ((at.x / self.cell.width).max(0.) as usize).min(self.term.columns() - 1);
-        let row = ((at.y / self.cell.height).max(0.) as usize).min(self.term.screen_lines() - 1);
+        let (col, row) = self.cell_at(event.position);
         let report = keys::wheel(notches > 0., col, row, mode.contains(TermMode::SGR_MOUSE));
         for _ in 0..notches.abs() as usize {
             self.write(&report);
@@ -300,7 +421,11 @@ impl Render for Terminal {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_drop(cx.listener(Self::on_drop))
             .map(|el| {
                 if self.exited {
                     el.flex()
