@@ -496,6 +496,19 @@ impl Workspace {
     /// Back onto the board, carrying the time it was away into the counter.
     pub fn surface(&self, slug: &str) -> Result<Unit> {
         let u = self.unit(slug)?;
+        let resume = u.doc.front().flag(unit::RESUME);
+        let because = u.because().unwrap_or_default().to_string();
+        let u = self.undefer(u)?;
+        // An agent the deferral stopped comes back — resumed, and prompted, so
+        // it is working again rather than idle at its prompt.
+        if resume {
+            self.start(slug, Some(&back_prompt(&because)))?;
+        }
+        Ok(u)
+    }
+
+    /// Opens a deferred unit, carrying the time it was away into the counter.
+    fn undefer(&self, u: Unit) -> Result<Unit> {
         let (_, away) = u.defers();
         let since: i64 = u
             .doc
@@ -504,22 +517,14 @@ impl Workspace {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         let total = away + (time::now_ms() - since).max(0) * i64::from(since > 0);
-        let resume = u.doc.front().flag(unit::RESUME);
-        let because = u.because().unwrap_or_default().to_string();
-        let u = self.update(slug, move |d| {
+        self.update(&u.slug, move |d| {
             d.set_front(unit::STATE, State::Open.as_str());
             d.set_front(unit::DEFERRED_MS, total.to_string());
             d.remove_front(unit::UNTIL);
             d.remove_front(unit::BECAUSE);
             d.remove_front(unit::DEFERRED_AT);
             d.remove_front(unit::RESUME);
-        })?;
-        // An agent the deferral stopped comes back — resumed, and prompted, so
-        // it is working again rather than idle at its prompt.
-        if resume {
-            self.start(slug, Some(&back_prompt(&because)))?;
-        }
-        Ok(u)
+        })
     }
 
     /// Closes a unit: stops its agent and moves its folder, whole, to
@@ -581,7 +586,15 @@ impl Workspace {
     /// Hooks fire on every tool call, so a phase the file already says is not
     /// written again — the watcher would reload the board for nothing.
     pub fn turn(&self, slug: &str, phase: Phase) -> Result<Unit> {
-        let u = self.unit(slug)?;
+        let mut u = self.unit(slug)?;
+        // Someone talking to a deferred unit's agent ends the deferral. An agent
+        // that deferred its own unit is gone by its next hook.
+        if phase == Phase::Agent
+            && u.state() == State::Deferred
+            && session::alive(&self.space, slug)
+        {
+            u = self.undefer(u)?;
+        }
         let front = u.doc.front();
         let now = WORKING_KEYS.map(|k| front.flag(k));
         let want = [phase == Phase::Agent, phase == Phase::Asking, false];
@@ -793,6 +806,10 @@ impl Workspace {
     /// deferral, carries on rather than beginning again.
     pub fn start(&self, slug: &str, prompt: Option<&str>) -> Result<bool> {
         let mut u = self.unit(slug)?;
+        // An agent at work on a unit ends its deferral.
+        if u.state() == State::Deferred {
+            u = self.undefer(u)?;
+        }
         if session::alive(&self.space, slug) {
             if let Some(prompt) = prompt {
                 session::send(&self.space, slug, prompt)?;
