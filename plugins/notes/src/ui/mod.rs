@@ -1,9 +1,11 @@
 mod doc;
 
+use async_channel::Sender;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding,
-    SharedString, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
+    SharedString, Subscription, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
 };
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
@@ -15,7 +17,18 @@ use uplink_ui::{
 use crate::api::{self, ID, NoteView};
 use doc::{Doc, Save};
 
-actions!(notes, [Edit, Leave, TogglePreview, NewNote, OpenExternal]);
+actions!(
+    notes,
+    [
+        Edit,
+        Leave,
+        TogglePreview,
+        NewNote,
+        OpenExternal,
+        FocusFilter,
+        ClearFilter
+    ]
+);
 
 const LIST_WIDTH: f32 = 276.;
 
@@ -81,6 +94,8 @@ impl UiPlugin for NotesUi {
             KeyBinding::new("enter", Edit, list),
             KeyBinding::new("n", NewNote, list),
             KeyBinding::new("o", OpenExternal, list),
+            KeyBinding::new("/", FocusFilter, list),
+            KeyBinding::new("escape", ClearFilter, Some("NotesFilter > Input")),
             KeyBinding::new("cmd-e", TogglePreview, Some("Notes")),
             KeyBinding::new("cmd-s", Save, Some("NoteEditor")),
             KeyBinding::new("escape", Leave, Some("NoteEditor > Input")),
@@ -93,10 +108,16 @@ struct NotesScreen {
     list: Entity<List<Item>>,
     notes: Vec<NoteView>,
     doc: Option<Entity<Doc>>,
+    filter: Entity<InputState>,
+    /// Links followed in the open note, to open here.
+    follow: Sender<String>,
     _events: Task<()>,
+    _follow: Task<()>,
+    _filter: Subscription,
 }
 
-struct Item(NoteView);
+/// A note in the list, with its folder said when the list is not the tree.
+struct Item(NoteView, bool);
 
 impl NotesScreen {
     /// Opens on `note`, in its editor, when it names one.
@@ -111,12 +132,41 @@ impl NotesScreen {
                 this.reload(window, cx);
             }
         });
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter by title, folder or text   /")
+        });
+        let filter_sub = cx.subscribe_in(
+            &filter,
+            window,
+            |this: &mut Self, _, event, window, cx| match event {
+                InputEvent::Change => this.relist(cx),
+                InputEvent::PressEnter { .. } => {
+                    window.focus(&this.list.read(cx).focus_handle(), cx)
+                }
+                _ => {}
+            },
+        );
+        let (follow, links) = async_channel::unbounded::<String>();
+        let follow_task = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(id) = links.recv().await {
+                let open = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    this.list.update(cx, |l, cx| l.select_id(id, cx))
+                };
+                if this.update_in(cx, open).is_err() {
+                    return;
+                }
+            }
+        });
         let mut screen = Self {
             this: cx.entity().downgrade(),
             list,
             notes: Vec::new(),
             doc: None,
+            filter,
+            follow,
             _events: events,
+            _follow: follow_task,
+            _filter: filter_sub,
         };
         if !note.is_empty() {
             screen.list.update(cx, |l, cx| l.select_id(note, cx));
@@ -136,22 +186,36 @@ impl NotesScreen {
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
         self.notes = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
-        let sections = vec![Section {
-            title: "Notes".into(),
-            color: None,
-            aside: None,
-            foldable: false,
-            rows: self.notes.iter().cloned().map(Item).collect(),
-        }];
-        self.list.update(cx, |l, cx| l.set_sections(sections, cx));
+        self.relist(cx);
         if let Some(doc) = &self.doc {
             if self.notes.iter().any(|n| n.id == doc.read(cx).id) {
-                doc.update(cx, |d, cx| d.changed_on_disk(window, cx));
+                doc.update(cx, |d, cx| {
+                    d.changed_on_disk(window, cx);
+                    d.refresh_backlinks(cx);
+                });
             } else {
                 self.doc = None;
             }
         }
         self.show_selected(window, cx);
+    }
+
+    /// The tree, or what the filter matches.
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        let query = self.filter.read(cx).value().to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let sections = if terms.is_empty() {
+            tree(&self.notes)
+        } else {
+            matches(&self.notes, &terms)
+        };
+        self.list.update(cx, |l, cx| l.set_sections(sections, cx));
+    }
+
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |f, cx| f.set_value("", window, cx));
+        self.relist(cx);
+        window.focus(&self.list.read(cx).focus_handle(), cx);
     }
 
     fn selected(&self, cx: &App) -> Option<NoteView> {
@@ -166,7 +230,14 @@ impl NotesScreen {
         if self.doc.as_ref().is_some_and(|d| d.read(cx).id == note.id) {
             return;
         }
-        self.doc = Some(cx.new(|cx| Doc::open(note.id, window, cx)));
+        let preview = self.doc.as_ref().is_some_and(|d| d.read(cx).preview);
+        let dir = note.path.parent().map(Into::into).unwrap_or_default();
+        let follow = self.follow.clone();
+        self.doc = Some(cx.new(|cx| {
+            let mut doc = Doc::open(note.id, dir, follow, window, cx);
+            doc.preview = preview;
+            doc
+        }));
         cx.notify();
     }
 
@@ -272,6 +343,7 @@ impl Screen for NotesScreen {
     fn hints(&self) -> Vec<Hint> {
         vec![
             Hint::new("J K", "Move"),
+            Hint::new("/", "Filter"),
             Hint::new("↵", "Edit"),
             Hint::new("ESC", "Back to list"),
             Hint::new("⌘E", "Preview"),
@@ -421,6 +493,12 @@ impl Render for NotesScreen {
                 cx.listener(|this, _: &TogglePreview, window, cx| this.toggle_preview(window, cx)),
             )
             .on_action(cx.listener(|_, _: &NewNote, window, cx| new_note(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusFilter, window, cx| {
+                this.filter.update(cx, |f, cx| f.focus(window, cx))
+            }))
+            .on_action(
+                cx.listener(|this, _: &ClearFilter, window, cx| this.clear_filter(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenExternal, _, cx| {
                 if let Some(note) = this.selected(cx) {
                     cx.open_url(&format!("file://{}", note.path.display()));
@@ -431,8 +509,21 @@ impl Render for NotesScreen {
                     .w(px(LIST_WIDTH))
                     .flex_shrink_0()
                     .h_full()
-                    .pt(px(2.))
-                    .child(self.list.clone()),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div().key_context("NotesFilter").p(px(8.)).child(
+                            div()
+                                .h(px(30.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(a.frame.radius.chip))
+                                .bg(a.base.surface.terminal.alpha(0.5))
+                                .child(Input::new(&self.filter).appearance(false)),
+                        ),
+                    )
+                    .child(div().flex_1().min_h_0().child(self.list.clone())),
             )
             .child(
                 widgets::panel(Surface::Reading, cx)
@@ -495,7 +586,7 @@ impl Row for Item {
                             .truncate()
                             .child(note.title.clone()),
                     )
-                    .when(!note.folder.is_empty(), |el| {
+                    .when(self.1 && !note.folder.is_empty(), |el| {
                         el.child(
                             div()
                                 .text_size(px(12.))
@@ -507,6 +598,54 @@ impl Row for Item {
             )
             .into_any_element()
     }
+}
+
+/// Notes at the top of `notes/` first, then a folded section per folder.
+/// `notes` comes sorted by folder.
+fn tree(notes: &[NoteView]) -> Vec<Section<Item>> {
+    let mut sections: Vec<Section<Item>> = Vec::new();
+    for n in notes {
+        let title = if n.folder.is_empty() {
+            "Notes"
+        } else {
+            &n.folder
+        };
+        match sections.last_mut() {
+            Some(s) if s.title == title => s.rows.push(Item(n.clone(), false)),
+            _ => sections.push(Section {
+                title: title.to_string().into(),
+                color: None,
+                aside: None,
+                foldable: !n.folder.is_empty(),
+                rows: vec![Item(n.clone(), false)],
+            }),
+        }
+    }
+    sections
+}
+
+/// Notes holding every term: those that name it in title or folder first,
+/// then those that only mention it.
+fn matches(notes: &[NoteView], terms: &[&str]) -> Vec<Section<Item>> {
+    let has = |hay: String| {
+        let hay = hay.to_lowercase();
+        terms.iter().all(|t| hay.contains(t))
+    };
+    let (named, mentioned): (Vec<&NoteView>, Vec<&NoteView>) = notes
+        .iter()
+        .filter(|n| has(format!("{} {} {}", n.title, n.folder, n.text)))
+        .partition(|n| has(format!("{} {}", n.title, n.folder)));
+    vec![Section {
+        title: "Matches".into(),
+        color: None,
+        aside: None,
+        foldable: false,
+        rows: named
+            .into_iter()
+            .chain(mentioned)
+            .map(|n| Item(n.clone(), true))
+            .collect(),
+    }]
 }
 
 fn new_note(window: &mut Window, cx: &mut App) {

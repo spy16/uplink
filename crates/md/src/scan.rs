@@ -271,7 +271,7 @@ fn pr_entry(line: &str, off: usize) -> Option<PrEntry> {
 }
 
 /// `[text](target)` occurrences with their spans.
-fn links(text: &str, off: usize) -> Vec<(String, String, Span)> {
+pub(crate) fn links(text: &str, off: usize) -> Vec<(String, String, Span)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

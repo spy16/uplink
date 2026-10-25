@@ -50,6 +50,9 @@ pub struct List<R: Row> {
     cards: bool,
     /// Foldable sections clicked open, by title.
     unfolded: HashSet<SharedString>,
+    /// Set by [`Self::select_id`]: the selected row's section opens once the
+    /// row is listed.
+    open_selected: bool,
     focus_handle: FocusHandle,
 }
 
@@ -63,6 +66,7 @@ impl<R: Row> List<R> {
             plain: false,
             cards: false,
             unfolded: HashSet::new(),
+            open_selected: false,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -88,6 +92,8 @@ impl<R: Row> List<R> {
     /// Select the row with `id`, now or once it is listed.
     pub fn select_id(&mut self, id: R::Id, cx: &mut Context<Self>) {
         self.selected = Some(id);
+        self.open_selected = true;
+        self.unfold_selected();
         self.reveal.set(true);
         cx.notify();
     }
@@ -97,6 +103,7 @@ impl<R: Row> List<R> {
     pub fn set_sections(&mut self, sections: Vec<Section<R>>, cx: &mut Context<Self>) {
         let before = self.position();
         self.sections = sections;
+        self.unfold_selected();
         if self.position().is_some_and(|at| Some(at) != before) {
             self.reveal.set(true);
         }
@@ -110,6 +117,20 @@ impl<R: Row> List<R> {
             .filter(|s| !self.folded(s))
             .flat_map(|s| s.rows.iter().map(Row::id))
             .collect()
+    }
+
+    fn unfold_selected(&mut self) {
+        let Some(id) = self.selected.as_ref().filter(|_| self.open_selected) else {
+            return;
+        };
+        if let Some(s) = self
+            .sections
+            .iter()
+            .find(|s| s.rows.iter().any(|r| &r.id() == id))
+        {
+            self.unfolded.insert(s.title.clone());
+            self.open_selected = false;
+        }
     }
 
     fn folded(&self, section: &Section<R>) -> bool {

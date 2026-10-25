@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = "1"
+async-channel = { version = "2", optional = true }
 gpui = { workspace = true, optional = true }
 gpui-kit = { workspace = true, optional = true }
 uplink-api = { path = "../../crates/api" }
@@ -14,7 +15,7 @@ uplink-ui = { path = "../../crates/ui", optional = true }
 [features]
 default = ["ui"]
 # The plugin's screens; without it the crate is its backend alone, for the CLI.
-ui = ["dep:gpui", "dep:gpui-kit", "dep:uplink-ui"]
+ui = ["dep:async-channel", "dep:gpui", "dep:gpui-kit", "dep:uplink-ui"]
 
 [lints]
 workspace = true

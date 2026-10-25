@@ -59,8 +59,9 @@ pub struct PrEntry {
     pub line: Span,
 }
 
-/// A link under `## Notes`. The target is a path; uplink repairs it by filename
-/// stem when a note moves, so nothing here has to be an id.
+/// A `[text](target)` link. Under `## Notes` the target is a path; uplink
+/// repairs it by filename stem when a note moves, so nothing here has to be
+/// an id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteLink {
     pub text: String,
