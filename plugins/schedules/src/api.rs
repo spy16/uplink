@@ -1,4 +1,5 @@
 use anyhow::Result;
+use uplink_api::core::schedule::Schedule;
 use uplink_api::core::{Workspace, time};
 use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
@@ -63,6 +64,31 @@ pub fn list(host: &Host, ws: &str) -> Result<Vec<ScheduleView>> {
 
 pub fn set_enabled(host: &Host, ws: &str, key: &str, on: bool) -> Result<()> {
     host.core(ws)?.set_enabled(key, on)?;
+    Ok(())
+}
+
+/// Adds an entry running `command`, scoped to `unit` when given; its key.
+pub fn add(
+    host: &Host,
+    ws: &str,
+    title: &str,
+    when: &str,
+    command: &str,
+    unit: Option<&str>,
+) -> Result<String> {
+    let entry = host.core(ws)?.add_schedule(Schedule {
+        title: title.trim().to_string(),
+        crontab: when.trim().to_string(),
+        command: command.to_string(),
+        enabled: true,
+        unit: unit.map(str::to_string),
+        fired_at: None,
+    })?;
+    Ok(entry.key())
+}
+
+pub fn remove(host: &Host, ws: &str, key: &str) -> Result<()> {
+    host.core(ws)?.remove_schedule(key)?;
     Ok(())
 }
 

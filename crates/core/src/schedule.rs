@@ -15,8 +15,8 @@
 //! whatever its command does.
 //!
 //! **No daemon.** [`Workspace::tick`](crate::Workspace::tick) is one pass that
-//! exits; the app calls it on a timer while open, and `uplink sched tick` runs it
-//! by hand.
+//! exits; the app calls it on a timer while open. `uplink sched` lists, adds,
+//! removes and runs entries.
 //!
 //! Run state churns and is per-machine, so it lives beside the file in
 //! `.uplink/schedules.state.json`, which the workspace gitignores. `fired_at` is
