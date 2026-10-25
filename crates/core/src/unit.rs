@@ -21,7 +21,7 @@ pub const ASKING: &str = "asking";
 /// Set from a session's spawn until its first hook: its prompt may not be up.
 pub const STARTING: &str = "starting";
 pub const SESSION: &str = "session";
-/// Set when a deferral stopped a running agent, so surfacing brings it back.
+/// Left by builds that restarted an agent on surfacing; surfacing drops it.
 pub const RESUME: &str = "resume";
 pub const UNTIL: &str = "until";
 pub const BECAUSE: &str = "because";
