@@ -474,14 +474,10 @@ impl Workspace {
         let now = time::now_ms();
         // A deferral means not now, and a running agent contradicts it — so it
         // stops, and its conversation id stays in the file to resume from.
-        let running = session::alive(&self.space, slug);
-        if running {
+        if session::alive(&self.space, slug) {
             session::kill(&self.space, slug)?;
         }
         self.update(slug, move |d| {
-            if running {
-                d.set_front(unit::RESUME, "true");
-            }
             d.set_front(unit::STATE, State::Deferred.as_str());
             d.set_front(unit::BECAUSE, because);
             d.set_front(unit::DEFERS, (defers + 1).to_string());
@@ -493,18 +489,10 @@ impl Workspace {
         })
     }
 
-    /// Back onto the board, carrying the time it was away into the counter.
+    /// Back onto the board, on you: its agent stays stopped until you start
+    /// it or talk to it.
     pub fn surface(&self, slug: &str) -> Result<Unit> {
-        let u = self.unit(slug)?;
-        let resume = u.doc.front().flag(unit::RESUME);
-        let because = u.because().unwrap_or_default().to_string();
-        let u = self.undefer(u)?;
-        // An agent the deferral stopped comes back — resumed, and prompted, so
-        // it is working again rather than idle at its prompt.
-        if resume {
-            self.start(slug, Some(&back_prompt(&because)))?;
-        }
-        Ok(u)
+        self.undefer(self.unit(slug)?)
     }
 
     /// Opens a deferred unit, carrying the time it was away into the counter.
@@ -1137,17 +1125,6 @@ pub fn is_workspace(root: &Path) -> bool {
 // ===== private =====
 
 /// Enough of a command's output to see what happened, from the end.
-/// What a resumed agent is told. It knows the unit already; it needs to know
-/// time has passed, and why it was put down.
-fn back_prompt(because: &str) -> String {
-    match because.trim() {
-        "" => "Back from a deferral. Pick up where you left off.".to_string(),
-        why => format!(
-            "Back from a deferral (it was put down because: {why}). Pick up where you left off."
-        ),
-    }
-}
-
 fn clone_repo(full: &str, into: &Path, env: &crate::spawn::Env) -> Result<()> {
     let out = crate::spawn::command("gh", env)
         .args(["repo", "clone", full])

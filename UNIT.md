@@ -105,7 +105,7 @@ The slug is the folder name and nothing else — it is not repeated in the file.
 | State | Means | Data that hangs off it |
 | --- | --- | --- |
 | `open` | in play; appears in the queue | — |
-| `deferred` | *you* chose not to do this now | `until`, `because`, `defers`, `deferred_ms`, `resume` |
+| `deferred` | *you* chose not to do this now | `until`, `because`, `defers`, `deferred_ms` |
 | `closed` | done with, working files deleted | `conclusion` |
 
 **Why exactly three.** Everything people usually add as a state is either data on one of these or derived:
@@ -118,7 +118,7 @@ The slug is the folder name and nothing else — it is not repeated in the file.
 
 **Deferral is the only state you set by hand**, because it is the only one that means something nobody else can know: *I chose not to do this now.* `because` is required — a deferral with no reason is the thing you will not understand in a week. `until` absent means indefinite.
 
-**A deferred unit has no running agent.** Deferring stops its session and marks it `resume: true`; the conversation's id stays in `session`. When the deferral ends — its `until` passes or you surface it — the agent is resumed on that same conversation and told it is back and why it was put down, so it returns to *working* rather than to an idle prompt. A unit past its `until` is on the board the moment it is due; the tick only tidies the file and does the resume.
+**A deferred unit has no running agent.** Deferring stops its session; the conversation's id stays in `session`. When the deferral ends — its `until` passes or you surface it — the unit is back on the board and on you, its agent still stopped. Starting the agent, or talking to it, resumes that same conversation; doing either while the unit is deferred also ends the deferral. A unit past its `until` is on the board the moment it is due; the tick only tidies the file.
 
 **`pinned: true` makes a unit standing** — never closed, and in the queue only when it asks for you: a `@you` task next, or its agent on a dialog. The rest of the time it is listed apart, under *Pinned*. uplink sets it on the units it makes to stand, like `reviews`; nothing else does.
 
@@ -247,7 +247,7 @@ The queue is these turns, grouped, each group ordered by **how long you have ign
 - Frontmatter is regenerated wholesale on write; body prose is never re-serialised.
 - Every write re-reads first, so an agent's `uplink done` and the app's edit cannot clobber each other.
 - `because` is present whenever `state = deferred`.
-- `until`, `because`, `resume` are absent unless deferred; `defers` and `deferred_ms` persist.
+- `until` and `because` are absent unless deferred; `defers` and `deferred_ms` persist.
 - `conclusion` is present whenever `state = closed`.
 - A step line that does not match the grammar is left untouched.
 - `working`, `asking` and `starting` are only ever written by `uplink turn` — and `starting` by a spawn.
