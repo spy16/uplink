@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use uplink_api::core::note::Note;
-use uplink_api::core::workspace::NOTES;
+use uplink_api::core::workspace::{NOTES, Workspace};
 use uplink_api::{Host, Plugin};
 
 pub const ID: &str = "notes";
@@ -17,6 +17,15 @@ pub struct NoteView {
     pub path: PathBuf,
     /// Where it sits under `notes/`.
     pub folder: String,
+    /// The whole file, for search.
+    pub text: String,
+}
+
+/// What links to a note.
+#[derive(Debug, Clone)]
+pub enum Backlink {
+    Note { id: String, title: String },
+    Unit { slug: String, title: String },
 }
 
 impl Plugin for Notes {
@@ -26,6 +35,11 @@ impl Plugin for Notes {
 
     fn watches(&self) -> &[&'static str] {
         &[NOTES]
+    }
+
+    /// Notes move as agents file them; the links to them follow.
+    fn tick(&self, ws: &Workspace) -> bool {
+        ws.repair_links().is_ok_and(|n| n > 0)
     }
 }
 
@@ -47,6 +61,19 @@ pub fn read(host: &Host, ws: &str, id: &str) -> Result<String> {
             .with_context(|| note.path.display().to_string());
     }
     Ok(note.section(anchor)?)
+}
+
+pub fn backlinks(host: &Host, ws: &str, id: &str) -> Result<Vec<Backlink>> {
+    let (notes, units) = host.core(ws)?.backlinks(id);
+    let notes = notes.into_iter().map(|n| Backlink::Note {
+        id: n.id,
+        title: n.title,
+    });
+    let units = units.into_iter().map(|u| Backlink::Unit {
+        title: u.title().to_string(),
+        slug: u.slug,
+    });
+    Ok(units.chain(notes).collect())
 }
 
 pub fn create(host: &Host, ws: &str, title: &str, body: &str) -> Result<NoteView> {
@@ -82,6 +109,7 @@ fn view(n: Note, base: &std::path::Path) -> NoteView {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     NoteView {
+        text: std::fs::read_to_string(&n.path).unwrap_or_default(),
         id: n.id,
         title: n.title,
         path: n.path,

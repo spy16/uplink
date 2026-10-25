@@ -113,17 +113,29 @@ fn a_moved_note_keeps_its_links() {
     )
     .unwrap();
 
+    let other = ws
+        .new_note("Feed lag", "Same cause as [the gap](candle-gap.md).\n")
+        .unwrap();
+    let (notes, units) = ws.backlinks("candle-gap");
+    assert_eq!((notes.len(), units.len()), (1, 1));
+
     // The agent reorganises the tree; only the directory part rots.
     let moved = root.join("notes/market-data");
     std::fs::create_dir_all(&moved).unwrap();
     std::fs::rename(&note.path, moved.join("candle-gap.md")).unwrap();
 
-    assert_eq!(ws.repair_links().unwrap(), 1);
+    assert_eq!(ws.repair_links().unwrap(), 2);
     let u = ws.unit(&u.slug).unwrap();
     assert_eq!(
         u.doc.notes()[0].target,
         "../../notes/market-data/candle-gap.md#root-cause"
     );
+    let text = std::fs::read_to_string(&other.path).unwrap();
+    assert!(
+        text.contains("[the gap](market-data/candle-gap.md)"),
+        "{text}"
+    );
+    assert_eq!(ws.repair_links().unwrap(), 0, "a repaired link stays put");
 
     std::fs::remove_dir_all(&root).ok();
 }

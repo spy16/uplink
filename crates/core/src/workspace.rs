@@ -759,38 +759,66 @@ impl Workspace {
         })
     }
 
-    /// Repoints note links whose path has rotted. Only the directory part can
-    /// rot — the stem is the id — so a moved note is found again by name and
-    /// every unit that pointed at it keeps working.
+    /// The notes and units that link to note `id`.
+    pub fn backlinks(&self, id: &str) -> (Vec<Note>, Vec<Unit>) {
+        let links_here = |file: &Path| {
+            std::fs::read_to_string(file).is_ok_and(|src| {
+                uplink_md::links(&src)
+                    .iter()
+                    .any(|l| note_id(&l.target).is_some_and(|i| i == id))
+            })
+        };
+        let notes = self
+            .notes()
+            .into_iter()
+            .filter(|n| n.id != id && links_here(&n.path))
+            .collect();
+        let units = self
+            .units()
+            .into_iter()
+            .filter(|u| links_here(&u.file()))
+            .collect();
+        (notes, units)
+    }
+
+    /// Repoints links to notes whose path has rotted, in unit files and in
+    /// notes. Only the directory part can rot — the stem is the id — so a
+    /// moved note is found again by name.
     pub fn repair_links(&self) -> Result<usize> {
         let notes = self.notes();
+        let files: Vec<PathBuf> = notes
+            .iter()
+            .map(|n| n.path.clone())
+            .chain(self.units().iter().map(Unit::file))
+            .collect();
         let mut fixed = 0;
-        for u in self.units() {
+        for file in files {
+            let Ok(mut src) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let dir = file.parent().unwrap_or(&self.root);
             let mut edits: Vec<(uplink_md::Span, String)> = Vec::new();
-            for link in u.doc.notes() {
+            for link in uplink_md::links(&src) {
                 let (path, anchor) = split_anchor(&link.target);
-                if u.path.join(path).exists() {
+                if dir.join(path).exists() {
                     continue;
                 }
-                let Some(stem) = Path::new(path).file_stem().map(|s| s.to_string_lossy()) else {
+                let Some(found) = note_id(path).and_then(|id| notes.iter().find(|n| n.id == id))
+                else {
                     continue;
                 };
-                let Some(found) = notes.iter().find(|n| n.id == stem) else {
-                    continue;
-                };
-                let rel = relative(&u.path, &found.path);
+                let rel = relative(dir, &found.path);
                 edits.push((link.span, format!("[{}]({rel}{anchor})", link.text)));
             }
             if edits.is_empty() {
                 continue;
             }
             edits.sort_by_key(|(s, _)| std::cmp::Reverse(s.start));
-            let mut src = u.doc.source().to_string();
             for (span, text) in edits {
                 src.replace_range(span.start..span.end, &text);
                 fixed += 1;
             }
-            store::write(&u.file(), &src)?;
+            store::write(&file, &src)?;
         }
         Ok(fixed)
     }
@@ -1161,7 +1189,17 @@ fn split_anchor(target: &str) -> (&str, &str) {
     }
 }
 
-/// A `../`-style path from a unit folder to a note.
+/// The note a link `target` names: the stem of a relative `.md` path. A
+/// `README.md` is a unit's file, never a note.
+fn note_id(target: &str) -> Option<String> {
+    let (path, _) = split_anchor(target);
+    if path.contains("://") || !path.ends_with(".md") {
+        return None;
+    }
+    note::stem(Path::new(path)).filter(|s| s != "README")
+}
+
+/// A `../`-style path from a folder to a note.
 fn relative(from: &Path, to: &Path) -> String {
     let from: Vec<_> = from.components().collect();
     let to: Vec<_> = to.components().collect();

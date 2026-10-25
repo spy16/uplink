@@ -1,19 +1,22 @@
 //! One open note: its Markdown in an editor, saved a moment after you stop
 //! typing, or rendered.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_channel::Sender;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Task, Window,
     actions, div, prelude::*, px,
 };
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::TextView;
+use gpui_kit::component::{Icon, IconName};
 use uplink_api::Host;
-use uplink_ui::{appearance, ctx, report};
+use uplink_ui::{appearance, ctx, navigate, report, unit_route};
 
-use crate::api;
+use crate::api::{self, Backlink};
 
 const SAVE_AFTER: Duration = Duration::from_millis(600);
 /// The column widths of the rendered note and of its Markdown.
@@ -33,15 +36,27 @@ pub struct Doc {
     /// The file changed under unsaved edits; saving stops until resolved.
     pub conflict: bool,
     pub preview: bool,
+    /// The note's folder, which its relative links start from.
+    dir: PathBuf,
+    backlinks: Vec<Backlink>,
+    /// Where a followed link to another note is sent, to open it here.
+    follow: Sender<String>,
     save: Task<()>,
     _subs: [Subscription; 2],
 }
 
 impl Doc {
-    pub fn open(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn open(
+        id: String,
+        dir: PathBuf,
+        follow: Sender<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let host = ctx::host(cx);
         let ws = ctx::workspace(cx);
         let disk = api::read(&host, &ws, &id).unwrap_or_default();
+        let backlinks = api::backlinks(&host, &ws, &id).unwrap_or_default();
         let editor = cx.new(|cx| {
             let mut e = EditorState::new(window, cx)
                 .language("markdown")
@@ -68,6 +83,9 @@ impl Doc {
             disk,
             conflict: false,
             preview: false,
+            dir,
+            backlinks,
+            follow,
             save: Task::ready(()),
             _subs: [sub, caret],
         }
@@ -123,6 +141,12 @@ impl Doc {
         self.load(now, window, cx);
     }
 
+    /// Some file changed: what links here may have too.
+    pub fn refresh_backlinks(&mut self, cx: &mut Context<Self>) {
+        self.backlinks = api::backlinks(&self.host, &self.ws, &self.id).unwrap_or_default();
+        cx.notify();
+    }
+
     /// Drops your edits for the file as it is now.
     pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = api::read(&self.host, &self.ws, &self.id).unwrap_or_default();
@@ -167,6 +191,10 @@ impl Render for Doc {
             .flex_col()
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)));
         if self.preview {
+            let dir = self.dir.clone();
+            let follow = self.follow.clone();
+            let markdown = TextView::markdown("note-md", self.text.clone())
+                .on_link_click(move |url, _, window, cx| open_link(url, &dir, &follow, window, cx));
             return root.child(
                 div()
                     .id("note-preview")
@@ -183,7 +211,10 @@ impl Render for Doc {
                             .w_full()
                             .max_w(px(PROSE))
                             .px(px(24.))
-                            .child(TextView::markdown("note-md", self.text.clone())),
+                            .child(markdown)
+                            .when(!self.backlinks.is_empty(), |el| {
+                                el.child(self.linked_from(cx))
+                            }),
                     ),
             );
         }
@@ -228,6 +259,80 @@ impl Render for Doc {
                 .child(div().flex_1())
                 .child("markdown"),
         )
+    }
+}
+
+impl Doc {
+    fn linked_from(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let a = appearance::get(cx);
+        let rows = self.backlinks.iter().enumerate().map(|(i, link)| {
+            let (icon, title) = match link {
+                Backlink::Note { title, .. } => (IconName::FileText, title.clone()),
+                Backlink::Unit { title, .. } => (IconName::Inbox, title.clone()),
+            };
+            let link = link.clone();
+            let follow = self.follow.clone();
+            div()
+                .id(i)
+                .py(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .text_color(a.base.text.secondary.0)
+                .hover(|el| el.text_color(a.base.text.primary.0))
+                .on_click(move |_, window, cx| match &link {
+                    Backlink::Note { id, .. } => {
+                        let _ = follow.try_send(id.clone());
+                    }
+                    Backlink::Unit { slug, .. } => navigate(unit_route(slug), window, cx),
+                })
+                .child(Icon::new(icon).size(px(a.base.icon.size)))
+                .child(title)
+        });
+        div()
+            .mt(px(40.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(a.frame.panel.hairline.0)
+            .child(
+                a.text(div(), &a.base.text_style.meta)
+                    .pb(px(6.))
+                    .text_color(a.base.text.tertiary.0)
+                    .child("Linked from"),
+            )
+            .children(rows)
+    }
+}
+
+/// A link clicked in a note: another note opens in its place, a unit on its
+/// page, a web link in the browser, any other file in its own app.
+fn open_link(url: &str, dir: &Path, follow: &Sender<String>, window: &mut Window, cx: &mut App) {
+    if url.contains("://") || url.starts_with("mailto:") {
+        return cx.open_url(url);
+    }
+    let path = url.split('#').next().unwrap_or_default();
+    if path.is_empty() {
+        return;
+    }
+    let target = Path::new(path);
+    let stem = target.file_stem().map(|s| s.to_string_lossy().to_string());
+    match stem {
+        Some(stem) if path.ends_with(".md") => {
+            let unit = target
+                .parent()
+                .filter(|p| p.parent().is_some_and(|p| p.ends_with("units")))
+                .and_then(|p| p.file_name());
+            match unit {
+                Some(slug) if stem == "README" => {
+                    navigate(unit_route(&slug.to_string_lossy()), window, cx)
+                }
+                _ => {
+                    let _ = follow.try_send(stem);
+                }
+            }
+        }
+        _ => cx.open_url(&format!("file://{}", dir.join(path).display())),
     }
 }
 

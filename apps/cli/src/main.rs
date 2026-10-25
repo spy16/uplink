@@ -114,6 +114,8 @@ enum NoteCmd {
     Read {
         id: String,
     },
+    /// Repoints links to notes that moved, in notes and unit files.
+    Relink,
 }
 
 /// Text comes from the arguments, else stdin, and is Markdown. With
@@ -317,6 +319,7 @@ fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
             api::append(host, ws, &id, &body.join(" "))?;
         }
         NoteCmd::Read { id } => print!("{}", api::read(host, ws, &id)?),
+        NoteCmd::Relink => println!("{} links repointed", host.core(ws)?.repair_links()?),
     }
     Ok(())
 }

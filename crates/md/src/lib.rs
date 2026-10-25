@@ -57,6 +57,14 @@ pub struct Doc {
 
 // ===== public API =====
 
+/// Every `[text](target)` in `text`, with spans into it.
+pub fn links(text: &str) -> Vec<NoteLink> {
+    scan::links(text, 0)
+        .into_iter()
+        .map(|(text, target, span)| NoteLink { text, target, span })
+        .collect()
+}
+
 impl Doc {
     /// Never fails. Anything unrecognised is prose, which is the point: a
     /// malformed unit still shows up on the board with whatever parsed.
