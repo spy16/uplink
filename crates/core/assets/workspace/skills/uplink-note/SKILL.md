@@ -15,7 +15,7 @@ A closed unit moves to `closed/`, where nobody looks again; notes are what gets 
    uplink note add <id> <markdown…>  # appends
    ```
 
-   For anything longer than a paragraph, edit the note file directly — the body is prose and yours. Organise `notes/` into subfolders freely — a note's id is its filename stem; after moving one, `uplink relink` repoints the links to it.
+   For anything longer than a paragraph, edit the note file directly — the body is prose and yours. Organise `notes/` into subfolders freely — a note's id is its filename stem, so links to a moved note are repointed by the app, or now by `uplink note relink`.
 3. Link it from the unit, under `## Notes`:
 
    ```markdown
