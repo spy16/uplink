@@ -7271,6 +7271,7 @@ dependencies = [
  "uplink-api",
  "uplink-notes",
  "uplink-reviews",
+ "uplink-schedules",
  "uplink-slack",
 ]
 

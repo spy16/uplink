@@ -88,6 +88,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NoteCmd,
     },
+    /// The workspace's schedules, which the app runs while it is open.
+    Sched {
+        #[command(subcommand)]
+        cmd: SchedCmd,
+    },
     /// Post to Slack as the bot.
     Slack {
         #[command(subcommand)]
@@ -116,6 +121,36 @@ enum NoteCmd {
     },
     /// Repoints links to notes that moved, in notes and unit files.
     Relink,
+}
+
+#[derive(Subcommand)]
+enum SchedCmd {
+    Ls,
+    /// `when` is cron (`30 9 * * 1-5`), `@every 1h`, `@ts <RFC3339>`, or a
+    /// time like `tomorrow 9am` for a one-shot. Prints the entry's key.
+    Add {
+        title: String,
+        when: String,
+        /// A shell command, e.g. `uplink send <slug> text…`.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+        /// Run from that unit's folder; inert while the unit is closed.
+        #[arg(long)]
+        unit: Option<String>,
+    },
+    Rm {
+        key: String,
+    },
+    /// Run an entry now, whatever its schedule.
+    Run {
+        key: String,
+    },
+    On {
+        key: String,
+    },
+    Off {
+        key: String,
+    },
 }
 
 /// Text comes from the arguments, else stdin, and is Markdown. With
@@ -234,6 +269,7 @@ fn exec(cli: Cli) -> Result<()> {
             println!("{}", c.path.display());
         }
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
+        Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
         Cmd::Slack { cmd } => slack(&host, cmd)?,
         Cmd::Turn { slug, phase } => units.report(&slug, &phase)?,
     }
@@ -322,6 +358,55 @@ fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
         NoteCmd::Relink => println!("{} links repointed", host.core(ws)?.repair_links()?),
     }
     Ok(())
+}
+
+fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
+    use uplink_schedules::api;
+    match cmd {
+        SchedCmd::Ls => {
+            for s in api::list(host, ws)? {
+                let next = match s.next {
+                    _ if !s.enabled => "off".to_string(),
+                    _ if s.inert => "inert".to_string(),
+                    Some(at) => local(at),
+                    None => "done".to_string(),
+                };
+                let last = match s.ok {
+                    Some(true) => "ok",
+                    Some(false) => "failed",
+                    None => "-",
+                };
+                println!(
+                    "{:<28} {:<18} {:<16} {:<6} {}",
+                    s.key, s.when, next, last, s.command
+                );
+            }
+        }
+        SchedCmd::Add {
+            title,
+            when,
+            command,
+            unit,
+        } => println!(
+            "{}",
+            api::add(host, ws, &title, &when, &command.join(" "), unit.as_deref())?
+        ),
+        SchedCmd::Rm { key } => api::remove(host, ws, &key)?,
+        SchedCmd::Run { key } => {
+            if !api::run_now(host, ws, &key)? {
+                bail!("{key} failed; `uplink sched ls` shows its state");
+            }
+        }
+        SchedCmd::On { key } => api::set_enabled(host, ws, &key, true)?,
+        SchedCmd::Off { key } => api::set_enabled(host, ws, &key, false)?,
+    }
+    Ok(())
+}
+
+/// `2026-10-27 09:30`, in local time.
+fn local(ms: i64) -> String {
+    let (y, m, d, h, min) = uplink_api::core::time::civil_local(ms);
+    format!("{y}-{m:02}-{d:02} {h:02}:{min:02}")
 }
 
 fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {

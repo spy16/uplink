@@ -71,6 +71,7 @@ uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
 uplink review <PR link|owner/repo#n>      # hand a PR to the reviewer; the app runs it
 uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin
 uplink slack notify [text…]               # DM the person on Slack
+uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|off <key>   # when: cron, @every 1h, tomorrow 9am
 ```
 
 ## Skills

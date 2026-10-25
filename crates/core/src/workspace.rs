@@ -24,6 +24,7 @@ use crate::store;
 use crate::time;
 use crate::transcript;
 use crate::unit::{self, Phase, State, Unit};
+use crate::when;
 use crate::{Error, Result};
 
 // ===== constants =====
@@ -972,6 +973,48 @@ impl Workspace {
             .ok_or_else(|| Error::NoSuchSchedule(key.to_string()))?;
         entry.enabled = on;
         self.save_schedules(&list)
+    }
+
+    /// Adds an entry. Its `crontab` may also be a time a deferral takes
+    /// (`tomorrow 9am`, `2h`), which makes it a one-shot.
+    pub fn add_schedule(&self, mut entry: Schedule) -> Result<Schedule> {
+        if entry.spec().is_none() {
+            let at = when::parse(&entry.crontab, time::now_ms())
+                .ok()
+                .flatten()
+                .ok_or_else(|| Error::Invalid {
+                    what: "a when (cron, @every 1h, @ts <RFC3339>, or tomorrow 9am)".into(),
+                    value: entry.crontab.clone(),
+                })?;
+            entry.crontab = format!("@ts {}", time::to_rfc3339(at));
+        }
+        if let Some(slug) = &entry.unit {
+            self.unit(slug)?;
+        }
+        let mut list = self.schedules();
+        let key = entry.key();
+        if key.is_empty() || list.iter().any(|s| s.key() == key) {
+            return Err(Error::Invalid {
+                what: "a title no other schedule has".into(),
+                value: entry.title,
+            });
+        }
+        list.push(entry.clone());
+        self.save_schedules(&list)?;
+        Ok(entry)
+    }
+
+    pub fn remove_schedule(&self, key: &str) -> Result<()> {
+        let mut list = self.schedules();
+        let before = list.len();
+        list.retain(|s| s.key() != key);
+        if list.len() == before {
+            return Err(Error::NoSuchSchedule(key.to_string()));
+        }
+        self.save_schedules(&list)?;
+        let mut states = self.run_states();
+        states.remove(key);
+        self.save_states(&states)
     }
 
     /// Runs one entry now, whatever its schedule says — `uplink sched run`.
