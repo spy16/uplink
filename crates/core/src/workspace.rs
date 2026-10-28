@@ -287,6 +287,18 @@ impl Workspace {
         }
     }
 
+    /// Applies your edit to `key`'s draft.
+    pub fn edit_draft(&self, key: &str, edit: impl FnOnce(&mut review::Draft)) -> Result<()> {
+        let internal = self.root.join(INTERNAL);
+        let mut r = review::read(&internal, key).ok_or_else(|| Error::NoDraft(key.to_string()))?;
+        let draft = r
+            .draft
+            .as_mut()
+            .ok_or_else(|| Error::NoDraft(key.to_string()))?;
+        edit(draft);
+        review::write(&internal, &r)
+    }
+
     /// What runs a review round, owned so it can run on its own thread.
     pub fn reviewer(&self) -> review::Runner {
         review::Runner {

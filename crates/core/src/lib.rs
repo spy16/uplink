@@ -64,6 +64,9 @@ pub enum Error {
     #[error("no schedule {0}")]
     NoSuchSchedule(String),
 
+    #[error("{0} has no draft")]
+    NoDraft(String),
+
     #[error("unit {slug} has no task {index}")]
     NoSuchTask { slug: String, index: usize },
 
