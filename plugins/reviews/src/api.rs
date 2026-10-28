@@ -210,7 +210,7 @@ pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
 }
 
 /// Publishes the draft with the comments you kept: changes requested when
-/// one of them blocks, else a comment.
+/// the PR fails or one of them blocks, else a comment.
 pub fn submit(
     host: &Host,
     ws: &str,
@@ -223,11 +223,30 @@ pub fn submit(
     } else {
         "COMMENT"
     };
-    publish(host, ws, key, event, kept)
+    publish(host, ws, key, event, true, kept)
 }
 
+/// Approves with the comments you kept; the summary is the draft's verdict,
+/// so it stays out.
 pub fn approve(host: &Host, ws: &str, key: &str, kept: &[LineComment]) -> Result<()> {
-    publish(host, ws, key, "APPROVE", kept)
+    publish(host, ws, key, "APPROVE", false, kept)
+}
+
+/// Replaces the draft's summary, the review body it publishes.
+pub fn edit_summary(host: &Host, ws: &str, key: &str, text: &str) -> Result<()> {
+    host.core(ws)?
+        .edit_draft(key, |d| d.summary = text.to_string())?;
+    Ok(())
+}
+
+/// Replaces the body of the draft's comment `ix`.
+pub fn edit_comment(host: &Host, ws: &str, key: &str, ix: usize, text: &str) -> Result<()> {
+    host.core(ws)?.edit_draft(key, |d| {
+        if let Some(c) = d.comments.get_mut(ix) {
+            c.body = text.to_string();
+        }
+    })?;
+    Ok(())
 }
 
 /// The person's instructions, written from the starter if missing.
@@ -314,7 +333,14 @@ fn steps(key: &str) -> Vec<Step> {
         .unwrap_or_default()
 }
 
-fn publish(host: &Host, ws: &str, key: &str, event: &str, kept: &[LineComment]) -> Result<()> {
+fn publish(
+    host: &Host,
+    ws: &str,
+    key: &str,
+    event: &str,
+    summary: bool,
+    kept: &[LineComment],
+) -> Result<()> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
@@ -324,7 +350,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, kept: &[LineComment]) 
         key,
         &draft.head,
         event,
-        &draft.summary,
+        if summary { &draft.summary } else { "" },
         kept,
         &w.space().env,
     )?;

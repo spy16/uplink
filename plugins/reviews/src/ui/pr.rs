@@ -15,10 +15,10 @@ use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
-use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, prompt, report, toast, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Forget, NextComment, OpenOnGitHub, PrevComment, ShowActivity,
+    Again, Amend, Approve, Edit, Forget, NextComment, OpenOnGitHub, PrevComment, ShowActivity,
     ShowComments, ShowSummary, Submit, ToggleComment, list_route,
 };
 use crate::api::{self, PrView, Section};
@@ -186,7 +186,12 @@ impl PrScreen {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
-        let blocking = self.kept().iter().any(|c| c.severity == "blocking");
+        let fails = self
+            .pr
+            .as_ref()
+            .and_then(|p| p.draft.as_ref())
+            .is_some_and(|d| d.fails);
+        let blocking = fails || self.kept().iter().any(|c| c.severity == "blocking");
         let kept = self.line_comments();
         match api::submit(&host, &ctx::workspace(cx), &self.key, &kept, blocking) {
             Ok(()) => {
@@ -226,6 +231,47 @@ impl PrScreen {
                     window,
                     cx,
                 );
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The highlighted comment on the Comments tab, else the review body.
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.pr.as_ref().and_then(|p| p.draft.as_ref()) else {
+            return;
+        };
+        let key = self.key.clone();
+        let this = cx.entity().downgrade();
+        let comment = if matches!(self.tab, Tab::Comments) {
+            let Some(c) = self.at.and_then(|ix| Some((ix, draft.comments.get(ix)?))) else {
+                return;
+            };
+            Some(c)
+        } else {
+            None
+        };
+        let (title, text) = match comment {
+            Some((_, c)) => (format!("Comment on {}:{}", c.path, c.line), c.body.clone()),
+            None => (
+                format!("Review body of {}", api::short(&key)),
+                draft.summary.clone(),
+            ),
+        };
+        let ix = comment.map(|(ix, _)| ix);
+        edit(
+            title,
+            text,
+            move |text, window, cx| {
+                let host = ctx::host(cx);
+                let ws = ctx::workspace(cx);
+                let saved = match ix {
+                    Some(ix) => api::edit_comment(&host, &ws, &key, ix, &text),
+                    None => api::edit_summary(&host, &ws, &key, &text),
+                };
+                report(saved, window, cx);
+                let _ = this.update(cx, |this, cx| this.reload(cx));
             },
             window,
             cx,
@@ -286,6 +332,27 @@ impl PrScreen {
                         .flex()
                         .gap(px(6.))
                         .children(draft.kinds.iter().map(|k| badge(k, a, cx))),
+                )
+            })
+            .when(!draft.summary.trim().is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .py(px(12.))
+                        .px(px(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .rounded(px(a.frame.radius.button))
+                        .bg(a.base.fill.inset_card.0)
+                        .border_1()
+                        .border_color(a.base.fill.raised.0)
+                        .child(
+                            a.text(div(), &a.base.text_style.meta)
+                                .text_color(a.base.text.secondary.0)
+                                .child("Review body · E to edit"),
+                        )
+                        .child(TextView::markdown("summary-md", draft.summary.clone())),
                 )
             })
             .child(TextView::markdown("overview-md", draft.overview.clone()))
@@ -765,6 +832,7 @@ impl Screen for PrScreen {
             Hint::new("S", "Submit"),
             Hint::new("A", "Approve"),
             Hint::new("M", "Amend"),
+            Hint::new("E", "Edit"),
             Hint::new("1 2 3", "Tabs"),
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
@@ -793,6 +861,7 @@ impl Render for PrScreen {
             .on_action(cx.listener(|this, _: &Submit, w, cx| this.submit(w, cx)))
             .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
             .on_action(cx.listener(|this, _: &Amend, w, cx| this.amend(w, cx)))
+            .on_action(cx.listener(|this, _: &Edit, w, cx| this.edit(w, cx)))
             .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))

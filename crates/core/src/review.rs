@@ -52,13 +52,14 @@ const TOOLS: &[&str] = &[
     "Glob",
 ];
 const SCHEMA: &str = r#"{"type":"object","additionalProperties":false,
-"required":["head","kinds","overview","summary","comments"],
+"required":["head","kinds","overview","summary","fails","comments"],
 "properties":{
  "head":{"type":"string"},
  "kinds":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string",
   "enum":["feature","fix","performance","security","refactor","config","docs","test","chore"]}},
  "overview":{"type":"string"},
  "summary":{"type":"string"},
+ "fails":{"type":"boolean"},
  "comments":{"type":"array","items":{"type":"object","additionalProperties":false,
   "required":["path","line","severity","body","excerpt_from","excerpt"],
   "properties":{
@@ -99,6 +100,8 @@ pub struct Draft {
     pub overview: String,
     /// The review's body as it will be published.
     pub summary: String,
+    /// The PR cannot merge as it is, whatever its comments say.
+    pub fails: bool,
     pub comments: Vec<Comment>,
 }
 
@@ -440,7 +443,7 @@ impl Runner {
 
 impl Draft {
     pub fn blocking(&self) -> bool {
-        self.comments.iter().any(|c| c.severity == "blocking")
+        self.fails || self.comments.iter().any(|c| c.severity == "blocking")
     }
 }
 
