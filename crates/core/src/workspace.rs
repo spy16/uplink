@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use uplink_md::{Actor, Config, Doc};
 
 use crate::checkout::{self, Checkout};
-use crate::config::{self, Github};
+use crate::config::Github;
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
@@ -77,7 +77,6 @@ pub struct Workspace {
     agent: Agent,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
-    reviews: config::Reviews,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -97,7 +96,6 @@ impl Workspace {
             config: Config::default(),
             agent: Agent::default(),
             github: Github::default(),
-            reviews: config::Reviews::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
         })
@@ -148,11 +146,6 @@ impl Workspace {
 
     pub fn with_github(mut self, github: Github) -> Self {
         self.github = github;
-        self
-    }
-
-    pub fn with_reviews(mut self, reviews: config::Reviews) -> Self {
-        self.reviews = reviews;
         self
     }
 
@@ -224,7 +217,11 @@ impl Workspace {
                     .collect::<Vec<_>>()
             })
             .collect();
-        keys.extend(self.reviews().into_iter().map(|r| r.key));
+        keys.extend(
+            self.reviews()
+                .into_iter()
+                .flat_map(|r| r.prs.into_iter().map(|p| p.key)),
+        );
         keys.sort();
         keys.dedup();
         let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
@@ -243,70 +240,150 @@ impl Workspace {
 
     // ----- reviews -----
 
-    /// Hands `pr` — a link, `owner/repo#n`, or `repo#n` under the org — to the
-    /// reviewer: its record, made unless it has one. Returns the key and
-    /// whether it is new. The plugin's tick starts the run.
-    pub fn review(&self, pr: &str) -> Result<(github::Key, bool)> {
-        let key = github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
-            what: "a PR".into(),
-            value: pr.to_string(),
-        })?;
-        let internal = self.root.join(INTERNAL);
-        if review::read(&internal, &key).is_some() {
-            return Ok((key, false));
+    /// Hands `prs` — links, `owner/repo#n`, or `repo#n` under the org — to one
+    /// reviewer session with your `note`, and starts it. PRs that are all in
+    /// one review already find it. Returns the review and whether it is new.
+    pub fn review(&self, prs: &[String], note: &str) -> Result<(review::Review, bool)> {
+        let mut keys: Vec<github::Key> = Vec::new();
+        for pr in prs {
+            let key = self.review_key(pr)?;
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
         }
-        review::ensure_rules(&self.root)?;
-        let record = review::Record {
-            key: key.clone(),
-            round: 1,
-            ..review::Record::default()
+        let Some(first) = keys.first() else {
+            return Err(Error::Invalid {
+                what: "a PR".into(),
+                value: String::new(),
+            });
         };
-        review::write(&internal, &record)?;
+        if let Some(r) = self.review_of(first)
+            && keys.iter().all(|k| r.pr(k).is_some())
+        {
+            return Ok((r, false));
+        }
+        if let Some((key, r)) = keys
+            .iter()
+            .find_map(|k| self.review_of(k).map(|r| (k.clone(), r)))
+        {
+            return Err(Error::InReview { key, id: r.id });
+        }
+        let internal = self.root.join(INTERNAL);
+        let review = review::Review {
+            id: review::new_id(&internal, first),
+            note: note.trim().to_string(),
+            session: session::new_id(),
+            prs: keys
+                .into_iter()
+                .map(|key| review::PrReview {
+                    key,
+                    round: 1,
+                    ..review::PrReview::default()
+                })
+                .collect(),
+        };
+        review::write(&internal, &review)?;
         let _ = self.refresh_prs(true);
-        Ok((key, true))
+        review::start(&self.root, &self.space, &self.agent, &review, None)?;
+        Ok((review, true))
     }
 
-    /// Every PR under review.
-    pub fn reviews(&self) -> Vec<review::Record> {
+    /// Every review.
+    pub fn reviews(&self) -> Vec<review::Review> {
         review::list(&self.root.join(INTERNAL))
     }
 
-    pub fn forget_review(&self, key: &str) {
-        review::delete(&self.root.join(INTERNAL), key);
+    /// The review `key` is in.
+    pub fn review_of(&self, key: &str) -> Option<review::Review> {
+        self.reviews().into_iter().find(|r| r.pr(key).is_some())
     }
 
-    /// Clears a failed run's error, so a run asked for by hand starts clean.
-    pub fn clear_review_failure(&self, key: &str) -> Result<()> {
+    /// Stops watching `key`. A review left with no PR goes, and its session
+    /// with it.
+    pub fn forget_review(&self, key: &str) -> Result<()> {
+        let Some(mut r) = self.review_of(key) else {
+            return Ok(());
+        };
+        r.prs.retain(|p| p.key != key);
+        self.keep_review(&r)
+    }
+
+    /// Takes the draft of `pr` that review `id`'s agent hands over.
+    pub fn draft_review(&self, id: &str, pr: &str, text: &str) -> Result<()> {
+        let draft = review::parse(text)?;
+        let key = self.review_key(pr)?;
         let internal = self.root.join(INTERNAL);
-        match review::read(&internal, key) {
-            Some(mut r) if r.failed.is_some() => {
-                r.failed = None;
-                review::write(&internal, &r)
-            }
-            _ => Ok(()),
-        }
+        let mut r =
+            review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
+        let p = r.pr_mut(&key).ok_or_else(|| Error::NotInReview {
+            key: key.clone(),
+            id: id.to_string(),
+        })?;
+        p.draft = Some(draft);
+        review::write(&internal, &r)
     }
 
     /// Applies your edit to `key`'s draft.
     pub fn edit_draft(&self, key: &str, edit: impl FnOnce(&mut review::Draft)) -> Result<()> {
-        let internal = self.root.join(INTERNAL);
-        let mut r = review::read(&internal, key).ok_or_else(|| Error::NoDraft(key.to_string()))?;
+        let mut r = self
+            .review_of(key)
+            .ok_or_else(|| Error::NoDraft(key.to_string()))?;
         let draft = r
-            .draft
-            .as_mut()
+            .pr_mut(key)
+            .and_then(|p| p.draft.as_mut())
             .ok_or_else(|| Error::NoDraft(key.to_string()))?;
         edit(draft);
-        review::write(&internal, &r)
+        review::write(&self.root.join(INTERNAL), &r)
     }
 
-    /// What runs a review round, owned so it can run on its own thread.
-    pub fn reviewer(&self) -> review::Runner {
-        review::Runner {
-            root: self.root.clone(),
-            env: self.space.env.clone(),
-            command: self.agent.command.clone(),
-            cfg: self.reviews.clone(),
+    /// Starts review `id`'s session if it is down; true if it did.
+    pub fn review_up(&self, id: &str) -> Result<bool> {
+        let r = review::read(&self.root.join(INTERNAL), id)
+            .ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
+        review::start(&self.root, &self.space, &self.agent, &r, None)
+    }
+
+    /// Types `text` at review `id`'s session, starting it if it is down.
+    pub fn tell_review(&self, id: &str, text: &str) -> Result<()> {
+        let r = review::read(&self.root.join(INTERNAL), id)
+            .ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
+        review::tell(&self.root, &self.space, &self.agent, &r, text)
+    }
+
+    /// Drops the PRs that merged or closed, and asks each session for the
+    /// re-reviews that are due. Returns whether anything changed.
+    pub fn review_rounds(&self) -> bool {
+        let cache = self.prs();
+        let mut changed = false;
+        for mut r in self.reviews() {
+            let before = r.prs.len();
+            r.prs.retain(|p| {
+                !cache
+                    .prs
+                    .get(&p.key)
+                    .is_some_and(|pr| matches!(pr.state.as_str(), "merged" | "closed"))
+            });
+            let mut asks = Vec::new();
+            for p in &mut r.prs {
+                let Some(pr) = cache.prs.get(&p.key) else {
+                    continue;
+                };
+                if review::needs_round(p, Some(pr)) {
+                    let since = pr.mine.as_ref().map_or("", |m| m.commit.as_str());
+                    asks.push(review::again(&p.key, since));
+                    p.asked = Some(pr.head.clone());
+                    p.round += 1;
+                }
+            }
+            if r.prs.len() == before && asks.is_empty() {
+                continue;
+            }
+            changed = true;
+            if self.keep_review(&r).is_ok() && !asks.is_empty() {
+                let _ = review::tell(&self.root, &self.space, &self.agent, &r, &asks.join("\n"));
+            }
         }
+        changed
     }
 
     /// Hands each unit's waiting PR events to its agent, if it can take them
@@ -1159,6 +1236,24 @@ impl Workspace {
             dir,
             Doc::parse_with(body, self.config.clone()),
         ))
+    }
+
+    fn review_key(&self, pr: &str) -> Result<github::Key> {
+        github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
+            what: "a PR".into(),
+            value: pr.to_string(),
+        })
+    }
+
+    /// Writes `r`, or, with no PR left, drops it and stops its session.
+    fn keep_review(&self, r: &review::Review) -> Result<()> {
+        let internal = self.root.join(INTERNAL);
+        if r.prs.is_empty() {
+            review::kill(&self.space, &r.id);
+            review::delete(&internal, &r.id);
+            return Ok(());
+        }
+        review::write(&internal, r)
     }
 
     fn internal(&self, name: &str) -> PathBuf {

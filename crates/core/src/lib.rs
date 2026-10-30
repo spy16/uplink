@@ -67,6 +67,18 @@ pub enum Error {
     #[error("{0} has no draft")]
     NoDraft(String),
 
+    #[error("draft: {0}")]
+    BadDraft(String),
+
+    #[error("no review {0}")]
+    NoSuchReview(String),
+
+    #[error("{key} is already in review {id}")]
+    InReview { key: String, id: String },
+
+    #[error("{key} is not in review {id}")]
+    NotInReview { key: String, id: String },
+
     #[error("unit {slug} has no task {index}")]
     NoSuchTask { slug: String, index: usize },
 
