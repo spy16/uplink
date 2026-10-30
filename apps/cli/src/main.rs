@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use uplink_api::{Host, Lane, Turn, units::Units};
+use uplink_api::{Attach, Host, Lane, Turn, units::Units};
 
 #[derive(Parser)]
 #[command(name = "uplink", about = "Your agents' work, and what needs you.")]
@@ -72,9 +72,8 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 40)]
         lines: u32,
     },
-    /// Hand a PR (a link, owner/repo#n, or repo#n) to the reviewer; the app
-    /// runs the review. Prints the PR's key.
-    Review { pr: String },
+    /// Hand PRs to one reviewer session, or work with reviews.
+    Review(ReviewArgs),
     /// Stop a unit's agent. Its conversation can be resumed.
     Kill { slug: String },
     /// A worktree of a repo for a unit, on the unit's branch.
@@ -121,6 +120,34 @@ enum NoteCmd {
     },
     /// Repoints links to notes that moved, in notes and unit files.
     Relink,
+}
+
+/// `uplink review <pr>… [-m <note>]` starts a review; the subcommands work
+/// with one.
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+struct ReviewArgs {
+    #[command(subcommand)]
+    cmd: Option<ReviewCmd>,
+    /// Links, owner/repo#n, or repo#n, read together by one session.
+    prs: Vec<String>,
+    /// What the reviewer should know.
+    #[arg(short, long, default_value = "")]
+    message: String,
+}
+
+#[derive(Subcommand)]
+enum ReviewCmd {
+    Ls,
+    /// Hand over a draft of one PR, as JSON on stdin.
+    Draft {
+        id: String,
+        pr: String,
+    },
+    /// Attach this terminal to a review's session, starting it if it is down.
+    Attach {
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -241,29 +268,11 @@ fn exec(cli: Cli) -> Result<()> {
                 println!("{slug} is already running");
             }
         }
-        Cmd::Attach { slug } => {
-            let attach = units.attach(&slug);
-            let Some((program, args)) = attach.argv.split_first() else {
-                bail!("nothing to attach to");
-            };
-            let err = std::process::Command::new(program)
-                .args(args)
-                .envs(attach.env)
-                .exec();
-            return Err(err.into());
-        }
+        Cmd::Attach { slug } => attach(units.attach(&slug))?,
         Cmd::Send { slug, text } => units.send(&slug, &text.join(" "))?,
         Cmd::Peek { slug, lines } => print!("{}", units.peek(&slug, lines)?),
         Cmd::Kill { slug } => units.kill(&slug)?,
-        Cmd::Review { pr } => {
-            let (key, new) = uplink_reviews::api::hand(&host, &name, &pr)?;
-            let what = if new {
-                "handed to the reviewer"
-            } else {
-                "already under review"
-            };
-            println!("{key}: {what}");
-        }
+        Cmd::Review(args) => review(&host, &name, args)?,
         Cmd::Checkout { slug, repo, label } => {
             let c = units.checkout(&slug, &repo, label.as_deref())?;
             println!("{}", c.path.display());
@@ -427,6 +436,63 @@ fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {
             uplink_slack::notify(host, &message(text)?, blocks.as_deref())
         }
     }
+}
+
+fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
+    use uplink_reviews::api;
+    match args.cmd {
+        None if args.prs.is_empty() => bail!("name a PR, or ls, draft or attach"),
+        None => {
+            let (r, new) = api::review(host, ws, &args.prs, &args.message)?;
+            let what = if new {
+                "started"
+            } else {
+                "already under review"
+            };
+            println!("{}: {what}", r.id);
+        }
+        Some(ReviewCmd::Ls) => {
+            for r in api::list(host, ws)? {
+                let live = if r.live { "live" } else { "asleep" };
+                println!("{:<24} {live:<7} {}", r.id, r.title());
+                for p in &r.prs {
+                    let state = match (p.section(), &p.draft) {
+                        (api::Section::Reviewing, _) => "reviewing".to_string(),
+                        (api::Section::Submitted, _) => "with the author".to_string(),
+                        (api::Section::Draft, Some(d)) if d.blocking() => {
+                            format!("draft: needs changes, {} comments", d.comments.len())
+                        }
+                        (api::Section::Draft, d) => format!(
+                            "draft: looks good, {} comments",
+                            d.as_ref().map_or(0, |d| d.comments.len())
+                        ),
+                    };
+                    println!("  {:<22} round {}  {state}", api::short(&p.key), p.round);
+                }
+            }
+        }
+        Some(ReviewCmd::Draft { id, pr }) => api::draft(
+            host,
+            ws,
+            &id,
+            &pr,
+            &std::io::read_to_string(std::io::stdin())?,
+        )?,
+        Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
+    }
+    Ok(())
+}
+
+/// Replaces this process with `a`'s terminal.
+fn attach(a: Attach) -> Result<()> {
+    let Some((program, args)) = a.argv.split_first() else {
+        bail!("nothing to attach to");
+    };
+    let err = std::process::Command::new(program)
+        .args(args)
+        .envs(a.env)
+        .exec();
+    Err(err.into())
 }
 
 /// The words given, else all of stdin.

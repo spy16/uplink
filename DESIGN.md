@@ -174,16 +174,7 @@ None of it is interactive. Answering, steering, stopping — all of it is keys i
 
 ### Reviews — the PR loop
 
-**PRs that want you.** One GraphQL call per poll lists every PR waiting on your review. Each is a `pr:` item. The reviewer — the pinned `reviews` unit, following the `uplink-reviewer` skill in its own terminal — pre-reviews what you hand it (or everything, with `[reviews] auto = true`), leaves a **pending** review only you can see, and writes a verdict in its ledger.
-
-| Verdict | Lane | ↵ opens |
-| --- | --- | --- |
-| `reviewing` | Working | the reviewer's terminal |
-| `approved — <why>` | gone; it approved under its skill's bar | — |
-| `needs you — <the one thing>` | Your turn | the PR page |
-| `skipped — <why>` | hidden; the Reviews page shows it | — |
-
-**The PR page** shows: title, author, checks, mergeability, the reviewer's summary, its findings as rows walked with `j`/`k`, the hunk each points at. `a` submits the pending review as an approval, `r` as changes requested, `o` opens it on GitHub to edit first.
+**PRs you hand over.** The PRs you hand over together are one review: one Claude session, in tmux with no unit behind it, that reads them all and drafts a review of each with `uplink review draft`. The Reviews page lists reviews with their PRs; the PR page shows a draft's summary and comments, the session as a tab, and submits what you keep. New commits with every thread resolved are typed into the session as a re-review. See [docs/reviews.md](docs/reviews.md).
 
 **PRs your units own.** Every PR under a unit's `## PRs` is watched; a review, comment, failing check, approval or merge becomes one message typed into the unit's session at its next prompt — `uplink-core`'s outbox and `compose()`, unchanged.
 
@@ -282,7 +273,7 @@ The old app's CLI README applies with the binary named `uplink`, plus `--workspa
 ```sh
 uplink migrate <root>                 # an old app's workspace becomes an Uplink one
 uplink items                          # the board as JSON — what a provider prints too
-uplink review <pr>… [--approve]       # hand to the reviewer; --approve submits a pending review as yours
+uplink review <pr>… [-m <note>]       # one reviewer session for these PRs; ls · draft · attach
 uplink sched add <title> <when> --shell <cmd> | --say <unit> <text>
 uplink attach <slug> | control        # the same tmux session the app shows
 ```

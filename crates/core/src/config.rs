@@ -53,7 +53,6 @@ pub struct Config {
     pub workspaces: BTreeMap<String, Entry>,
     pub agent: AgentConfig,
     pub github: Github,
-    pub reviews: Reviews,
     pub slack: Option<Slack>,
     pub paths: BTreeMap<String, String>,
     /// The heading vocabulary this workspace's files are read with.
@@ -102,16 +101,6 @@ pub struct Github {
     /// Whether review comments, failing checks and merges on a unit's PRs are
     /// handed to its agent. On unless set to false.
     pub feedback: Option<bool>,
-}
-
-/// The reviewer's runs.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct Reviews {
-    /// The account's default when unset.
-    pub model: Option<String>,
-    /// Per run; 2 USD when unset.
-    pub budget_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -210,7 +199,6 @@ impl Config {
             .with_config(self.md())
             .with_agent(self.agent.agent())
             .with_github(self.github.clone())
-            .with_reviews(self.reviews.clone())
             .with_space(self.space(root))
             .with_clones(
                 self.paths

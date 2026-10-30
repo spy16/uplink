@@ -2,11 +2,10 @@
 //! the round and what you can do on the right.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, ScrollHandle, SharedString,
-    Task, Window, div, point, prelude::*, px, relative,
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, ScrollHandle,
+    SharedString, Task, Window, div, point, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::text::TextView;
@@ -15,11 +14,12 @@ use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
+use uplink_ui::terminal::Terminal;
 use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Edit, Forget, NextComment, OpenOnGitHub, PrevComment, ShowActivity,
-    ShowComments, ShowSummary, Submit, ToggleComment, list_route,
+    Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, PrevComment, PrevPr,
+    ShowComments, ShowSession, ShowSummary, Submit, ToggleComment, list_route, pr_route,
 };
 use crate::api::{self, PrView, Section};
 
@@ -29,10 +29,6 @@ const VERDICT_WIDTH: f32 = 300.;
 /// The comment body and excerpt sit under the path, past the checkbox.
 const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
-/// How often the page redraws while a run is going: its steps are in memory,
-/// so nothing on disk changes to tell it.
-const POLL: Duration = Duration::from_secs(1);
-
 // ===== public types =====
 
 pub struct PrScreen {
@@ -44,9 +40,11 @@ pub struct PrScreen {
     /// Comments left out of your review, by index.
     dropped: BTreeSet<usize>,
     scroll: ScrollHandle,
-    activity: ScrollHandle,
     tab: Tab,
-    polling: bool,
+    /// Every PR in its review, this one too.
+    siblings: Vec<String>,
+    /// The review's session, attached once the tab is shown.
+    terminal: Option<Entity<Terminal>>,
     focus_handle: FocusHandle,
     _events: Task<()>,
 }
@@ -65,9 +63,9 @@ impl PrScreen {
             at: None,
             dropped: BTreeSet::new(),
             scroll: ScrollHandle::new(),
-            activity: ScrollHandle::new(),
             tab: Tab::Summary,
-            polling: false,
+            siblings: Vec::new(),
+            terminal: None,
             focus_handle: cx.focus_handle(),
             _events: events,
         };
@@ -78,24 +76,20 @@ impl PrScreen {
     /// A new draft resets what was kept.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
-        match api::pr(&host, &ctx::workspace(cx), &self.key) {
+        let review = api::of(&host, &ctx::workspace(cx), &self.key);
+        let found = review.and_then(|r| {
+            self.siblings = r.prs.iter().map(|p| p.key.clone()).collect();
+            r.prs
+                .into_iter()
+                .find(|p| p.key == self.key)
+                .ok_or_else(|| anyhow::anyhow!("{} is not under review", api::short(&self.key)))
+        });
+        match found {
             Ok(pr) => {
                 let draft = |p: &PrView| p.draft.as_ref().map(|d| d.at.clone());
                 if self.pr.as_ref().map(draft) != Some(draft(&pr)) {
                     self.dropped.clear();
                     self.at = None;
-                }
-                if self.pr.as_ref().map(|p| p.steps.len()) != Some(pr.steps.len()) {
-                    self.activity.scroll_to_bottom();
-                }
-                let was = self.pr.as_ref().is_some_and(|p| p.running.is_some());
-                match (was, pr.running.is_some()) {
-                    (false, true) => self.tab = Tab::Activity,
-                    (true, false) => self.tab = Tab::Summary,
-                    _ => {}
-                }
-                if pr.running.is_some() {
-                    self.poll(cx);
                 }
                 self.pr = Some(pr);
                 self.error = None;
@@ -103,29 +97,6 @@ impl PrScreen {
             Err(e) => self.error = Some(format!("{e:#}").into()),
         }
         cx.notify();
-    }
-
-    /// Reloads every [`POLL`] until the run ends.
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        if self.polling {
-            return;
-        }
-        self.polling = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
-                let going = this.update(cx, |this, cx| {
-                    this.reload(cx);
-                    let going = this.pr.as_ref().is_some_and(|p| p.running.is_some());
-                    this.polling = going;
-                    going
-                });
-                if !going.unwrap_or(false) {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     fn comments(&self) -> &[Comment] {
@@ -170,9 +141,35 @@ impl PrScreen {
         cx.notify();
     }
 
-    fn show(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    /// Shows `tab`, attaching the session the first time it is shown.
+    fn show(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
+        if let (Tab::Session, None, Some(pr)) = (tab, &self.terminal, &self.pr) {
+            let host = ctx::host(cx);
+            let attached = api::attach(&host, &ctx::workspace(cx), &pr.review)
+                .and_then(|a| Terminal::spawn("review", &a.argv, &a.env, None, cx));
+            match attached {
+                Ok(t) => self.terminal = Some(t),
+                Err(e) => report(Err(e), window, cx),
+            }
+        }
+        let focus = match (tab, &self.terminal) {
+            (Tab::Session, Some(t)) => t.read(cx).focus_handle(),
+            _ => self.focus_handle.clone(),
+        };
+        window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// The next or previous PR in the review.
+    fn switch(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.siblings.iter().position(|k| k == &self.key) else {
+            return;
+        };
+        let to = (at as isize + delta).rem_euclid(self.siblings.len() as isize) as usize;
+        if to != at {
+            navigate(pr_route(&self.siblings[to]), window, cx);
+        }
     }
 
     fn toggle(&mut self, cx: &mut Context<Self>) {
@@ -466,73 +463,21 @@ impl PrScreen {
             .into_any_element()
     }
 
-    /// What the run has done so far, newest last.
-    fn render_activity(&self, pr: &PrView, a: &Appearance) -> (String, AnyElement) {
-        let s = &a.base.status;
-        let n = pr.steps.len();
-        let took = pr.running.unwrap_or_default().as_secs();
-        let aside = format!(
-            "{n} step{} · {}:{:02}",
-            if n == 1 { "" } else { "s" },
-            took / 60,
-            took % 60
-        );
-        let rows = pr.steps.iter().enumerate().map(|(i, step)| {
-            let last = i + 1 == n;
-            div()
-                .flex_shrink_0()
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .text_color(if last {
-                    a.base.text.primary.0
-                } else {
-                    a.base.text.secondary.0
-                })
-                .child(div().w(px(16.)).flex().justify_center().child(if last {
-                    gpui_kit::component::Icon::new(IconName::LoaderCircle)
-                        .size(px(14.))
-                        .text_color(s.working.color.0)
-                        .into_any_element()
-                } else {
-                    div()
-                        .size(px(5.))
-                        .rounded_full()
-                        .bg(a.base.text.tertiary.0)
-                        .into_any_element()
-                }))
-                .when(!step.tool.is_empty(), |el| {
-                    el.child(
-                        a.text(div(), &a.base.text_style.mono_meta)
-                            .flex_shrink_0()
-                            .text_color(a.base.text.tertiary.0)
-                            .child(step.tool.clone()),
-                    )
-                })
-                .child(div().flex_1().min_w_0().truncate().child(step.what.clone()))
-        });
-        let body = div()
-            .id("activity")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.activity)
-            .flex()
-            .flex_col()
-            .when(n == 0, |el| {
-                el.child(
-                    div()
-                        .text_color(a.base.text.secondary.0)
-                        .child("Starting the agent…"),
-                )
-            })
-            .children(rows)
-            .into_any_element();
+    /// The review's session, live.
+    fn render_session(&self, a: &Appearance, cx: &App) -> (String, AnyElement) {
+        let body = match &self.terminal {
+            Some(t) => div().flex_1().min_h_0().child(t.clone()).into_any_element(),
+            None => empty(IconName::SquareTerminal, "Not attached.", a, cx),
+        };
+        let aside = self
+            .pr
+            .as_ref()
+            .map(|p| format!("review {}", p.review))
+            .unwrap_or_default();
         (aside, body)
     }
 
-    /// Summary, comments and, while a run goes, its activity: one at a time.
+    /// Summary, comments and the review's session: one at a time.
     fn render_tabs(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let n = self.comments().len();
         let mut tabs = vec![
@@ -546,18 +491,12 @@ impl PrScreen {
                 },
             ),
         ];
-        if pr.running.is_some() {
-            tabs.push((Tab::Activity, "Activity".into()));
-        }
-        let tab = if self.tab == Tab::Activity && pr.running.is_none() {
-            Tab::Summary
-        } else {
-            self.tab
-        };
+        tabs.push((Tab::Session, "Session".into()));
+        let tab = self.tab;
         let (aside, body) = match tab {
             Tab::Summary => self.render_summary(pr, a, cx),
             Tab::Comments => self.render_comments(pr, a, cx),
-            Tab::Activity => self.render_activity(pr, a),
+            Tab::Session => self.render_session(a, cx),
         };
         let bar = a
             .text(div(), &a.base.text_style.meta)
@@ -580,10 +519,7 @@ impl PrScreen {
                         el.bg(a.base.fill.raised.0)
                             .text_color(a.base.text.primary.0)
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tab = t;
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| this.show(t, window, cx)))
                     .child(label)
                     .child(
                         div()
@@ -617,7 +553,6 @@ impl PrScreen {
         let draft = pr.draft.as_ref();
         let (icon, color, title) = match verdict {
             Verdict::Reviewing => (IconName::LoaderCircle, s.working.color.0, "Reviewing"),
-            Verdict::Failed => (IconName::CircleX, s.danger.color.0, "The run failed"),
             Verdict::Clean => (IconName::CircleCheck, s.ok.color.0, "Draft: looks good"),
             Verdict::Blocking => (
                 IconName::CircleAlert,
@@ -627,13 +562,11 @@ impl PrScreen {
             Verdict::Submitted => (IconName::Clock, a.base.lane.owed.0, "With the author"),
         };
         let reason = match verdict {
-            Verdict::Reviewing => reading(pr),
-            Verdict::Failed => pr
-                .failed
-                .as_ref()
-                .map(|f| f.error.clone())
-                .unwrap_or_default(),
+            Verdict::Reviewing => {
+                "The session is reading the PRs. It is on the Session tab.".into()
+            }
             Verdict::Clean => "Nothing blocks.".into(),
+            Verdict::Blocking if draft.is_some_and(|d| d.fails) => "The PR fails as it is.".into(),
             Verdict::Blocking => "A comment blocks.".into(),
             Verdict::Submitted if pr.round >= MAX_ROUNDS => {
                 "That was the last round. Press R for one more.".into()
@@ -688,14 +621,6 @@ impl PrScreen {
                 }),
             ),
             ("Drafted", div().child(drafted.unwrap_or("not yet".into()))),
-            (
-                "Cost",
-                div().child(if pr.cost_usd > 0. {
-                    format!("${:.2}", pr.cost_usd)
-                } else {
-                    "—".into()
-                }),
-            ),
         ];
         let button =
             |id: &'static str, label: &str, key: &str, primary: bool, cx: &mut Context<Self>| {
@@ -723,7 +648,6 @@ impl PrScreen {
         };
         let buttons = match verdict {
             Verdict::Reviewing => vec![github(cx)],
-            Verdict::Failed => vec![again(cx), github(cx)],
             Verdict::Clean => vec![
                 approve(true, cx),
                 submit(false, cx),
@@ -817,6 +741,19 @@ impl Screen for PrScreen {
             out.push(Span::text(format!("· by {}", p.author)));
         }
         out.push(Span::text(format!("· round {}", p.round)));
+        if self.siblings.len() > 1 {
+            let at = self
+                .siblings
+                .iter()
+                .position(|k| k == &self.key)
+                .unwrap_or(0);
+            out.push(Span::text(format!(
+                "· {} of {} in {}",
+                at + 1,
+                self.siblings.len(),
+                p.review
+            )));
+        }
         if p.stale() {
             out.push(Span::text("· new commits since the draft"));
         }
@@ -824,7 +761,7 @@ impl Screen for PrScreen {
     }
 
     fn live(&self, _: &App) -> bool {
-        self.pr.as_ref().is_some_and(|p| p.running.is_some())
+        self.terminal.is_some()
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -834,6 +771,7 @@ impl Screen for PrScreen {
             Hint::new("M", "Amend"),
             Hint::new("E", "Edit"),
             Hint::new("1 2 3", "Tabs"),
+            Hint::new("[ ]", "PRs"),
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
             Hint::new("R", "Again"),
@@ -844,8 +782,11 @@ impl Screen for PrScreen {
 }
 
 impl Focusable for PrScreen {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match (self.tab, &self.terminal) {
+            (Tab::Session, Some(t)) => t.read(cx).focus_handle(),
+            _ => self.focus_handle.clone(),
+        }
     }
 }
 
@@ -868,9 +809,11 @@ impl Render for PrScreen {
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &ToggleComment, _, cx| this.toggle(cx)))
-            .on_action(cx.listener(|this, _: &ShowSummary, _, cx| this.show(Tab::Summary, cx)))
-            .on_action(cx.listener(|this, _: &ShowComments, _, cx| this.show(Tab::Comments, cx)))
-            .on_action(cx.listener(|this, _: &ShowActivity, _, cx| this.show(Tab::Activity, cx)));
+            .on_action(cx.listener(|this, _: &ShowSummary, w, cx| this.show(Tab::Summary, w, cx)))
+            .on_action(cx.listener(|this, _: &ShowComments, w, cx| this.show(Tab::Comments, w, cx)))
+            .on_action(cx.listener(|this, _: &ShowSession, w, cx| this.show(Tab::Session, w, cx)))
+            .on_action(cx.listener(|this, _: &NextPr, w, cx| this.switch(1, w, cx)))
+            .on_action(cx.listener(|this, _: &PrevPr, w, cx| this.switch(-1, w, cx)));
         let Some(pr) = self.pr.clone() else {
             return root.child(
                 widgets::panel(Surface::Card, cx)
@@ -891,13 +834,12 @@ impl Render for PrScreen {
 enum Tab {
     Summary,
     Comments,
-    Activity,
+    Session,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Reviewing,
-    Failed,
     Clean,
     Blocking,
     Submitted,
@@ -906,21 +848,11 @@ enum Verdict {
 impl Verdict {
     fn of(pr: &PrView) -> Self {
         match (pr.section(), &pr.draft) {
-            (Section::Reviewing, _) if pr.running.is_none() && pr.failed.is_some() => Self::Failed,
             (Section::Reviewing, _) => Self::Reviewing,
             (Section::Submitted, _) => Self::Submitted,
             (Section::Draft, Some(d)) if d.blocking() => Self::Blocking,
             (Section::Draft, _) => Self::Clean,
         }
-    }
-}
-
-/// What a round still being drafted is waiting on.
-fn reading(pr: &PrView) -> String {
-    match (pr.running, pr.round) {
-        (None, _) => "The next tick starts the run.".into(),
-        (Some(_), 1) => "The agent is reading the PR. Its steps show on the left.".into(),
-        (Some(_), n) => format!("Round {n}: the agent is reading the new commits."),
     }
 }
 
