@@ -47,6 +47,7 @@ impl Plugin for Schedules {
                 progress: None,
                 since: s.last,
                 asking: false,
+                fresh: false,
                 live: false,
                 kind: Kind::Failed,
                 target: Target::Plugin {

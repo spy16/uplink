@@ -244,6 +244,7 @@ impl<'a> Units<'a> {
             ),
         };
         let (done, total) = u.progress();
+        let changed = modified(u);
         Row {
             id: format!("unit:{}", u.slug),
             lane: lane(e.lane),
@@ -259,9 +260,10 @@ impl<'a> Units<'a> {
             progress: (total > 0).then_some((done, total)),
             since: match turn {
                 Turn::Deferred => u.until(),
-                _ => modified(u),
+                _ => changed,
             },
             asking: turn == Turn::Asking,
+            fresh: e.lane == queue::Lane::OnYou && changed > e.seen,
             live,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),

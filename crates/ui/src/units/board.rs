@@ -1,10 +1,12 @@
 //! What needs you on the left; what is in motion on the right.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, SharedString, Subscription,
-    Task, Window, div, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight,
+    Hsla, SharedString, Subscription, Task, Window, div, prelude::*, pulsating_between, px,
+    relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -17,7 +19,12 @@ use crate::appearance::{self, Density};
 use crate::list::{List, Row, Section};
 use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
 
+/// One breath of a fresh row's dot.
+const BREATH: Duration = Duration::from_millis(2400);
 const DAY_MS: i64 = 86_400_000;
+/// Untouched this long, a row on you or owed is going stale, then rotting.
+const STALE_MS: i64 = 2 * DAY_MS;
+const ROTTING_MS: i64 = 5 * DAY_MS;
 /// The most characters of a title a section header quotes.
 const SHORT_TITLE: usize = 36;
 pub struct BoardScreen {
@@ -29,6 +36,8 @@ pub struct BoardScreen {
     on_right: bool,
     targets: HashMap<String, Target>,
     counts: [usize; 3],
+    /// Rows on you that changed since you last opened them.
+    fresh: usize,
     _events: Task<()>,
     _focus: [Subscription; 2],
 }
@@ -56,6 +65,7 @@ impl BoardScreen {
             on_right: false,
             targets: HashMap::new(),
             counts: [0; 3],
+            fresh: 0,
             _events: events,
             _focus: focus,
         };
@@ -74,6 +84,12 @@ impl BoardScreen {
             board.count(Lane::Working),
             board.count(Lane::Owed),
         ];
+        self.fresh = board
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .filter(|r| r.fresh)
+            .count();
         self.targets = board
             .sections
             .iter()
@@ -165,9 +181,7 @@ impl BoardScreen {
 
 /// How many deferred units come back within a day, and which is next.
 fn coming_back(rows: &[ApiRow]) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+    let now = now_ms();
     let soon = rows
         .iter()
         .filter(|r| r.since.is_some_and(|t| t - now < DAY_MS))
@@ -206,11 +220,20 @@ impl Screen for BoardScreen {
 
     fn subtitle(&self, cx: &App) -> Vec<Span> {
         let [on_you, working, owed] = self.counts;
+        let fresh = (self.fresh > 0).then(|| {
+            Span::dot(
+                appearance::get(cx).accent.accent,
+                format!("{} new", self.fresh),
+            )
+        });
         vec![
             Span::dot(lane_color(Lane::YourTurn, cx), format!("{on_you} on you")),
             Span::dot(lane_color(Lane::Working, cx), format!("{working} working")),
             Span::dot(lane_color(Lane::Owed, cx), format!("{owed} owed")),
         ]
+        .into_iter()
+        .chain(fresh)
+        .collect()
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -289,6 +312,7 @@ impl Row for BoardRow {
             } else {
                 text.primary.0
             })
+            .when(r.fresh, |el| el.font_weight(FontWeight::SEMIBOLD))
             .truncate()
             .child(r.title.clone());
         let context = a
@@ -301,6 +325,7 @@ impl Row for BoardRow {
             })
             .truncate()
             .child(r.context.clone());
+        let mark = rot(r, cx);
         let age = a
             .text(div(), &types.mono_meta)
             .w(px(70.))
@@ -309,7 +334,7 @@ impl Row for BoardRow {
             .items_center()
             .justify_end()
             .gap(px(6.))
-            .text_color(text.tertiary.0)
+            .text_color(mark.unwrap_or(text.tertiary.0))
             .when(selected, |el| el.child(enter_keycap(cx)))
             .children(r.since.map(fmt::ago));
         let progress = div()
@@ -345,13 +370,16 @@ impl Row for BoardRow {
             .children(progress)
             .child(age);
         div()
+            .relative()
             .h(px(m.height))
             .py(px(m.padding_y))
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(tile(r, m.tile, selected, cx))
+            .children(mark.map(bar))
+            .when(r.fresh, |el| el.child(fresh_dot(r, cx)))
+            .child(tile(r, m.tile, selected, mark, cx))
             .child(
                 div()
                     .flex_1()
@@ -369,8 +397,61 @@ fn live_id(r: &ApiRow) -> SharedString {
     format!("live-{}", r.id).into()
 }
 
-/// The kind of row, as a tinted icon on a small tile.
-fn tile(r: &ApiRow, size: f32, selected: bool, cx: &App) -> impl IntoElement {
+/// Warn, then danger, as a row on you or owed goes untouched.
+fn rot(r: &ApiRow, cx: &App) -> Option<Hsla> {
+    let a = appearance::get(cx);
+    if !matches!(r.lane, Lane::YourTurn | Lane::Owed) {
+        return None;
+    }
+    match now_ms() - r.since? {
+        idle if idle >= ROTTING_MS => Some(a.base.status.danger.color.0),
+        idle if idle >= STALE_MS => Some(a.base.status.warn.color.0),
+        _ => None,
+    }
+}
+
+/// A short bar at the row's left edge.
+fn bar(color: Hsla) -> impl IntoElement {
+    div()
+        .absolute()
+        .left(px(2.))
+        .top(px(10.))
+        .bottom(px(10.))
+        .w(px(3.))
+        .rounded_full()
+        .bg(color)
+}
+
+/// A breathing accent dot at the row's left edge.
+fn fresh_dot(r: &ApiRow, cx: &App) -> impl IntoElement {
+    let accent = appearance::get(cx).accent.accent;
+    div()
+        .absolute()
+        .left(px(0.))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(
+            div().size(px(7.)).rounded_full().bg(accent).with_animation(
+                SharedString::from(format!("fresh-{}", r.id)),
+                Animation::new(BREATH)
+                    .repeat()
+                    .with_easing(pulsating_between(0.3, 1.)),
+                |dot, delta| dot.opacity(delta),
+            ),
+        )
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The kind of row, as a tinted icon on a small tile; a rotting row's tile
+/// takes its colour.
+fn tile(r: &ApiRow, size: f32, selected: bool, mark: Option<Hsla>, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
     let s = &a.base.status;
     let (icon, color) = match (r.lane, r.kind) {
@@ -381,7 +462,7 @@ fn tile(r: &ApiRow, size: f32, selected: bool, cx: &App) -> impl IntoElement {
         (_, Kind::Ready) => (IconName::CircleCheck, s.ok.color.0),
         (_, Kind::Failed) => (IconName::TriangleAlert, s.danger.color.0),
         (_, Kind::Unit) if selected => (IconName::Terminal, a.accent.accent),
-        (_, Kind::Unit) => (IconName::Terminal, a.base.text.secondary.0),
+        (_, Kind::Unit) => (IconName::Terminal, mark.unwrap_or(a.base.text.secondary.0)),
     };
     div()
         .size(px(size))
@@ -390,7 +471,7 @@ fn tile(r: &ApiRow, size: f32, selected: bool, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .rounded(px(a.frame.radius.control.max(4.)))
-        .bg(a.base.text.chrome.alpha(0.06))
+        .bg(mark.map_or(a.base.text.chrome.alpha(0.06), |m| m.alpha(0.14)))
         .child(Icon::new(icon).size(px(a.base.icon.size)).text_color(color))
 }
 
