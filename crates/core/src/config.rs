@@ -39,7 +39,14 @@ pub const ENV_ROOT: &str = "UPLINK_WORKSPACE";
 const DEFAULT_TICK_MS: i64 = 30_000;
 const MIN_TICK_MS: i64 = 5_000;
 /// Keys the committed layer may not set.
-const BASE_ONLY: &[&str] = &["workspace", "workspaces", "slack", "paths", "appearance"];
+const BASE_ONLY: &[&str] = &[
+    "workspace",
+    "workspaces",
+    "slack",
+    "paths",
+    "appearance",
+    "hotkey",
+];
 
 // ===== public types =====
 
@@ -66,6 +73,8 @@ pub struct Config {
     pub keys: toml::Table,
     /// How the app looks; the app reads it, so its shape lives there.
     pub appearance: toml::Table,
+    /// A chord, `cmd-shift-u`, that shows or hides the app from any app.
+    pub hotkey: Option<String>,
     /// Anything a committed layer tried to set that it may not. Reported, not
     /// obeyed.
     #[serde(skip)]

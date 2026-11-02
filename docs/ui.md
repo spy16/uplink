@@ -11,6 +11,8 @@ In `~/.uplink/config.toml` only (a workspace's config may not set it). Read
 when the app starts.
 
 ```toml
+hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front; off when unset
+
 [appearance]
 frame = "tight"           # tight | rounded | flush
 backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them
