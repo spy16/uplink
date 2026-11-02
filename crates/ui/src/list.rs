@@ -46,8 +46,6 @@ pub struct List<R: Row> {
     reveal: Rc<Cell<bool>>,
     /// Sections without panels, for a list that sits in a panel of its own.
     plain: bool,
-    /// Each row on a card of its own, for rows with more to say.
-    cards: bool,
     /// Foldable sections clicked open, by title.
     unfolded: HashSet<SharedString>,
     /// Set by [`Self::select_id`]: the selected row's section opens once the
@@ -64,7 +62,6 @@ impl<R: Row> List<R> {
             scroll: ScrollHandle::new(),
             reveal: Rc::default(),
             plain: false,
-            cards: false,
             unfolded: HashSet::new(),
             open_selected: false,
             focus_handle: cx.focus_handle(),
@@ -76,17 +73,16 @@ impl<R: Row> List<R> {
         self
     }
 
-    pub fn cards(mut self, cards: bool) -> Self {
-        self.cards = cards;
-        self
-    }
-
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus_handle.clone()
     }
 
     pub fn selected(&self) -> Option<&R::Id> {
         self.selected.as_ref()
+    }
+
+    pub fn select_first(&mut self, cx: &mut Context<Self>) {
+        self.edge(false, cx);
     }
 
     /// Select the row with `id`, now or once it is listed.
@@ -266,18 +262,9 @@ impl<R: Row> List<R> {
                 div()
                     .relative()
                     .border_1()
-                    .map(|el| {
-                        if self.cards {
-                            el.mx(px(8.))
-                                .rounded(px(a.frame.radius.button.max(6.)))
-                                .bg(a.base.fill.inset_card.0)
-                                .border_color(a.base.fill.raised.0)
-                        } else {
-                            el.mx(px(6.))
-                                .rounded(px(a.frame.radius.control))
-                                .border_color(gpui::transparent_black())
-                        }
-                    })
+                    .mx(px(6.))
+                    .rounded(px(a.frame.radius.control))
+                    .border_color(gpui::transparent_black())
                     .hover(|el| el.bg(a.base.fill.hover.0))
                     .when(selected && focused, |el| {
                         el.bg(a.accent.soft)
@@ -320,18 +307,11 @@ impl<R: Row> List<R> {
         } else {
             widgets::panel(Surface::Card, cx)
         };
-        let gap = if self.cards { 8. } else { 2. };
         section
             .flex_shrink_0()
-            .pb(px(if folded {
-                4.
-            } else if self.cards {
-                8.
-            } else {
-                6.
-            }))
+            .pb(px(if folded { 4. } else { 6. }))
             .child(header)
-            .child(div().flex().flex_col().gap(px(gap)).children(rows))
+            .child(div().flex().flex_col().gap(px(2.)).children(rows))
     }
 }
 
