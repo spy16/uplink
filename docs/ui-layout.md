@@ -99,6 +99,10 @@ count chip (mono 11, fill white .07, radius 7).
   owed = clock (owed), deferred = moon (deferred; row title drops to .74).
 - **Comfortable** (`B.rows.board_comfortable`): title over context.
   **Compact** (`B.rows.board_compact`): context inline after title on one line; title max 64% width. Fits 22+ rows.
+- **New**: a unit on you whose README changed since you last opened or left it. A 7px accent dot breathing
+  at the left edge (2.4 s, opacity .3–1) and a semibold title; the subtitle counts them ("2 new").
+- **Stale / rotting**: a row on you or owed untouched 2 / 5 days. A 3px bar at the left edge, the age, the tile
+  fill (.14) and a unit's icon in `status.warn` / `status.danger`.
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
 - Hints: `↵ Open · J K Move · H L Side · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
