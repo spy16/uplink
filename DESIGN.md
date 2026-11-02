@@ -150,7 +150,7 @@ pub trait Item: Send + Sync {
 
 As `uplink-core` does it:
 
-- **One unit, one tmux session**, named from the workspace and slug, started with `claude --session-id <id>` the first time and `--resume <id>` after, `--settings` pointing at a hook file, `--add-dir` at the unit's checkouts, in the workspace's environment.
+- **One unit, one tmux session**, named from the workspace and slug, started with `claude --session-id <id>` the first time and `--resume <id>` after, `--settings` pointing at a hook file, `--add-dir` at the unit's checkouts, `--remote-control` named after the session, in the workspace's environment. `/clear` and `/resume` move the agent to a new conversation; its SessionStart hook writes that id to `session:`, so a restart resumes the conversation it was on. Control keeps its id the same way, in `control.state.json`.
 - **Hooks keep the file honest.** `UserPromptSubmit`, `PreToolUse`, `PostToolUse` → `uplink turn <slug> agent`; `PermissionRequest` and the permission and question notifications → `asking`; `Stop`, idle → `you`. The file changes, the watcher fires, the board flips. `working: true` counts only while the session is live.
 - **Typing into it happens only at its prompt**: PR feedback, a `say` schedule, `uplink send`, a palette message — one bracketed paste, Enter after, never mid-turn and never onto a dialog.
 - **Attach from anywhere.** `uplink attach <slug>` is the same session the app shows. Remote mode is Claude's own and works because the process is Claude's own.
@@ -240,7 +240,7 @@ pub trait Module: Send + Sync {
 }
 ```
 
-**Agents** — `[agent]` config blocks, as `uplink-core`'s `Agent`: command, flags for settings, resume, session id and added directories. A CLI that lacks a flag loses the feature that needs it, and is still a terminal.
+**Agents** — `[agent]` config blocks, as `uplink-core`'s `Agent`: command, flags for settings, resume, session id, added directories and Remote Control. A CLI that lacks a flag loses the feature that needs it, and is still a terminal.
 
 **Providers** — any executable. `uplink-<name> items` on `PATH` prints JSON items polled on the tick; `[hooks]` in config runs a command on an event with the event as JSON on stdin.
 

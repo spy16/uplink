@@ -3,11 +3,13 @@
 //! prints the board; `uplink attach <slug>` drops you into the agent's tmux
 //! session. Configuration lives in `~/.uplink/config.toml`, never here.
 
+use std::io::{IsTerminal, Read};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
+use uplink_api::core::session;
 use uplink_api::{Host, Lane, Turn, units::Units};
 
 #[derive(Parser)]
@@ -101,6 +103,9 @@ enum Cmd {
     /// What an agent hook reports: agent, asking or you.
     #[command(hide = true)]
     Turn { slug: String, phase: String },
+    /// What control's SessionStart hook reports.
+    #[command(hide = true)]
+    Session,
 }
 
 #[derive(Subcommand)]
@@ -271,9 +276,30 @@ fn exec(cli: Cli) -> Result<()> {
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
         Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
         Cmd::Slack { cmd } => slack(&host, cmd)?,
-        Cmd::Turn { slug, phase } => units.report(&slug, &phase)?,
+        Cmd::Turn { slug, phase } => {
+            if let Some(id) = hook_session() {
+                host.core(&name)?.keep_session(Some(&slug), &id)?;
+            }
+            units.report(&slug, &phase)?
+        }
+        Cmd::Session => {
+            if let Some(id) = hook_session() {
+                host.core(&name)?.keep_session(None, &id)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// The conversation id a SessionStart hook hands over on stdin.
+fn hook_session() -> Option<String> {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return None;
+    }
+    let mut input = String::new();
+    stdin.read_to_string(&mut input).ok()?;
+    session::started(&input)
 }
 
 fn ls(units: &Units) {

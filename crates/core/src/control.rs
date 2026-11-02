@@ -86,6 +86,16 @@ pub fn tell(root: &Path, space: &Space, agent: &Agent, body: &str, source: &Sour
     start(root, space, agent, Some(&text)).map(|_| ())
 }
 
+/// Records the conversation control is on now, from its SessionStart hook.
+pub fn keep(root: &Path, id: &str) -> Result<()> {
+    let mut state = read(root);
+    if state.session == id {
+        return Ok(());
+    }
+    state.session = id.to_string();
+    write(root, &state)
+}
+
 pub fn live(space: &Space) -> bool {
     session::alive_at(&session(space))
 }
@@ -119,13 +129,17 @@ fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Res
         state.instructions = instructions.clone();
         write(root, &state)?;
     }
+    let settings = match agent.settings_flag {
+        Some(_) => Some(session::write_control_hooks(root)?),
+        None => None,
+    };
     let launch = Launch {
         session: &name,
         dir: root,
         env: &space.env,
         id: (!state.session.is_empty()).then_some(state.session.as_str()),
         resume,
-        settings: None,
+        settings: settings.as_deref(),
         extra: None,
         instructions: Some(&instructions),
         prompt,
