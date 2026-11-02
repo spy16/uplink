@@ -323,10 +323,17 @@ impl Row for BoardRow {
             a.base.rows.board_comfortable
         };
         let title = title.text_size(px(13.5));
-        let (title, inline, below) = if compact {
-            (title.max_w(relative(0.64)), Some(context.flex_1()), None)
-        } else {
-            (title.flex_1(), None, Some(context))
+        // A unit on you needs no line saying so: its progress takes the line.
+        let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit && !r.asking;
+        let (title, inline, progress, below) = match (compact, on_you) {
+            (true, _) => (
+                title.max_w(relative(0.64)),
+                Some(context.flex_1()),
+                Some(progress),
+                None,
+            ),
+            (false, false) => (title.flex_1(), None, Some(progress), Some(context)),
+            (false, true) => (title.flex_1(), None, None, Some(progress)),
         };
         let line = div()
             .flex()
@@ -335,7 +342,7 @@ impl Row for BoardRow {
             .when(r.live, |el| el.child(widgets::live_dot(live_id(r), cx)))
             .child(title)
             .children(inline)
-            .child(progress)
+            .children(progress)
             .child(age);
         div()
             .h(px(m.height))
