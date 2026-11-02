@@ -5,6 +5,7 @@
 pub mod appearance;
 pub mod ctx;
 pub mod fmt;
+mod hotkey;
 pub mod list;
 mod palette;
 mod plugin;
@@ -128,6 +129,9 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         plugin.install(cx);
     }
     cx.bind_keys(terminal::bindings());
+    if let Some(chord) = &ctx::host(cx).config().hotkey {
+        hotkey::install(chord, cx);
+    }
     cx.set_menus([Menu::new("Uplink").items([
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),
