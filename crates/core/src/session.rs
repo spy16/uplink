@@ -32,6 +32,8 @@ pub const SOCKET: &str = "uplink";
 /// Hook wiring, written per session. Gitignored — it is machine state.
 pub const SESSIONS: &str = "sessions";
 const SETTINGS: &str = "settings.json";
+/// Control's folder under [`SESSIONS`]: `~` keeps it apart from every slug.
+const CONTROL_HOOKS: &str = "~control";
 /// How long to let a fresh pane settle before typing into it anyway.
 const READY_POLL: Duration = Duration::from_millis(250);
 
@@ -60,6 +62,8 @@ pub struct Agent {
     /// How this agent is given instructions on top of its own system prompt.
     /// `None` means it cannot be, and control runs without them.
     pub append_prompt_flag: Option<String>,
+    /// How this agent is told to take Remote Control, named after its session.
+    pub remote_control_flag: Option<String>,
 }
 
 /// Which workspace a session belongs to: its tmux namespace, and the
@@ -84,6 +88,7 @@ impl Default for Agent {
             session_id_flag: Some("--session-id".into()),
             add_dir_flag: Some("--add-dir".into()),
             append_prompt_flag: Some("--append-system-prompt".into()),
+            remote_control_flag: Some("--remote-control".into()),
         }
     }
 }
@@ -208,6 +213,15 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
     if let (Some(flag), Some(text)) = (&agent.append_prompt_flag, l.instructions) {
         argv.push(flag.clone());
         argv.push(text.to_string());
+    }
+    if let Some(flag) = &agent.remote_control_flag {
+        argv.push(flag.clone());
+        argv.push(
+            l.session
+                .trim_start_matches("uplink")
+                .trim_start_matches(['-', '~'])
+                .to_string(),
+        );
     }
     let flag = if l.resume {
         &agent.resume_flag
@@ -375,6 +389,28 @@ pub fn capture(space: &Space, slug: &str, lines: u32) -> Result<String> {
         &format!("-{lines}"),
     ])?;
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// The conversation a SessionStart hook's input names. `/clear` and `/resume`
+/// move a session to a new conversation, and nothing else says so.
+pub fn started(hook_input: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(hook_input).ok()?;
+    if v["hook_event_name"] != "SessionStart" {
+        return None;
+    }
+    v["session_id"].as_str().map(str::to_string)
+}
+
+/// Control's hooks: only SessionStart, so a restart resumes the conversation
+/// it is on.
+pub fn write_control_hooks(root: &Path) -> Result<std::path::PathBuf> {
+    let body = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
+        "type": "command",
+        "command": format!("{} --root {} session", cli_path(), root.display()),
+    }]}]}});
+    let path = settings_path(root, CONTROL_HOOKS);
+    store::write(&path, &format!("{body:#}\n"))?;
+    Ok(path)
 }
 
 /// Where a unit's hook settings live. Gitignored: it names absolute paths on

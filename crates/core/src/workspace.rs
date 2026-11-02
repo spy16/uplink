@@ -183,6 +183,20 @@ impl Workspace {
         control::tell(&self.root, &self.space, &self.agent, body, source)
     }
 
+    /// What a SessionStart hook reports: the conversation the agent is on
+    /// now, kept so the next start resumes it. No slug: control.
+    pub fn keep_session(&self, slug: Option<&str>, id: &str) -> Result<()> {
+        let Some(slug) = slug else {
+            return control::keep(&self.root, id);
+        };
+        if self.unit(slug)?.session() != Some(id) {
+            self.update(slug, |d| {
+                d.set_front(unit::SESSION, id);
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn control_activity(&self) -> Option<String> {
         control::activity(&self.root, &self.space)
     }
