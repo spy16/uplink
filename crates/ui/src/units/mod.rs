@@ -20,7 +20,7 @@ pub const ID: &str = "units";
 actions!(
     units,
     [
-        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface
+        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, LeftSide, RightSide
     ]
 );
 
@@ -106,6 +106,10 @@ impl UiPlugin for Core {
             KeyBinding::new("s", Start, Some("Board && !Input")),
             KeyBinding::new("x", Close, Some("Board && !Input")),
             KeyBinding::new("u", Surface, Some("Board && !Input")),
+            KeyBinding::new("h", LeftSide, Some("Board && !Input")),
+            KeyBinding::new("left", LeftSide, Some("Board && !Input")),
+            KeyBinding::new("l", RightSide, Some("Board && !Input")),
+            KeyBinding::new("right", RightSide, Some("Board && !Input")),
             KeyBinding::new("cmd-n", NewUnit, None),
             KeyBinding::new("cmd-shift-j", NextOnYou, None),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),

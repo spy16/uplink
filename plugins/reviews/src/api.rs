@@ -130,6 +130,7 @@ impl Plugin for Reviews {
             progress: None,
             since: None,
             asking: false,
+            fresh: false,
             live: reviews.iter().any(|r| r.live),
             kind: Kind::Pr,
             target: Target::Plugin {

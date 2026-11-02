@@ -45,7 +45,7 @@ hairline = { color = "#FFFFFF", alpha = 0.08 }         # only drawn when separat
 [surface_alpha]              # opacity applied to base.toml [surface] colours
 sidebar = 0.78
 toolbar = 0.0                # floating: no fill
-card = 0.82                  # lanes, sections, status strip
+card = 0.92                  # lanes, sections, status strip
 reading = 0.88               # note page, brief tab
 terminal = 0.92              # agent/shell terminal, job output, code blocks
 hint_bar = 0.84
