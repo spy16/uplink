@@ -44,7 +44,7 @@ hairline = { color = "#FFFFFF", alpha = 0.08 }
 [surface_alpha]
 sidebar = 0.82
 toolbar = 0.50
-card = 0.80
+card = 0.90
 reading = 0.90
 terminal = 0.86
 hint_bar = 0.90

@@ -78,8 +78,9 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 ## 2. Board
 
 Toolbar: "Board", subtitle counts (on you / working / owed).
-Content: one **lane panel** per lane, stacked with `panel_gap`, in order **Your turn, Working, Owed, Deferred**.
-Empty lanes are hidden.
+Content: two columns of equal width, `panel_gap` apart, each a stack of **lane panels**. Left: **Your turn**.
+Right: **Working, Owed, Deferred**. Empty lanes are hidden. Each column scrolls and keeps its own selection;
+H/← and L/→ move the keys between them.
 
 **Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
 count chip (mono 11, fill white .07, radius 7).
@@ -90,7 +91,6 @@ count chip (mono 11, fill white .07, radius 7).
 |---|---|---|
 | kind tile | 28 (22 compact) | rounded square, fill white .06, 16px icon tinted by kind |
 | text | 1fr | title (`row_title`, ellipsis) + context (`meta`, secondary, ellipsis) |
-| who | 160 | 20px avatar circle with initial + name; "you" avatar = accent/ink |
 | progress | 84 | pips (`B.progress_pips`, one per task, filled = done) + "1/3" mono |
 | age | 70 | mono 12 right-aligned ("12h", "47m", "in 13h"); selected row prefixes an accent ↵ keycap |
 
@@ -99,8 +99,12 @@ count chip (mono 11, fill white .07, radius 7).
   owed = clock (owed), deferred = moon (deferred; row title drops to .74).
 - **Comfortable** (`B.rows.board_comfortable`): title over context.
   **Compact** (`B.rows.board_compact`): context inline after title on one line; title max 64% width. Fits 22+ rows.
+- **New**: a unit on you whose README changed since you last opened or left it. A 7px accent dot breathing
+  at the left edge (2.4 s, opacity .3–1) and a semibold title; the subtitle counts them ("2 new").
+- **Stale / rotting**: a row on you or owed untouched 2 / 5 days. A 3px bar at the left edge, the age, the tile
+  fill (.14) and a unit's icon in `status.warn` / `status.danger`.
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
-- Hints: `↵ Open · J K Move · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+- Hints: `↵ Open · J K Move · H L Side · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
 ## 3. Command palette (overlay on any screen; ⌘K)
 

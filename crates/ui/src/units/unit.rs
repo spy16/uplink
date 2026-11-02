@@ -66,11 +66,16 @@ impl UnitScreen {
             _events: events,
         };
         screen.reload(cx);
-        let host = ctx::host(cx);
-        if let Ok(units) = host.units(&ctx::workspace(cx)) {
-            let _ = units.seen(&screen.slug);
-        }
+        screen.mark_seen(cx);
+        cx.on_release(|this, cx| this.mark_seen(cx)).detach();
         screen
+    }
+
+    /// What changed while you were here is not new when you leave.
+    fn mark_seen(&self, cx: &App) {
+        if let Ok(units) = ctx::host(cx).units(&ctx::workspace(cx)) {
+            let _ = units.seen(&self.slug);
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

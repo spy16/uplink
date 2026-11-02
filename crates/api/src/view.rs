@@ -34,6 +34,8 @@ pub struct Row {
     /// Last change, in epoch ms.
     pub since: Option<i64>,
     pub asking: bool,
+    /// On you, and changed since you last opened it.
+    pub fresh: bool,
     /// Its agent's session is up.
     pub live: bool,
     pub kind: Kind,
