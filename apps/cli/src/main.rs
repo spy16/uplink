@@ -102,9 +102,12 @@ enum Cmd {
     /// What an agent hook reports: agent, asking or you.
     #[command(hide = true)]
     Turn { slug: String, phase: String },
-    /// What control's SessionStart hook reports.
+    /// What a SessionStart hook reports: control's, or a review's.
     #[command(hide = true)]
-    Session,
+    Session {
+        #[arg(long)]
+        review: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -291,9 +294,13 @@ fn exec(cli: Cli) -> Result<()> {
             }
             units.report(&slug, &phase)?
         }
-        Cmd::Session => {
+        Cmd::Session { review } => {
             if let Some(id) = hook_session() {
-                host.core(&name)?.keep_session(None, &id)?;
+                let ws = host.core(&name)?;
+                match review {
+                    Some(r) => ws.keep_review_session(&r, &id)?,
+                    None => ws.keep_session(None, &id)?,
+                }
             }
         }
     }

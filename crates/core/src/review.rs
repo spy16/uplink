@@ -220,13 +220,17 @@ pub fn start(
         Some(p) => Some(format!("{}\n\n{p}", opening(review))),
         None => Some(opening(review)),
     };
+    let settings = match agent.settings_flag {
+        Some(_) => Some(session::write_review_hooks(root, &review.id)?),
+        None => None,
+    };
     let launch = Launch {
         session: &name,
         dir: root,
         env: &space.env,
         id: Some(&review.session),
         resume,
-        settings: None,
+        settings: settings.as_deref(),
         extra: None,
         instructions: Some(&instructions),
         prompt: opening.as_deref(),
