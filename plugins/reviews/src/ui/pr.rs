@@ -11,7 +11,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
 use uplink_api::Host;
-use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
@@ -119,26 +118,6 @@ impl PrScreen {
             .map_or(&[], |d| &d.comments)
     }
 
-    fn kept(&self) -> Vec<&Comment> {
-        self.comments()
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !self.dropped.contains(i))
-            .map(|(_, c)| c)
-            .collect()
-    }
-
-    fn line_comments(&self) -> Vec<LineComment> {
-        self.kept()
-            .into_iter()
-            .map(|c| LineComment {
-                path: c.path.clone(),
-                line: c.line,
-                body: c.body.clone(),
-            })
-            .collect()
-    }
-
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let n = self.comments().len();
         if n == 0 {
@@ -213,23 +192,18 @@ impl PrScreen {
         if self.busy.is_some() {
             return;
         }
-        let fails = self
-            .pr
-            .as_ref()
-            .and_then(|p| p.draft.as_ref())
-            .is_some_and(|d| d.fails);
-        let blocking = fails || self.kept().iter().any(|c| c.severity == "blocking");
-        let kept = self.line_comments();
-        let key = self.key.clone();
-        let what = if blocking {
-            "Changes requested on"
-        } else {
-            "Review submitted on"
-        };
+        let (key, dropped) = (self.key.clone(), self.dropped.clone());
         self.publish(
             "Submitting…",
-            what,
-            move |host, ws| api::submit(host, ws, &key, &kept, blocking),
+            move |host, ws| {
+                api::submit(host, ws, &key, &dropped).map(|blocking| {
+                    if blocking {
+                        "Changes requested on"
+                    } else {
+                        "Review submitted on"
+                    }
+                })
+            },
             cx,
             window,
         );
@@ -239,24 +213,21 @@ impl PrScreen {
         if self.busy.is_some() {
             return;
         }
-        let kept = self.line_comments();
-        let key = self.key.clone();
+        let (key, dropped) = (self.key.clone(), self.dropped.clone());
         self.publish(
             "Approving…",
-            "Approved",
-            move |host, ws| api::approve(host, ws, &key, &kept),
+            move |host, ws| api::approve(host, ws, &key, &dropped).map(|_| "Approved"),
             cx,
             window,
         );
     }
 
     /// Sends a review to GitHub off the main thread, saying `busy` until it
-    /// lands; then toasts `done` and goes back to the list.
+    /// lands; then toasts what `work` says it did and goes back to the list.
     fn publish(
         &mut self,
         busy: &'static str,
-        done: &'static str,
-        work: impl FnOnce(&Host, &str) -> anyhow::Result<()> + Send + 'static,
+        work: impl FnOnce(&Host, &str) -> anyhow::Result<&'static str> + Send + 'static,
         cx: &mut Context<Self>,
         window: &mut Window,
     ) {
@@ -273,7 +244,7 @@ impl PrScreen {
                 this.busy = None;
                 cx.notify();
                 match out {
-                    Ok(()) => {
+                    Ok(done) => {
                         toast(format!("{done} {short}"), window, cx);
                         navigate(list_route(), window, cx);
                     }

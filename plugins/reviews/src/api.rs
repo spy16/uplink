@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -225,27 +226,27 @@ pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Publishes the draft with the comments you kept: changes requested when
-/// the PR fails or one of them blocks, else a comment.
-pub fn submit(
-    host: &Host,
-    ws: &str,
-    key: &str,
-    kept: &[LineComment],
-    blocking: bool,
-) -> Result<()> {
-    let event = if blocking {
-        "REQUEST_CHANGES"
-    } else {
-        "COMMENT"
-    };
-    publish(host, ws, key, event, true, kept)
+/// Publishes the draft without the comments `dropped` names, by index:
+/// changes requested when the PR fails or a kept comment blocks, else a
+/// comment. Returns whether it requested changes.
+pub fn submit(host: &Host, ws: &str, key: &str, dropped: &BTreeSet<usize>) -> Result<bool> {
+    publish(host, ws, key, None, dropped)
 }
 
-/// Approves with the comments you kept; the summary is the draft's verdict,
-/// so it stays out.
-pub fn approve(host: &Host, ws: &str, key: &str, kept: &[LineComment]) -> Result<()> {
-    publish(host, ws, key, "APPROVE", false, kept)
+/// Approves without the comments `dropped` names; the summary is the
+/// draft's verdict, so it stays out.
+pub fn approve(host: &Host, ws: &str, key: &str, dropped: &BTreeSet<usize>) -> Result<()> {
+    publish(host, ws, key, Some("APPROVE"), dropped).map(|_| ())
+}
+
+/// The PR under review that `raw` names: `owner/repo#n`, `repo#n` or a link.
+pub fn find(host: &Host, ws: &str, raw: &str) -> Result<PrView> {
+    let key = link(raw);
+    views(host.core(ws)?)
+        .into_iter()
+        .flat_map(|r| r.prs)
+        .find(|p| p.key == raw || short(&p.key) == raw || key.as_deref() == Some(&p.key))
+        .with_context(|| format!("{raw} is not under review"))
 }
 
 /// Replaces the draft's summary, the review body it publishes.
@@ -277,29 +278,44 @@ pub fn short(key: &str) -> &str {
     key.split_once('/').map_or(key, |(_, rest)| rest)
 }
 
+/// `event` is `APPROVE`, else the draft's own verdict with its summary.
+/// Returns whether it requested changes.
 fn publish(
     host: &Host,
     ws: &str,
     key: &str,
-    event: &str,
-    summary: bool,
-    kept: &[LineComment],
-) -> Result<()> {
+    event: Option<&str>,
+    dropped: &BTreeSet<usize>,
+) -> Result<bool> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
         anyhow::bail!("{} has no draft yet", short(key));
     };
-    github::submit(
-        key,
-        &draft.head,
-        event,
-        if summary { &draft.summary } else { "" },
-        kept,
-        &w.space().env,
-    )?;
+    let kept: Vec<&review::Comment> = draft
+        .comments
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !dropped.contains(i))
+        .map(|(_, c)| c)
+        .collect();
+    let blocking = draft.fails || kept.iter().any(|c| c.severity == "blocking");
+    let (event, body) = match event {
+        Some(e) => (e, ""),
+        None if blocking => ("REQUEST_CHANGES", draft.summary.as_str()),
+        None => ("COMMENT", draft.summary.as_str()),
+    };
+    let lines: Vec<LineComment> = kept
+        .into_iter()
+        .map(|c| LineComment {
+            path: c.path.clone(),
+            line: c.line,
+            body: c.body.clone(),
+        })
+        .collect();
+    github::submit(key, &draft.head, event, body, &lines, &w.space().env)?;
     w.refresh_prs(true)?;
-    Ok(())
+    Ok(event == "REQUEST_CHANGES")
 }
 
 fn views(ws: &Workspace) -> Vec<ReviewView> {
