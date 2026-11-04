@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-    MouseButton, ObjectFit, Pixels, SharedString, Stateful, WeakEntity, Window, actions, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity, Window,
+    actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -46,6 +46,7 @@ pub struct Shell {
     sidebar: bool,
     overlay: Option<AnyView>,
     focus_handle: FocusHandle,
+    _front: Subscription,
 }
 
 /// The shell, for helpers called from anywhere in the app.
@@ -67,6 +68,11 @@ impl Shell {
     ) -> Self {
         cx.set_global(Nav(cx.entity().downgrade()));
         cx.set_global(Plugins(plugins.clone()));
+        cx.set_global(widgets::Front(window.is_window_active()));
+        let front = cx.observe_window_activation(window, |_, window, cx| {
+            cx.set_global(widgets::Front(window.is_window_active()));
+            window.refresh();
+        });
         let mut shell = Self {
             pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
             plugins,
@@ -76,6 +82,7 @@ impl Shell {
             sidebar: true,
             overlay: None,
             focus_handle: cx.focus_handle(),
+            _front: front,
         };
         if let Some(first) = shell.pages.first().cloned() {
             shell.open(first.route, false, window, cx);
