@@ -262,7 +262,7 @@ pub trait Module: Send + Sync {
 - **Menu bar item** with the *Your turn* count across workspaces and the top five. Notifications for a turn ending, a question or permission (with its text), a deferral back, a verdict, a failed schedule; clicking opens the item and focuses the terminal.
 - **Palette** (`⌘K`): the open screen's commands first, then global, then units, PRs and workspaces; *Send to control* (`⌘↵`) and *New unit* with what you typed, always last.
 - **Keys** are `uplink-core`'s keymap — actions, contexts, chord spelling, `[keys]` layering — loaded from core and installed as the native menu too. Defaults: `⌘K` palette · `⌘N` new unit · `⌘0` control · `⌘1`–`⌘3` screens · `⌘⇧W` workspace · `⌘⇧J` next on you · `⌘]` side pane · `j k ↵ d t c x` move, open, defer, task, close, tick · `a r o` on a PR · `space r /` on lists · `⌘/` every key here.
-- **Speed.** Cold start reads config and scans every workspace's `units/`, then draws; GitHub is never on the start path. Every write goes through a `Workspace` actor; the UI renders a `Snapshot` published after each write and each watch settle (120 ms); transcript tails on a 1 s settle.
+- **Speed.** The main thread only draws and swaps in new state; anything that reads disk, starts a process or goes to the network runs on a background thread. Each workspace's board is one snapshot, rebuilt in the background after each watch settle (120 ms; transcripts 1 s), that the board, sidebar and palette all read. Events name the units they touch, so a unit page reloads only for its own. Main-thread stalls over two frames, and handlers over one, go to `~/.uplink/logs/slow.log`.
 
 ---
 

@@ -369,7 +369,7 @@ fn show(units: &Units, slug: &str) -> Result<()> {
         let title = pr.title.as_deref().unwrap_or("");
         println!("  {}  {state}  {title}", pr.label);
     }
-    for c in &u.checkouts {
+    for c in &units.checkouts(slug) {
         let dirty = if c.dirty { " (dirty)" } else { "" };
         println!(
             "checkout {} @ {}{dirty}  {}",

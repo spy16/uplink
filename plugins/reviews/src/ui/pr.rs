@@ -21,7 +21,7 @@ use super::{
     Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, PrevComment, PrevPr,
     ShowComments, ShowSession, ShowSummary, Submit, ToggleComment, list_route, pr_route,
 };
-use crate::api::{self, PrView, Section};
+use crate::api::{self, PrView, ReviewView, Section};
 
 // ===== constants =====
 
@@ -46,13 +46,14 @@ pub struct PrScreen {
     /// The review's session, attached once the tab is shown.
     terminal: Option<Entity<Terminal>>,
     focus_handle: FocusHandle,
+    loading: Task<()>,
     _events: Task<()>,
 }
 
 impl PrScreen {
     pub fn new(key: String, cx: &mut Context<Self>) -> Self {
         let events = ctx::subscribe(cx, |this: &mut Self, event, cx| {
-            if ctx::concerns(event, cx) {
+            if super::shows(event, cx) {
                 this.reload(cx);
             }
         });
@@ -67,6 +68,7 @@ impl PrScreen {
             siblings: Vec::new(),
             terminal: None,
             focus_handle: cx.focus_handle(),
+            loading: Task::ready(()),
             _events: events,
         };
         screen.reload(cx);
@@ -75,8 +77,15 @@ impl PrScreen {
 
     /// A new draft resets what was kept.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        let review = api::of(&host, &ctx::workspace(cx), &self.key);
+        let key = self.key.clone();
+        self.loading = ctx::load(
+            cx,
+            move |host, ws| api::of(host, ws, &key),
+            |this, review, cx| this.apply(review, cx),
+        );
+    }
+
+    fn apply(&mut self, review: anyhow::Result<ReviewView>, cx: &mut Context<Self>) {
         let found = review.and_then(|r| {
             self.siblings = r.prs.iter().map(|p| p.key.clone()).collect();
             r.prs

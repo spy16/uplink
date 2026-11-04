@@ -3,6 +3,7 @@ mod pr;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
+use uplink_api::Event;
 use uplink_ui::{
     AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt_described, report,
 };
@@ -35,6 +36,12 @@ actions!(
 );
 
 pub struct ReviewsUi;
+
+/// Whether an event changes what the reviews screens show.
+fn shows(event: &Event, cx: &App) -> bool {
+    ctx::from_plugin(event, ID, cx)
+        || (ctx::concerns(event, cx) && matches!(event, Event::Prs { .. }))
+}
 
 fn list_route() -> Route {
     Route::new(ID, "list")

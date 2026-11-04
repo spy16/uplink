@@ -10,7 +10,9 @@ use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::IconName;
 use uplink_api::{Kind, Lane, Row, Target};
 
-use crate::{AnyScreen, Command, Page, Route, UiPlugin, ctx, fmt, navigate, switch_workspace};
+use crate::{
+    AnyScreen, Command, Page, Route, UiPlugin, boards, ctx, fmt, navigate, switch_workspace,
+};
 
 pub use board::BoardScreen;
 pub use unit::UnitScreen;
@@ -32,10 +34,7 @@ impl UiPlugin for Core {
     }
 
     fn pages(&self, cx: &App) -> Vec<Page> {
-        let on_you = ctx::host(cx)
-            .units(&ctx::workspace(cx))
-            .map(|u| u.board().count(Lane::YourTurn))
-            .ok();
+        let on_you = Some(boards::get(cx).count(Lane::YourTurn));
         vec![Page {
             route: board_route(),
             title: "Board".into(),
@@ -129,16 +128,12 @@ impl UiPlugin for Core {
 /// The board's rows that `keep` keeps, each opening its item. A deferred one
 /// says when it comes back.
 fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Command> {
-    let host = ctx::host(cx);
-    let Ok(units) = host.units(&ctx::workspace(cx)) else {
-        return Vec::new();
-    };
-    units
-        .board()
+    boards::get(cx)
         .sections
-        .into_iter()
-        .flat_map(|s| s.rows)
+        .iter()
+        .flat_map(|s| &s.rows)
         .filter(|r| keep(r))
+        .cloned()
         .map(|row| {
             let target = row.target.clone();
             let icon = match row.kind {
@@ -165,12 +160,7 @@ fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Comma
 
 /// The first unit on you, opened.
 fn next_on_you(window: &mut Window, cx: &mut App) {
-    let host = ctx::host(cx);
-    let Ok(units) = host.units(&ctx::workspace(cx)) else {
-        return;
-    };
-    let board = units.board();
-    let next = board
+    let next = boards::get(cx)
         .sections
         .iter()
         .find(|s| s.lane == Lane::YourTurn)

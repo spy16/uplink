@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-    MouseButton, ObjectFit, Pixels, SharedString, Stateful, Task, WeakEntity, Window, actions, div,
-    img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    MouseButton, ObjectFit, Pixels, SharedString, Stateful, WeakEntity, Window, actions, div, img,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -46,7 +46,6 @@ pub struct Shell {
     sidebar: bool,
     overlay: Option<AnyView>,
     focus_handle: FocusHandle,
-    _events: Task<()>,
 }
 
 /// The shell, for helpers called from anywhere in the app.
@@ -68,7 +67,6 @@ impl Shell {
     ) -> Self {
         cx.set_global(Nav(cx.entity().downgrade()));
         cx.set_global(Plugins(plugins.clone()));
-        let events = ctx::subscribe(cx, |this, _, cx| this.refresh_pages(cx));
         let mut shell = Self {
             pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
             plugins,
@@ -78,7 +76,6 @@ impl Shell {
             sidebar: true,
             overlay: None,
             focus_handle: cx.focus_handle(),
-            _events: events,
         };
         if let Some(first) = shell.pages.first().cloned() {
             shell.open(first.route, false, window, cx);
@@ -470,6 +467,13 @@ impl Shell {
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
         shell.update(cx, |shell, cx| shell.open(route, true, window, cx));
+    }
+}
+
+/// Asks the plugins for the sidebar's entries again.
+pub fn refresh_pages(cx: &mut App) {
+    if let Some(shell) = cx.try_global::<Nav>().and_then(|n| n.0.upgrade()) {
+        shell.update(cx, |shell, cx| shell.refresh_pages(cx));
     }
 }
 

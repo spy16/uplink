@@ -31,6 +31,8 @@ pub struct Entry {
     pub unit: Unit,
     pub turn: Turn,
     pub lane: Lane,
+    /// Its agent's session is up.
+    pub live: bool,
     /// When you last looked at it; `None` means never, which sorts first.
     pub seen: Option<i64>,
 }
@@ -57,7 +59,8 @@ impl Queue {
     ) -> Self {
         let mut q = Queue::default();
         for unit in units {
-            let turn = unit.turn(live(&unit));
+            let live = live(&unit);
+            let turn = unit.turn(live);
             let lane = match &turn {
                 Turn::Done => continue,
                 // Idle at its prompt is where a standing unit lives, not a
@@ -73,6 +76,7 @@ impl Queue {
                 unit,
                 turn,
                 lane,
+                live,
             };
             match lane {
                 Lane::OnYou => q.on_you.push(entry),

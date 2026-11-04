@@ -3,6 +3,7 @@
 //! through `uplink_api` views and commands.
 
 pub mod appearance;
+mod boards;
 pub mod ctx;
 pub mod fmt;
 mod hotkey;
@@ -12,6 +13,7 @@ mod plugin;
 mod prompt;
 mod screen;
 mod shell;
+mod slow;
 pub mod terminal;
 mod units;
 pub mod widgets;
@@ -30,7 +32,9 @@ pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, UiPlugin};
 pub use prompt::{edit, prompt, prompt_described, prompt_previewed};
 pub use screen::{AnyScreen, Screen, Span};
-pub use shell::{Plugins, current_screen_commands, dismiss, navigate, overlay, switch_workspace};
+pub use shell::{
+    Plugins, current_screen_commands, dismiss, navigate, overlay, refresh_pages, switch_workspace,
+};
 pub use units::unit_route;
 
 use shell::Shell;
@@ -112,6 +116,8 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         host,
         workspace: workspace.into(),
     });
+    slow::watch(cx);
+    boards::install(cx);
 
     let mut all: Vec<Rc<dyn UiPlugin>> = vec![Rc::new(units::Core)];
     all.extend(plugins);

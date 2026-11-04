@@ -25,7 +25,6 @@ impl<'a> Units<'a> {
     /// Every lane, the core's rows first, then what plugins add.
     pub fn board(&self) -> Board {
         let q = self.ws.board();
-        let live = session::list(self.ws.space());
         let mut sections: Vec<Section> = [
             (Lane::YourTurn, &q.on_you),
             (Lane::Working, &q.working),
@@ -36,10 +35,7 @@ impl<'a> Units<'a> {
         .into_iter()
         .map(|(lane, entries)| Section {
             lane,
-            rows: entries
-                .iter()
-                .map(|e| self.row(e, live.contains(&e.unit.slug)))
-                .collect(),
+            rows: entries.iter().map(|e| self.row(e)).collect(),
         })
         .collect();
         for plugin in self.host.plugins() {
@@ -95,17 +91,6 @@ impl<'a> Units<'a> {
                     })
                     .collect()
             },
-            checkouts: self
-                .ws
-                .checkouts(slug)
-                .into_iter()
-                .map(|c| CheckoutView {
-                    repo: c.repo,
-                    branch: c.branch,
-                    path: c.path,
-                    dirty: c.dirty,
-                })
-                .collect(),
             above_tasks,
             below_tasks,
             activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
@@ -113,16 +98,30 @@ impl<'a> Units<'a> {
         })
     }
 
+    /// The unit's worktrees: a `git status` each, so slow with many.
+    pub fn checkouts(&self, slug: &str) -> Vec<CheckoutView> {
+        self.ws
+            .checkouts(slug)
+            .into_iter()
+            .map(|c| CheckoutView {
+                repo: c.repo,
+                branch: c.branch,
+                path: c.path,
+                dirty: c.dirty,
+            })
+            .collect()
+    }
+
     /// Opens a unit for `title`, `brief` under it; returns the slug it picked.
     pub fn create(&self, title: &str, brief: &str) -> Result<String> {
         let u = self.ws.new_unit_with(title, brief)?;
-        self.changed();
+        self.changed(&u.slug);
         Ok(u.slug)
     }
 
     pub fn add_task(&self, slug: &str, who: &str, what: &str) -> Result<()> {
         self.ws.add_task(slug, Actor::parse(who), what)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
@@ -132,7 +131,7 @@ impl<'a> Units<'a> {
         } else {
             self.ws.untick_task(slug, index)?;
         }
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
@@ -140,25 +139,25 @@ impl<'a> Units<'a> {
     pub fn defer(&self, slug: &str, when: &str, because: &str) -> Result<()> {
         let until = when::parse(when, time::now_ms()).map_err(|e| anyhow!(e))?;
         self.ws.defer(slug, until, because)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
     pub fn surface(&self, slug: &str) -> Result<()> {
         self.ws.surface(slug)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
     pub fn close(&self, slug: &str, conclusion: &str) -> Result<()> {
         self.ws.close(slug, conclusion)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
     pub fn reopen(&self, slug: &str) -> Result<()> {
         self.ws.reopen(slug)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
@@ -166,20 +165,20 @@ impl<'a> Units<'a> {
     /// already running.
     pub fn start(&self, slug: &str) -> Result<bool> {
         let started = self.ws.start(slug, None)?;
-        self.changed();
+        self.changed(slug);
         Ok(started)
     }
 
     /// Types `text` at the agent's prompt, starting it if it is down.
     pub fn send(&self, slug: &str, text: &str) -> Result<()> {
         self.ws.prompt(slug, text)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
     pub fn kill(&self, slug: &str) -> Result<()> {
         session::kill(self.ws.space(), slug)?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
@@ -200,7 +199,7 @@ impl<'a> Units<'a> {
     /// second one.
     pub fn checkout(&self, slug: &str, repo: &str, label: Option<&str>) -> Result<CheckoutView> {
         let c = self.ws.checkout(slug, repo, label)?;
-        self.changed();
+        self.changed(slug);
         Ok(CheckoutView {
             repo: c.repo,
             branch: c.branch,
@@ -218,15 +217,18 @@ impl<'a> Units<'a> {
     /// What an agent hook reports: `agent`, `asking`, or `you`.
     pub fn report(&self, slug: &str, phase: &str) -> Result<()> {
         self.ws.turn(slug, Phase::parse(phase))?;
-        self.changed();
+        self.changed(slug);
         Ok(())
     }
 
-    fn changed(&self) {
-        self.host.publish(Event::Units(self.name.to_string()));
+    fn changed(&self, slug: &str) {
+        self.host.publish(Event::Units {
+            workspace: self.name.to_string(),
+            slugs: vec![slug.to_string()],
+        });
     }
 
-    fn row(&self, e: &Entry, live: bool) -> Row {
+    fn row(&self, e: &Entry) -> Row {
         let u = &e.unit;
         let turn = turn(u, e.turn == uplink_core::Turn::Agent);
         let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
@@ -264,7 +266,7 @@ impl<'a> Units<'a> {
             },
             asking: turn == Turn::Asking,
             fresh: e.lane == queue::Lane::OnYou && changed > e.seen,
-            live,
+            live: e.live,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
         }

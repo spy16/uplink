@@ -5,19 +5,19 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight,
-    Hsla, SharedString, Subscription, Task, Window, div, prelude::*, pulsating_between, px,
-    relative,
+    Hsla, SharedString, Subscription, Window, div, prelude::*, pulsating_between, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use uplink_api::{Kind, Lane, Row as ApiRow, Target};
+use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target};
 
 use super::{
     AddTask, Close, Defer, LeftSide, Open, RightSide, Start, Surface, commands, unit_route,
 };
 use crate::appearance::{self, Density};
+use crate::boards::Boards;
 use crate::list::{List, Row, Section};
-use crate::{Hint, Route, Screen, Span, ctx, fmt, navigate, widgets};
+use crate::{Hint, Route, Screen, Span, boards, fmt, navigate, widgets};
 
 /// One breath of a fresh row's dot.
 const BREATH: Duration = Duration::from_millis(2400);
@@ -38,7 +38,7 @@ pub struct BoardScreen {
     counts: [usize; 3],
     /// Rows on you that changed since you last opened them.
     fresh: usize,
-    _events: Task<()>,
+    _boards: Subscription,
     _focus: [Subscription; 2],
 }
 
@@ -48,11 +48,7 @@ impl BoardScreen {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let left = cx.new(List::new);
         let right = cx.new(List::new);
-        let events = ctx::subscribe(cx, |this, event, cx| {
-            if ctx::concerns(event, cx) {
-                this.reload(cx);
-            }
-        });
+        let boards = cx.observe_global::<Boards>(|this, cx| this.reload(cx));
         let focus = [(&left, false), (&right, true)].map(|(list, on_right)| {
             cx.on_focus(&list.read(cx).focus_handle(), window, move |this, _, cx| {
                 this.on_right = on_right;
@@ -66,7 +62,7 @@ impl BoardScreen {
             targets: HashMap::new(),
             counts: [0; 3],
             fresh: 0,
-            _events: events,
+            _boards: boards,
             _focus: focus,
         };
         screen.reload(cx);
@@ -74,11 +70,7 @@ impl BoardScreen {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        let Ok(units) = host.units(&ctx::workspace(cx)) else {
-            return;
-        };
-        let board = units.board();
+        let board = Board::clone(&boards::get(cx));
         self.counts = [
             board.count(Lane::YourTurn),
             board.count(Lane::Working),
