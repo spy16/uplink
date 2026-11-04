@@ -220,12 +220,12 @@ fn task(line: &str, off: usize) -> Option<Task> {
 /// and the shapes someone actually types. An unrecognised leading word is not
 /// an actor — `fix: the parser crashes` is a task, not Fix's problem.
 fn split_actor(body: &str) -> (Actor, &str) {
-    if let Some(rest) = body.strip_prefix('`') {
-        if let Some(end) = rest.find('`') {
-            let inner = &rest[..end];
-            if let Some(name) = inner.strip_prefix('@') {
-                return (Actor::parse(name), &rest[end + 1..]);
-            }
+    if let Some(rest) = body.strip_prefix('`')
+        && let Some(end) = rest.find('`')
+    {
+        let inner = &rest[..end];
+        if let Some(name) = inner.strip_prefix('@') {
+            return (Actor::parse(name), &rest[end + 1..]);
         }
     }
     if let Some(rest) = body.strip_prefix('@') {
@@ -234,12 +234,12 @@ fn split_actor(body: &str) -> (Actor, &str) {
             return (Actor::parse(&rest[..end]), &rest[end..]);
         }
     }
-    if let Some(rest) = body.strip_prefix("**") {
-        if let Some(end) = rest.find("**") {
-            let inner = rest[..end].trim().trim_start_matches('@');
-            if !inner.is_empty() && !inner.contains(' ') {
-                return (Actor::parse(inner), &rest[end + 2..]);
-            }
+    if let Some(rest) = body.strip_prefix("**")
+        && let Some(end) = rest.find("**")
+    {
+        let inner = rest[..end].trim().trim_start_matches('@');
+        if !inner.is_empty() && !inner.contains(' ') {
+            return (Actor::parse(inner), &rest[end + 2..]);
         }
     }
     if let Some((head, rest)) = body.split_once(':') {

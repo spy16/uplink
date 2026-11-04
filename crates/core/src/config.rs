@@ -317,10 +317,10 @@ pub fn resolve_root(flag: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = flag {
         return Some(expand(p));
     }
-    if let Ok(p) = std::env::var(ENV_ROOT) {
-        if !p.is_empty() {
-            return Some(expand(Path::new(&p)));
-        }
+    if let Ok(p) = std::env::var(ENV_ROOT)
+        && !p.is_empty()
+    {
+        return Some(expand(Path::new(&p)));
     }
     let cwd = std::env::current_dir().ok()?;
     let mut at = cwd.as_path();
