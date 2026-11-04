@@ -8,13 +8,16 @@ use uplink_api::units::Units;
 use uplink_api::core::{time, when};
 
 use super::{board_route, unit_route};
-use crate::{Command, ctx, fmt, navigate, prompt, prompt_described, prompt_previewed, report};
+use crate::{Command, ctx, fmt, navigate, prompt, prompt_described, prompt_previewed};
 
-/// Runs `f` on the workspace on show, toasting any error.
-fn with_units(window: &mut Window, cx: &mut App, f: impl FnOnce(&Units) -> anyhow::Result<()>) {
-    let host = ctx::host(cx);
-    let result = host.units(&ctx::workspace(cx)).and_then(|u| f(&u));
-    report(result, window, cx);
+/// Runs `f` on the workspace on show, off the main thread, toasting any
+/// error.
+fn with_units(
+    window: &mut Window,
+    cx: &mut App,
+    f: impl FnOnce(&Units) -> anyhow::Result<()> + Send + 'static,
+) {
+    ctx::act(window, cx, |host, ws| f(&host.units(ws)?), |_, _, _| {});
 }
 
 pub fn new_unit(window: &mut Window, cx: &mut App) {
@@ -23,14 +26,12 @@ pub fn new_unit(window: &mut Window, cx: &mut App) {
         "What needs doing?",
         "What it needs to do, and anything the agent should know",
         |title, brief, window, cx| {
-            let host = ctx::host(cx);
-            match host
-                .units(&ctx::workspace(cx))
-                .and_then(|u| u.create(&title, &brief))
-            {
-                Ok(slug) => navigate(unit_route(&slug), window, cx),
-                Err(e) => report(Err(e), window, cx),
-            }
+            ctx::act(
+                window,
+                cx,
+                move |host, ws| host.units(ws)?.create(&title, &brief),
+                |slug, window, cx| navigate(unit_route(&slug), window, cx),
+            );
         },
         window,
         cx,
@@ -57,7 +58,8 @@ pub fn defer(slug: String, window: &mut Window, cx: &mut App) {
         },
         move |answer, window, cx| {
             let (when, why) = when::split(&answer, time::now_ms());
-            with_units(window, cx, |u| u.defer(&slug, &when, &why));
+            let slug = slug.clone();
+            with_units(window, cx, move |u| u.defer(&slug, &when, &why));
         },
         window,
         cx,
@@ -73,7 +75,8 @@ pub fn add_task(slug: String, window: &mut Window, cx: &mut App) {
                 Some(rest) => rest.split_once(' ').unwrap_or((rest, "")),
                 None => ("you", answer.as_str()),
             };
-            with_units(window, cx, |u| u.add_task(&slug, who, what.trim()));
+            let (slug, who, what) = (slug.clone(), who.to_string(), what.trim().to_string());
+            with_units(window, cx, move |u| u.add_task(&slug, &who, &what));
         },
         window,
         cx,
@@ -85,14 +88,13 @@ pub fn close(slug: String, window: &mut Window, cx: &mut App) {
         format!("Close {slug}"),
         "What came of it?",
         move |conclusion, window, cx| {
-            let host = ctx::host(cx);
-            let result = host
-                .units(&ctx::workspace(cx))
-                .and_then(|u| u.close(&slug, &conclusion));
-            if result.is_ok() {
-                navigate(board_route(), window, cx);
-            }
-            report(result, window, cx);
+            let slug = slug.clone();
+            ctx::act(
+                window,
+                cx,
+                move |host, ws| host.units(ws)?.close(&slug, &conclusion),
+                |_, window, cx| navigate(board_route(), window, cx),
+            );
         },
         window,
         cx,
@@ -100,15 +102,18 @@ pub fn close(slug: String, window: &mut Window, cx: &mut App) {
 }
 
 pub fn start(slug: &str, window: &mut Window, cx: &mut App) {
-    with_units(window, cx, |u| u.start(slug).map(|_| ()));
+    let slug = slug.to_string();
+    with_units(window, cx, move |u| u.start(&slug).map(|_| ()));
 }
 
 pub fn stop(slug: &str, window: &mut Window, cx: &mut App) {
-    with_units(window, cx, |u| u.kill(slug));
+    let slug = slug.to_string();
+    with_units(window, cx, move |u| u.kill(&slug));
 }
 
 pub fn surface(slug: &str, window: &mut Window, cx: &mut App) {
-    with_units(window, cx, |u| u.surface(slug));
+    let slug = slug.to_string();
+    with_units(window, cx, move |u| u.surface(&slug));
 }
 
 /// The palette's entries for one unit.

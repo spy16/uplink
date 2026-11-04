@@ -10,6 +10,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
+use uplink_api::Host;
 use uplink_api::core::github::LineComment;
 use uplink_api::core::review::{Comment, MAX_ROUNDS};
 use uplink_api::core::time;
@@ -46,6 +47,8 @@ pub struct PrScreen {
     /// The review's session, attached once the tab is shown.
     terminal: Option<Entity<Terminal>>,
     focus_handle: FocusHandle,
+    /// What is on its way to GitHub, said in the toolbar.
+    busy: Option<&'static str>,
     loading: Task<()>,
     _events: Task<()>,
 }
@@ -68,6 +71,7 @@ impl PrScreen {
             siblings: Vec::new(),
             terminal: None,
             focus_handle: cx.focus_handle(),
+            busy: None,
             loading: Task::ready(()),
             _events: events,
         };
@@ -150,17 +154,32 @@ impl PrScreen {
         cx.notify();
     }
 
-    /// Shows `tab`, attaching the session the first time it is shown.
+    /// Shows `tab`, attaching the session the first time it is shown. The
+    /// session starts off the main thread if it is down.
     fn show(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
         if let (Tab::Session, None, Some(pr)) = (tab, &self.terminal, &self.pr) {
-            let host = ctx::host(cx);
-            let attached = api::attach(&host, &ctx::workspace(cx), &pr.review)
-                .and_then(|a| Terminal::spawn("review", &a.argv, &a.env, None, cx));
-            match attached {
-                Ok(t) => self.terminal = Some(t),
-                Err(e) => report(Err(e), window, cx),
-            }
+            let id = pr.review.clone();
+            let this = cx.entity().downgrade();
+            ctx::act(
+                window,
+                cx,
+                move |host, ws| api::attach(host, ws, &id),
+                move |a, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        match Terminal::spawn("review", &a.argv, &a.env, None, cx) {
+                            Ok(t) => {
+                                if this.tab == Tab::Session {
+                                    window.focus(&t.read(cx).focus_handle(), cx);
+                                }
+                                this.terminal = Some(t);
+                            }
+                            Err(e) => report(Err(e), window, cx),
+                        }
+                        cx.notify();
+                    });
+                },
+            );
         }
         let focus = match (tab, &self.terminal) {
             (Tab::Session, Some(t)) => t.read(cx).focus_handle(),
@@ -191,7 +210,9 @@ impl PrScreen {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
+        if self.busy.is_some() {
+            return;
+        }
         let fails = self
             .pr
             .as_ref()
@@ -199,30 +220,68 @@ impl PrScreen {
             .is_some_and(|d| d.fails);
         let blocking = fails || self.kept().iter().any(|c| c.severity == "blocking");
         let kept = self.line_comments();
-        match api::submit(&host, &ctx::workspace(cx), &self.key, &kept, blocking) {
-            Ok(()) => {
-                let what = if blocking {
-                    "Changes requested on"
-                } else {
-                    "Review submitted on"
-                };
-                toast(format!("{what} {}", api::short(&self.key)), window, cx);
-                navigate(list_route(), window, cx);
-            }
-            Err(e) => report(Err(e), window, cx),
-        }
+        let key = self.key.clone();
+        let what = if blocking {
+            "Changes requested on"
+        } else {
+            "Review submitted on"
+        };
+        self.publish(
+            "Submitting…",
+            what,
+            move |host, ws| api::submit(host, ws, &key, &kept, blocking),
+            cx,
+            window,
+        );
     }
 
     fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        let kept = self.line_comments();
-        match api::approve(&host, &ctx::workspace(cx), &self.key, &kept) {
-            Ok(()) => {
-                toast(format!("Approved {}", api::short(&self.key)), window, cx);
-                navigate(list_route(), window, cx);
-            }
-            Err(e) => report(Err(e), window, cx),
+        if self.busy.is_some() {
+            return;
         }
+        let kept = self.line_comments();
+        let key = self.key.clone();
+        self.publish(
+            "Approving…",
+            "Approved",
+            move |host, ws| api::approve(host, ws, &key, &kept),
+            cx,
+            window,
+        );
+    }
+
+    /// Sends a review to GitHub off the main thread, saying `busy` until it
+    /// lands; then toasts `done` and goes back to the list.
+    fn publish(
+        &mut self,
+        busy: &'static str,
+        done: &'static str,
+        work: impl FnOnce(&Host, &str) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+        window: &mut Window,
+    ) {
+        self.busy = Some(busy);
+        cx.notify();
+        let (host, ws) = (ctx::host(cx), ctx::workspace(cx));
+        let short = api::short(&self.key).to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let out = cx
+                .background_executor()
+                .spawn(async move { work(&host, &ws) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = None;
+                cx.notify();
+                match out {
+                    Ok(()) => {
+                        toast(format!("{done} {short}"), window, cx);
+                        navigate(list_route(), window, cx);
+                    }
+                    Err(e) => report(Err(e), window, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     fn amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -231,11 +290,12 @@ impl PrScreen {
             format!("Amend the draft on {}", api::short(&key)),
             "What should change?",
             move |how, window, cx| {
-                let host = ctx::host(cx);
-                report(
-                    api::amend(&host, &ctx::workspace(cx), &key, &how),
+                let key = key.clone();
+                ctx::act(
                     window,
                     cx,
+                    move |host, ws| api::amend(host, ws, &key, &how),
+                    |_, _, _| {},
                 );
             },
             window,
@@ -270,14 +330,19 @@ impl PrScreen {
             title,
             text,
             move |text, window, cx| {
-                let host = ctx::host(cx);
-                let ws = ctx::workspace(cx);
-                let saved = match ix {
-                    Some(ix) => api::edit_comment(&host, &ws, &key, ix, &text),
-                    None => api::edit_summary(&host, &ws, &key, &text),
-                };
-                report(saved, window, cx);
-                let _ = this.update(cx, |this, cx| this.reload(cx));
+                let key = key.clone();
+                let this = this.clone();
+                ctx::act(
+                    window,
+                    cx,
+                    move |host, ws| match ix {
+                        Some(ix) => api::edit_comment(host, ws, &key, ix, &text),
+                        None => api::edit_summary(host, ws, &key, &text),
+                    },
+                    move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.reload(cx));
+                    },
+                );
             },
             window,
             cx,
@@ -285,21 +350,23 @@ impl PrScreen {
     }
 
     fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        report(
-            api::again(&host, &ctx::workspace(cx), &self.key),
+        let key = self.key.clone();
+        ctx::act(
             window,
             cx,
+            move |host, ws| api::again(host, ws, &key),
+            |_, _, _| {},
         );
-        self.reload(cx);
     }
 
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        match api::forget(&host, &ctx::workspace(cx), &self.key) {
-            Ok(()) => navigate(list_route(), window, cx),
-            Err(e) => report(Err(e), window, cx),
-        }
+        let key = self.key.clone();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::forget(host, ws, &key),
+            |_, window, cx| navigate(list_route(), window, cx),
+        );
     }
 
     /// The highlighted comment's line on GitHub, else the PR.
@@ -746,6 +813,9 @@ impl Screen for PrScreen {
             return Vec::new();
         };
         let mut out = vec![Span::mono(p.key.clone())];
+        if let Some(busy) = self.busy {
+            out.push(Span::text(format!("· {busy}")));
+        }
         if !p.author.is_empty() {
             out.push(Span::text(format!("· by {}", p.author)));
         }
