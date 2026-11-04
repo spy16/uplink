@@ -30,6 +30,21 @@ pub fn write(path: &Path, body: &str) -> Result<()> {
     std::fs::rename(&tmp, path).map_err(fail)
 }
 
+/// Holds an exclusive lock on `path`, waiting for another process to let go,
+/// until the file is dropped.
+pub fn lock(path: &Path) -> Result<std::fs::File> {
+    if let Some(dir) = path.parent() {
+        mkdir(dir)?;
+    }
+    let fail = |source| Error::Write {
+        path: path.to_path_buf(),
+        source,
+    };
+    let file = std::fs::File::create(path).map_err(fail)?;
+    file.lock().map_err(fail)?;
+    Ok(file)
+}
+
 pub fn mkdir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).map_err(|source| Error::Write {
         path: dir.to_path_buf(),

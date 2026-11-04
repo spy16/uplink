@@ -62,7 +62,11 @@ comment without a path, line, body and severity, and says why.
 
 ## Re-review and the end
 
-Each tick (30 s; GitHub is asked every `poll_secs`), `Workspace::review_rounds`:
+Each tick (30 s), `Workspace::review_rounds` reads what the GitHub loop last
+fetched. That loop is one thread for every workspace: it polls at most every
+`[github] poll_secs` (15 s), widened so polls spend at most a fifth of the
+account's hourly GraphQL points, waits for the reset under a fifth left, and
+backs off while GitHub fails.
 
 - **Merged or closed:** the PR leaves its review. A review with no PR left
   goes, and its session stops.

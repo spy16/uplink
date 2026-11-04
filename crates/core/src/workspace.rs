@@ -51,6 +51,7 @@ const WORKING_KEYS: [&str; 3] = [unit::WORKING, unit::ASKING, unit::STARTING];
 const SEEN: &str = "seen.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
+const PRS_LOCK: &str = "prs.lock";
 const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
@@ -60,6 +61,7 @@ const IGNORED: &[&str] = &[
     "/.uplink/seen.json",
     "/.uplink/sessions/",
     "/.uplink/*.state.json",
+    "/.uplink/*.lock",
     "/.uplink/checkouts/",
     "/.uplink/repos/",
     "/.uplink/reviews/",
@@ -212,11 +214,15 @@ impl Workspace {
         )
     }
 
-    /// Asks GitHub about every PR an open or deferred unit names — at most
-    /// once per `poll_secs` unless `force`. Returns whether it asked.
+    /// Asks GitHub about every PR an open or deferred unit names, and every
+    /// PR under review, once the rate-limit budget allows or when `force`.
+    /// One fetch at a time across processes. Returns whether GitHub's answer
+    /// changed.
     pub fn refresh_prs(&self, force: bool) -> Result<bool> {
+        let _lock = store::lock(&self.internal(PRS_LOCK))?;
         let poll = self.github.poll_secs.unwrap_or(github::DEFAULT_POLL_SECS);
-        if !force && !self.prs().stale(poll) {
+        let previous = self.prs();
+        if !force && time::now_ms() < previous.next_ms(poll) {
             return Ok(false);
         }
         let mut keys: Vec<github::Key> = self
@@ -238,7 +244,8 @@ impl Workspace {
         );
         keys.sort();
         keys.dedup();
-        let (cache, events) = github::fetch(&keys, &self.prs(), &self.space.env)?;
+        let (cache, events) = github::fetch(&keys, &previous, &self.space.env)?;
+        let changed = cache.prs != previous.prs;
         cache.write(&self.internal(PRS))?;
         let mut outbox = Outbox::read(&self.internal(feedback::FILE));
         if self.github.feedback.unwrap_or(true) {
@@ -249,7 +256,7 @@ impl Workspace {
             }
         }
         outbox.write(&self.internal(feedback::FILE))?;
-        Ok(true)
+        Ok(changed)
     }
 
     // ----- reviews -----
@@ -504,10 +511,10 @@ impl Workspace {
             .collect();
         dirs.sort();
         for dir in dirs {
-            if let Some(slug) = dir.file_name().map(|s| s.to_string_lossy().to_string()) {
-                if let Ok(u) = self.read_unit(&slug, &dir) {
-                    out.push(u);
-                }
+            if let Some(slug) = dir.file_name().map(|s| s.to_string_lossy().to_string())
+                && let Ok(u) = self.read_unit(&slug, &dir)
+            {
+                out.push(u);
             }
         }
         out
