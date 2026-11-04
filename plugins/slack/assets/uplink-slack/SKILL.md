@@ -32,6 +32,12 @@ When you hand Slack work to a unit (`uplink send`, or `uplink new` then `uplink 
 
 > When you finish, or need the person, reply in the thread: `<the Reply with: command>`
 
+## Reviews
+
+- "Review <PRs>": `uplink review <pr>… [-m <note>]`, then say in the thread that a summary DM follows when the draft is ready.
+- A reply in the thread of a review summary is about the PR on its last line. Act with `uplink review show|submit|approve|again|amend <owner/repo#n>`; `show` numbers the comments that `--drop 2,5` leaves out.
+- Submit and approve publish to GitHub as the person. Run them only when the reply says to.
+
 ## Page the person
 
 `uplink slack notify <text…>` sends them a DM. Use it only when you are blocked on them and have no thread. Never for status.

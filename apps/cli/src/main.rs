@@ -532,13 +532,22 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
                 }
             }
         }
-        Some(ReviewCmd::Draft { id, pr }) => api::draft(
-            host,
-            ws,
-            &id,
-            &pr,
-            &std::io::read_to_string(std::io::stdin())?,
-        )?,
+        Some(ReviewCmd::Draft { id, pr }) => {
+            let key = api::draft(
+                host,
+                ws,
+                &id,
+                &pr,
+                &std::io::read_to_string(std::io::stdin())?,
+            )?;
+            if host.config().plugins.get(uplink_slack::ID) == Some(&true) {
+                let sent = api::find(host, ws, &key)
+                    .and_then(|p| uplink_slack::notify(host, &slack_summary(&p), None));
+                if let Err(e) = sent {
+                    eprintln!("uplink: draft taken; the Slack summary failed: {e:#}");
+                }
+            }
+        }
         Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
         Some(ReviewCmd::Show { pr }) => print!("{}", draft_text(&api::find(host, ws, &pr)?)),
         Some(ReviewCmd::Submit { pr, drop }) => {
@@ -590,13 +599,15 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
         ""
     };
     out.push_str(&format!(
-        "{} · {}{stale}\n\n{}\n\nSummary:\n{}\n",
+        "{} · {}{stale}\nmerge: {} · {}\n\n{}\n\nSummary:\n{}\n",
         d.kinds.join(", "),
         if d.blocking() {
             "needs changes"
         } else {
             "looks good"
         },
+        d.merge,
+        d.merge_why.trim(),
         d.overview.trim(),
         d.summary.trim()
     ));
@@ -611,6 +622,53 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
         ));
     }
     out
+}
+
+/// The DM a draft sends: what the PR is, whether it can merge unread, and
+/// the key a reply in its thread is about.
+fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
+    let Some(d) = &p.draft else {
+        return String::new();
+    };
+    let checks = p
+        .checks
+        .as_ref()
+        .map_or(String::new(), |c| format!(" · checks {c}"));
+    let merge = match d.merge.as_str() {
+        "blind" => "**Merge blindly: yes.**",
+        "skim" => "**Merge blindly: no**, a skim will do.",
+        _ => "**Merge blindly: no**, read it.",
+    };
+    let gist: String = d
+        .overview
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(140)
+        .collect();
+    let blocking = d
+        .comments
+        .iter()
+        .filter(|c| c.severity == "blocking")
+        .count();
+    let verdict = if d.fails {
+        "fails as it is".to_string()
+    } else {
+        format!("{blocking} blocking")
+    };
+    format!(
+        "[{}]({}) · {} · {}{checks}\n{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
+        uplink_reviews::api::short(&p.key),
+        p.url,
+        d.kinds.join(", "),
+        p.size(),
+        d.merge_why.trim(),
+        d.comments.len() - blocking,
+        p.round,
+        p.key,
+        p.review
+    )
 }
 
 /// `--drop 2,5` as the draft's indexes.

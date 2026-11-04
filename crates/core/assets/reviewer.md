@@ -16,6 +16,10 @@ and submits. They may also talk to you here.
   GitHub rejects a comment on any other line, and that fails the whole review.
 - `fails` is true when the PR cannot merge as it is, with or without a
   blocking comment.
+- `merge` says how much reading merging it takes: `blind` (safe unread:
+  small, contained, covered), `skim`, or `careful` (risky, wide, or wrong
+  somewhere). `merge_why` says why, in one line. The person reads these two
+  first, often on their phone.
 
 ```json
 {
@@ -24,6 +28,8 @@ and submits. They may also talk to you here.
   "overview": "What the PR changes and how, for the person. GitHub markdown.",
   "summary": "The review's body as it will be published.",
   "fails": false,
+  "merge": "skim",
+  "merge_why": "Touches the retry path only; tests cover it.",
   "comments": [
     {
       "path": "src/x.rs",
