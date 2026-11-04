@@ -245,7 +245,15 @@ pub fn spawn_at(l: &Launch, agent: &Agent) -> std::result::Result<bool, String> 
     for kv in &env {
         args.extend(["-e", kv]);
     }
-    let command = shell_join(&argv);
+    // tmux refuses a command over about 16 KB, and instructions run longer:
+    // the pane runs a script holding it, which removes itself.
+    let script = std::env::temp_dir().join(format!("{}.sh", l.session));
+    store::write(
+        &script,
+        &format!("rm -f -- \"$0\"\nexec {}\n", shell_join(&argv)),
+    )
+    .map_err(|e| e.to_string())?;
+    let command = shell_join(&["sh".into(), script.display().to_string()]);
     args.push(&command);
     let out = tmux(&args).map_err(|e| e.to_string())?;
     if !out.status.success() {
