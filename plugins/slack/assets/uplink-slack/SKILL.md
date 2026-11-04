@@ -34,7 +34,7 @@ When you hand Slack work to a unit (`uplink send`, or `uplink new` then `uplink 
 
 ## Reviews
 
-- "Review <PRs>": `uplink review <pr>… [-m <note>]`, then say in the thread that a summary DM follows when the draft is ready.
+- "Review <PRs>": `uplink review <pr>… [-m <note>]`, then say in the thread that a summary DM follows when the draft is ready. uplink sends that DM itself, after every draft and re-review: never wait for the draft, post a verdict of your own, or ask the review session to post.
 - A reply in the thread of a review summary is about the PR on its last line. Act with `uplink review show|submit|approve|again|amend <owner/repo#n>`; `show` numbers the comments that `--drop 2,5` leaves out.
 - Submit and approve publish to GitHub as the person. Run them only when the reply says to.
 
