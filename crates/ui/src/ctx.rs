@@ -5,6 +5,8 @@ use std::sync::Arc;
 use gpui::{App, Context, Global, SharedString, Task, Window};
 use uplink_api::{Event, Host};
 
+use crate::slow;
+
 pub struct Ctx {
     pub host: Arc<Host>,
     pub workspace: SharedString,
@@ -34,7 +36,10 @@ pub fn subscribe<T: 'static>(
     let rx = host(cx).subscribe();
     cx.spawn(async move |this, cx| {
         while let Ok(event) = rx.recv().await {
-            if this.update(cx, |this, cx| f(this, &event, cx)).is_err() {
+            let handled = this.update(cx, |this, cx| {
+                slow::time(std::any::type_name::<T>(), || f(this, &event, cx))
+            });
+            if handled.is_err() {
                 break;
             }
         }
@@ -51,7 +56,9 @@ pub fn subscribe_in<T: 'static>(
     cx.spawn_in(window, async move |this, cx| {
         while let Ok(event) = rx.recv().await {
             if this
-                .update_in(cx, |this, window, cx| f(this, &event, window, cx))
+                .update_in(cx, |this, window, cx| {
+                    slow::time(std::any::type_name::<T>(), || f(this, &event, window, cx))
+                })
                 .is_err()
             {
                 break;
@@ -62,9 +69,28 @@ pub fn subscribe_in<T: 'static>(
 
 /// Whether an event is about the workspace on show.
 pub fn concerns(event: &Event, cx: &App) -> bool {
+    *event.workspace() == *workspace(cx)
+}
+
+/// Whether an event is plugin `id`'s, in the workspace on show.
+pub fn from_plugin(event: &Event, id: &str, cx: &App) -> bool {
+    concerns(event, cx) && matches!(event, Event::Plugin { plugin, .. } if *plugin == id)
+}
+
+/// Runs `work` on a background thread with the workspace on show, then
+/// hands what it returns to `apply`. Dropping the task drops the result.
+pub fn load<T: 'static, R: Send + 'static>(
+    cx: &mut Context<T>,
+    work: impl FnOnce(&Host, &str) -> R + Send + 'static,
+    apply: impl FnOnce(&mut T, R, &mut Context<T>) + 'static,
+) -> Task<()> {
+    let host = host(cx);
     let ws = workspace(cx);
-    match event {
-        Event::Units(w) | Event::Activity(w) => *w == *ws,
-        Event::Plugin { workspace, .. } => *workspace == *ws,
-    }
+    cx.spawn(async move |this, cx| {
+        let out = cx
+            .background_executor()
+            .spawn(async move { work(&host, &ws) })
+            .await;
+        let _ = this.update(cx, |this, cx| apply(this, out, cx));
+    })
 }

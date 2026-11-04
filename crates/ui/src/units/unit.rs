@@ -43,13 +43,14 @@ pub struct UnitScreen {
     error: Option<SharedString>,
     focus_handle: FocusHandle,
     brief_focus: FocusHandle,
+    loading: Task<()>,
     _events: Task<()>,
 }
 
 impl UnitScreen {
     pub fn new(slug: String, cx: &mut Context<Self>) -> Self {
         let events = ctx::subscribe(cx, |this, event, cx| {
-            if ctx::concerns(event, cx) {
+            if ctx::concerns(event, cx) && event.touches(&this.slug) {
                 this.reload(cx);
             }
         });
@@ -63,6 +64,7 @@ impl UnitScreen {
             error: None,
             focus_handle: cx.focus_handle(),
             brief_focus: cx.focus_handle(),
+            loading: Task::ready(()),
             _events: events,
         };
         screen.reload(cx);
@@ -73,26 +75,34 @@ impl UnitScreen {
 
     /// What changed while you were here is not new when you leave.
     fn mark_seen(&self, cx: &App) {
-        if let Ok(units) = ctx::host(cx).units(&ctx::workspace(cx)) {
-            let _ = units.seen(&self.slug);
-        }
+        let (host, ws, slug) = (ctx::host(cx), ctx::workspace(cx), self.slug.clone());
+        cx.background_executor()
+            .spawn(async move {
+                if let Ok(units) = host.units(&ws) {
+                    let _ = units.seen(&slug);
+                }
+            })
+            .detach();
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        let view = host
-            .units(&ctx::workspace(cx))
-            .and_then(|units| units.unit(&self.slug));
-        match view {
-            Ok(view) => {
-                if view.live && self.agent.is_none() {
-                    self.attach(cx);
+        let slug = self.slug.clone();
+        self.loading = ctx::load(
+            cx,
+            move |host, ws| host.units(ws).and_then(|units| units.unit(&slug)),
+            |this, view, cx| {
+                match view {
+                    Ok(view) => {
+                        if view.live && this.agent.is_none() {
+                            this.attach(cx);
+                        }
+                        this.view = Some(view);
+                    }
+                    Err(e) => this.error = Some(e.to_string().into()),
                 }
-                self.view = Some(view);
-            }
-            Err(e) => self.error = Some(e.to_string().into()),
-        }
-        cx.notify();
+                cx.notify();
+            },
+        );
     }
 
     fn attach(&mut self, cx: &mut Context<Self>) {

@@ -16,6 +16,7 @@ use uplink_api::core::review::MAX_ROUNDS;
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
     reviews: Vec<ReviewView>,
+    loading: Task<()>,
     _events: Task<()>,
 }
 
@@ -25,13 +26,14 @@ impl ReviewsScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let list = cx.new(List::new);
         let events = ctx::subscribe(cx, |this, event, cx| {
-            if ctx::concerns(event, cx) {
+            if super::shows(event, cx) {
                 this.reload(cx);
             }
         });
         let mut screen = Self {
             list,
             reviews: Vec::new(),
+            loading: Task::ready(()),
             _events: events,
         };
         screen.reload(cx);
@@ -39,8 +41,15 @@ impl ReviewsScreen {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        self.reviews = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
+        self.loading = ctx::load(
+            cx,
+            |host, ws| api::list(host, ws).unwrap_or_default(),
+            |this, reviews, cx| this.show(reviews, cx),
+        );
+    }
+
+    fn show(&mut self, reviews: Vec<ReviewView>, cx: &mut Context<Self>) {
+        self.reviews = reviews;
         let a = appearance::get(cx);
         let sections = self
             .reviews

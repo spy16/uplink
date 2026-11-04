@@ -128,7 +128,7 @@ impl NotesScreen {
         })
         .detach();
         let events = ctx::subscribe_in(window, cx, |this, event, window, cx| {
-            if ctx::concerns(event, cx) {
+            if ctx::from_plugin(event, ID, cx) {
                 this.reload(window, cx);
             }
         });

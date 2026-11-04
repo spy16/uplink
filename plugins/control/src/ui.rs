@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString, Window, actions, div,
-    prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString, Window,
+    actions, div, prelude::*,
 };
 use gpui_kit::component::IconName;
 use uplink_ui::appearance::{self, Surface};
@@ -38,7 +40,9 @@ impl UiPlugin for ControlUi {
             icon: IconName::SquareTerminal,
             pinned: true,
             badge: None,
-            live: Some(api::live(&ctx::host(cx), &ctx::workspace(cx))),
+            live: cx
+                .try_global::<Up>()
+                .and_then(|up| up.0.get(&*ctx::workspace(cx)).copied()),
         }]
     }
 
@@ -92,6 +96,7 @@ impl UiPlugin for ControlUi {
         cx.on_action(|_: &OpenControl, cx| {
             uplink_ui::in_window(cx, |window, cx| navigate(route(), window, cx))
         });
+        watch_up(cx);
     }
 }
 
@@ -160,4 +165,44 @@ impl Render for ControlScreen {
                     .into_any_element(),
             })
     }
+}
+
+/// Whether each workspace's control is up, asked of tmux off the main thread.
+#[derive(Default)]
+struct Up(HashMap<String, bool>);
+
+impl Global for Up {}
+
+/// Asks again after each event, and redraws the sidebar when the answer
+/// changes.
+fn watch_up(cx: &mut App) {
+    cx.set_global(Up::default());
+    let host = ctx::host(cx);
+    let rx = host.subscribe();
+    cx.spawn(async move |cx| {
+        let mut due: Vec<String> = host.workspaces().into_iter().map(|w| w.name).collect();
+        loop {
+            for ws in std::mem::take(&mut due) {
+                let (h, name) = (host.clone(), ws.clone());
+                let live = cx
+                    .background_executor()
+                    .spawn(async move { api::live(&h, &name) })
+                    .await;
+                cx.update(|cx| {
+                    let was = cx.global_mut::<Up>().0.insert(ws, live);
+                    if was != Some(live) {
+                        uplink_ui::refresh_pages(cx);
+                    }
+                });
+            }
+            let Ok(event) = rx.recv().await else { break };
+            due.push(event.workspace().to_string());
+            while let Ok(event) = rx.try_recv() {
+                due.push(event.workspace().to_string());
+            }
+            due.sort();
+            due.dedup();
+        }
+    })
+    .detach();
 }

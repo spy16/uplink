@@ -5,15 +5,45 @@ use async_channel::{Receiver, Sender};
 /// Something a view may need to redraw for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A workspace's units changed on disk or by a command.
-    Units(String),
-    /// An agent wrote to its transcript.
-    Activity(String),
+    /// Units changed on disk or by a command.
+    Units {
+        workspace: String,
+        slugs: Vec<String>,
+    },
+    /// Agents wrote to their transcripts.
+    Activity {
+        workspace: String,
+        slugs: Vec<String>,
+    },
+    /// What GitHub says about the workspace's PRs changed.
+    Prs { workspace: String },
     /// A plugin's data changed in a workspace.
     Plugin {
         workspace: String,
         plugin: &'static str,
     },
+}
+
+impl Event {
+    pub fn workspace(&self) -> &str {
+        match self {
+            Event::Units { workspace, .. }
+            | Event::Activity { workspace, .. }
+            | Event::Prs { workspace }
+            | Event::Plugin { workspace, .. } => workspace,
+        }
+    }
+
+    /// Whether it may change what unit `slug` shows.
+    pub fn touches(&self, slug: &str) -> bool {
+        match self {
+            Event::Units { slugs, .. } | Event::Activity { slugs, .. } => {
+                slugs.iter().any(|s| s == slug)
+            }
+            Event::Prs { .. } => true,
+            Event::Plugin { .. } => false,
+        }
+    }
 }
 
 #[derive(Default)]

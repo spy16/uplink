@@ -75,7 +75,7 @@ impl SchedulesScreen {
     fn new(cx: &mut Context<Self>) -> Self {
         let list = cx.new(List::new);
         let events = ctx::subscribe(cx, |this, event, cx| {
-            if ctx::concerns(event, cx) {
+            if ctx::from_plugin(event, ID, cx) {
                 this.reload(cx);
             }
         });

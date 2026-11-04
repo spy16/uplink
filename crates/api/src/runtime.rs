@@ -2,7 +2,8 @@
 //! announce changes once they settle, and the tick that brings deferrals
 //! back and gives each plugin its pass.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -37,33 +38,49 @@ impl Runtime {
                 eprintln!("uplink: syncing {name}: {e}");
             }
             let units = ws.root().join(UNITS);
+            let real = std::fs::canonicalize(&units).unwrap_or_else(|_| units.clone());
+            let workspace = name.to_string();
+            let dir = units.clone();
             watchers.extend(watch(
                 &host,
-                &units,
-                None,
+                &dir,
                 UNITS_SETTLE,
-                Event::Units(name.to_string()),
+                move |p| Some(first(p, &real).or_else(|| first(p, &units))),
+                move |slugs| Event::Units {
+                    workspace: workspace.clone(),
+                    slugs,
+                },
             ));
             if let Some(projects) = transcript::projects(ws.space()) {
+                let prefix = format!("{}-", transcript::folder(&ws.root().join(UNITS)));
+                let root = projects.clone();
+                let workspace = name.to_string();
                 watchers.extend(watch(
                     &host,
                     &projects,
-                    Some(transcript::folder(&units)),
                     TRANSCRIPT_SETTLE,
-                    Event::Activity(name.to_string()),
+                    move |p| {
+                        let folder = first(p, &root)?;
+                        Some(Some(folder.strip_prefix(&prefix)?.to_string()))
+                    },
+                    move |slugs| Event::Activity {
+                        workspace: workspace.clone(),
+                        slugs,
+                    },
                 ));
             }
             for plugin in host.plugins() {
                 for dir in plugin.watches() {
+                    let event = Event::Plugin {
+                        workspace: name.to_string(),
+                        plugin: plugin.id(),
+                    };
                     watchers.extend(watch(
                         &host,
                         &ws.root().join(dir),
-                        None,
                         UNITS_SETTLE,
-                        Event::Plugin {
-                            workspace: name.to_string(),
-                            plugin: plugin.id(),
-                        },
+                        |_| Some(None),
+                        move |_| event.clone(),
                     ));
                 }
             }
@@ -88,8 +105,12 @@ impl Runtime {
 /// while the app was shut comes back on launch.
 pub fn tick(host: &Host) {
     for (name, ws) in host.each() {
-        if !ws.surface_due().is_empty() {
-            host.publish(Event::Units(name.to_string()));
+        let due = ws.surface_due();
+        if !due.is_empty() {
+            host.publish(Event::Units {
+                workspace: name.to_string(),
+                slugs: due.into_iter().map(|u| u.slug).collect(),
+            });
         }
         for plugin in host.plugins() {
             if plugin.tick(ws) {
@@ -102,36 +123,41 @@ pub fn tick(host: &Host) {
     }
 }
 
-/// Publishes `event` once `dir` has been quiet for `settle` after a change.
-/// `only` keeps events whose path contains it: Claude's projects folder holds
-/// every project's transcripts, and only this workspace's units matter.
+/// Publishes an event once `dir` has been quiet for `settle` after a change.
+/// `unit` says what a changed path is: `None` when it is not this watcher's
+/// (Claude's projects folder holds every project's transcripts), else the
+/// unit it belongs to, if any. `event` is made from the units seen.
 fn watch(
     host: &Arc<Host>,
     dir: &Path,
-    only: Option<String>,
     settle: Duration,
-    event: Event,
+    unit: impl Fn(&Path) -> Option<Option<String>> + Send + 'static,
+    event: impl Fn(Vec<String>) -> Event + Send + 'static,
 ) -> Option<RecommendedWatcher> {
-    let (tx, rx) = mpsc::channel::<()>();
+    let (tx, rx) = mpsc::channel::<Option<String>>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(e) = res else { return };
-        let relevant = only.as_deref().is_none_or(|only| {
-            e.paths
-                .iter()
-                .any(|p: &PathBuf| p.to_string_lossy().contains(only))
-        });
-        if relevant {
-            let _ = tx.send(());
+        for slug in e.paths.iter().filter_map(|p| unit(p)) {
+            let _ = tx.send(slug);
         }
     })
     .ok()?;
     watcher.watch(dir, RecursiveMode::Recursive).ok()?;
     let host = host.clone();
     std::thread::spawn(move || {
-        while rx.recv().is_ok() {
-            while rx.recv_timeout(settle).is_ok() {}
-            host.publish(event.clone());
+        while let Ok(slug) = rx.recv() {
+            let mut slugs: BTreeSet<String> = slug.into_iter().collect();
+            while let Ok(slug) = rx.recv_timeout(settle) {
+                slugs.extend(slug);
+            }
+            host.publish(event(slugs.into_iter().collect()));
         }
     });
     Some(watcher)
+}
+
+/// The first component of `path` under `dir`.
+fn first(path: &Path, dir: &Path) -> Option<String> {
+    let rest = path.strip_prefix(dir).ok()?;
+    Some(rest.components().next()?.as_os_str().to_str()?.to_string())
 }
