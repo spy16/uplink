@@ -417,6 +417,7 @@ fn bar(color: Hsla) -> impl IntoElement {
 /// A breathing accent dot at the row's left edge.
 fn fresh_dot(r: &ApiRow, cx: &App) -> impl IntoElement {
     let accent = appearance::get(cx).accent.accent;
+    let dot = div().size(px(7.)).rounded_full().bg(accent);
     div()
         .absolute()
         .left(px(0.))
@@ -424,15 +425,18 @@ fn fresh_dot(r: &ApiRow, cx: &App) -> impl IntoElement {
         .bottom_0()
         .flex()
         .items_center()
-        .child(
-            div().size(px(7.)).rounded_full().bg(accent).with_animation(
+        .child(if widgets::moving(cx) {
+            dot.with_animation(
                 SharedString::from(format!("fresh-{}", r.id)),
                 Animation::new(BREATH)
                     .repeat()
                     .with_easing(pulsating_between(0.3, 1.)),
                 |dot, delta| dot.opacity(delta),
-            ),
-        )
+            )
+            .into_any_element()
+        } else {
+            dot.into_any_element()
+        })
 }
 
 fn now_ms() -> i64 {

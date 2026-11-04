@@ -5,14 +5,25 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, BoxShadow, Div, ElementId, FontWeight, Hsla, IntoElement,
-    SharedString, Stateful, div, point, prelude::*, pulsating_between, px,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Div, ElementId, FontWeight, Global, Hsla,
+    IntoElement, SharedString, Stateful, div, point, prelude::*, pulsating_between, px,
 };
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Surface};
 
 const LIVE_DOT: f32 = 8.;
+
+/// Whether the window is in front. Repeating animations redraw the whole
+/// window every frame, so they run only then.
+pub struct Front(pub bool);
+
+impl Global for Front {}
+
+/// Whether a repeating animation should run.
+pub fn moving(cx: &App) -> bool {
+    cx.try_global::<Front>().is_none_or(|f| f.0)
+}
 
 /// A surface floating over the art: fill, rounding, border and shadow, or in
 /// a hairline frame a square fill that the caller splits with hairlines.
@@ -221,12 +232,12 @@ pub fn switch(on: bool, cx: &App) -> Div {
         }))
 }
 
-/// A running agent: a green dot that breathes. Shown wherever an agent is
-/// up, and nowhere else.
-pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
+/// A running agent: a green dot that breathes while the window is in front.
+/// Shown wherever an agent is up, and nowhere else.
+pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> AnyElement {
     let a = appearance::get(cx);
     let green = a.base.status.ok.color.0;
-    div()
+    let dot = div()
         .size(px(LIVE_DOT))
         .flex_shrink_0()
         .rounded_full()
@@ -237,12 +248,16 @@ pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
             blur_radius: px(6.),
             spread_radius: px(0.),
             inset: false,
-        }])
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(1800))
-                .repeat()
-                .with_easing(pulsating_between(0.35, 1.)),
-            |dot, delta| dot.opacity(delta),
-        )
+        }]);
+    if !moving(cx) {
+        return dot.into_any_element();
+    }
+    dot.with_animation(
+        id,
+        Animation::new(Duration::from_millis(1800))
+            .repeat()
+            .with_easing(pulsating_between(0.35, 1.)),
+        |dot, delta| dot.opacity(delta),
+    )
+    .into_any_element()
 }
