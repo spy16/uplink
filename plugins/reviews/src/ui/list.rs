@@ -1,6 +1,4 @@
-//! Every PR under review, by where its current round stands.
-
-use std::time::Duration;
+//! Every review, with its PRs and where each one's round stands.
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
@@ -12,16 +10,12 @@ use uplink_ui::list::{List, Row, Section as ListSection};
 use uplink_ui::{Hint, Screen, Span, ctx, navigate, report, widgets};
 
 use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
-use crate::api::{self, PrView, Section};
+use crate::api::{self, PrView, ReviewView, Section};
 use uplink_api::core::review::MAX_ROUNDS;
-
-/// How often the list redraws while a run is going, for its latest step.
-const POLL: Duration = Duration::from_secs(2);
 
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
-    prs: Vec<PrView>,
-    polling: bool,
+    reviews: Vec<ReviewView>,
     _events: Task<()>,
 }
 
@@ -37,8 +31,7 @@ impl ReviewsScreen {
         });
         let mut screen = Self {
             list,
-            prs: Vec::new(),
-            polling: false,
+            reviews: Vec::new(),
             _events: events,
         };
         screen.reload(cx);
@@ -47,71 +40,38 @@ impl ReviewsScreen {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
-        self.prs = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
-        let lane = appearance::get(cx).base.lane.clone();
-        let section = |title: &str, color, aside: Option<&str>, s: Section| ListSection {
-            title: title.to_string().into(),
-            color: Some(color),
-            aside: aside.map(|a| a.to_string().into()),
-            foldable: false,
-            rows: self
-                .prs
-                .iter()
-                .filter(|p| p.section() == s)
-                .cloned()
-                .map(Item)
-                .collect(),
-        };
-        let sections = vec![
-            section("Draft ready", lane.needs_you.0, None, Section::Draft),
-            section("Reviewing", lane.working.0, None, Section::Reviewing),
-            section(
-                "With the author",
-                lane.owed.0,
-                Some("submitted; watching for new commits"),
-                Section::Submitted,
-            ),
-        ];
+        self.reviews = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
+        let a = appearance::get(cx);
+        let sections = self
+            .reviews
+            .iter()
+            .map(|r| ListSection {
+                title: r.title().into(),
+                color: Some(if r.live {
+                    a.base.lane.working.0
+                } else {
+                    a.base.text.tertiary.0
+                }),
+                aside: Some(aside(r).into()),
+                foldable: false,
+                rows: r.prs.iter().cloned().map(Item).collect(),
+            })
+            .collect();
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
-        if self.running() {
-            self.poll(cx);
-        }
         cx.notify();
-    }
-
-    fn running(&self) -> bool {
-        self.prs.iter().any(|p| p.running.is_some())
-    }
-
-    /// Reloads every [`POLL`] while a run is going.
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        if self.polling {
-            return;
-        }
-        self.polling = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL).await;
-                let going = this.update(cx, |this, cx| {
-                    this.reload(cx);
-                    this.polling = this.running();
-                    this.polling
-                });
-                if !going.unwrap_or(false) {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     fn selected(&self, cx: &App) -> Option<&PrView> {
         let key = self.list.read(cx).selected()?;
-        self.prs.iter().find(|p| &p.key == key)
+        self.prs().find(|p| &p.key == key)
+    }
+
+    fn prs(&self) -> impl Iterator<Item = &PrView> {
+        self.reviews.iter().flat_map(|r| &r.prs)
     }
 
     fn count(&self, s: Section) -> usize {
-        self.prs.iter().filter(|p| p.section() == s).count()
+        self.prs().filter(|p| p.section() == s).count()
     }
 
     fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -139,7 +99,7 @@ impl Screen for ReviewsScreen {
     }
 
     fn subtitle(&self, cx: &App) -> Vec<Span> {
-        if self.prs.is_empty() {
+        if self.reviews.is_empty() {
             return vec![Span::text("no reviews open")];
         }
         let lane = &appearance::get(cx).base.lane;
@@ -163,7 +123,7 @@ impl Screen for ReviewsScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("N", "Review a PR"),
+            Hint::new("N", "Review PRs"),
             Hint::new("R", "Review again"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
@@ -196,7 +156,7 @@ impl Render for ReviewsScreen {
                     cx.open_url(&url);
                 }
             }))
-            .when(self.prs.is_empty(), |el| {
+            .when(self.reviews.is_empty(), |el| {
                 el.child(
                     widgets::panel(Surface::Card, cx)
                         .p(px(18.))
@@ -221,9 +181,6 @@ impl Row for Item {
         let s = &a.base.status;
         let types = &a.base.text_style;
         let (icon, color) = match p.section() {
-            Section::Reviewing if p.running.is_none() && p.failed.is_some() => {
-                (IconName::CircleX, s.danger.color.0)
-            }
             Section::Reviewing => (IconName::LoaderCircle, s.working.color.0),
             Section::Submitted => (IconName::Clock, a.base.lane.owed.0),
             Section::Draft if p.draft.as_ref().is_some_and(|d| d.blocking()) => {
@@ -298,14 +255,7 @@ fn facts(p: &PrView) -> String {
     parts.push(format!("round {}", p.round));
     let comments = |n: usize| format!("{n} comment{}", if n == 1 { "" } else { "s" });
     parts.push(match (p.section(), &p.draft) {
-        (Section::Reviewing, _) => match (p.running, &p.failed) {
-            (Some(t), _) => match p.steps.last() {
-                Some(step) => format!("{}m · {}", t.as_secs() / 60, step.what),
-                None => format!("{}m · starting", t.as_secs() / 60),
-            },
-            (None, Some(f)) => format!("failed: {}", f.error),
-            (None, None) => "waiting for the next tick".into(),
-        },
+        (Section::Reviewing, _) => "no draft yet".into(),
         (Section::Draft, Some(d)) if p.stale() => format!(
             "{} · new commits since {}",
             comments(d.comments.len()),
@@ -321,9 +271,19 @@ fn facts(p: &PrView) -> String {
         (Section::Submitted, _) => "waiting for new commits".into(),
         (Section::Draft, None) => String::new(),
     });
-    if p.cost_usd > 0. {
-        parts.push(format!("${:.2}", p.cost_usd));
-    }
     parts.retain(|s| !s.is_empty());
     parts.join(" · ")
+}
+
+/// The session's state and your note, on the review's heading.
+fn aside(r: &ReviewView) -> String {
+    let live = if r.live {
+        "session live"
+    } else {
+        "session asleep"
+    };
+    match r.note.lines().next() {
+        Some(note) if !note.trim().is_empty() => format!("{live} · {note}"),
+        _ => live.to_string(),
+    }
 }

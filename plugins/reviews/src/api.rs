@@ -1,29 +1,19 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
-use uplink_api::core::Workspace;
-use uplink_api::core::github::{self, LineComment, Mine, Pr};
-use uplink_api::core::review::{self, Ask, Draft, Failed, MAX_ROUNDS, Step};
-use uplink_api::{Event, Host, Kind, Lane, Plugin, Row, Target};
+use anyhow::{Context, Result};
+use uplink_api::core::github::{self, LineComment, Mine};
+use uplink_api::core::review::{self, Draft, Review};
+use uplink_api::core::{Workspace, spawn};
+use uplink_api::{Attach, Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
-/// The steps a run keeps, newest last.
-const STEPS: usize = 200;
-
-/// The runs this process has going, by PR. Nothing else knows a run is
-/// going: a quit mid-run leaves no flag behind, and the next tick runs the
-/// round again.
-static RUNNING: Mutex<BTreeMap<String, Run>> = Mutex::new(BTreeMap::new());
 
 pub struct Reviews;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    /// A run is going, or none has produced a draft yet.
+    /// No draft yet.
     Reviewing,
     /// A draft you have not submitted.
     Draft,
@@ -31,9 +21,21 @@ pub enum Section {
     Submitted,
 }
 
+/// The PRs one session reads together.
+#[derive(Debug, Clone)]
+pub struct ReviewView {
+    pub id: String,
+    pub note: String,
+    /// Its session is up.
+    pub live: bool,
+    pub prs: Vec<PrView>,
+}
+
 #[derive(Debug, Clone)]
 pub struct PrView {
     pub key: String,
+    /// The review it is in.
+    pub review: String,
     pub title: String,
     pub author: String,
     pub url: String,
@@ -45,21 +47,24 @@ pub struct PrView {
     pub unresolved: u32,
     pub round: u32,
     pub draft: Option<Draft>,
-    pub failed: Option<Failed>,
     /// Your latest submitted review, as GitHub reports it.
     pub mine: Option<Mine>,
-    /// How long the current run has gone on.
-    pub running: Option<Duration>,
-    /// What the current run has done so far, newest last.
-    pub steps: Vec<Step>,
-    /// The last run's.
-    pub cost_usd: f64,
+}
+
+impl ReviewView {
+    /// Its first PR's title, and how many more.
+    pub fn title(&self) -> String {
+        let first = self.prs.first().map_or(self.id.as_str(), |p| &p.title);
+        match self.prs.len() {
+            0 | 1 => first.to_string(),
+            n => format!("{first} +{}", n - 1),
+        }
+    }
 }
 
 impl PrView {
     pub fn section(&self) -> Section {
         match &self.draft {
-            _ if self.running.is_some() => Section::Reviewing,
             Some(d) if self.mine.as_ref().is_some_and(|m| m.commit == d.head) => Section::Submitted,
             Some(_) => Section::Draft,
             None => Section::Reviewing,
@@ -84,36 +89,21 @@ impl Plugin for Reviews {
         ID
     }
 
-    /// Drops the PRs that merged or closed and starts every round that is
-    /// due. GitHub being unreachable must not stop the rest of the tick.
+    /// GitHub being unreachable must not stop the rest of the tick.
     fn tick(&self, ws: &Workspace) -> bool {
         let asked = ws.refresh_prs(false).unwrap_or(false);
-        let cache = ws.prs();
-        let mut changed = false;
-        for record in ws.reviews() {
-            let pr = cache.prs.get(&record.key);
-            if pr.is_some_and(|p| matches!(p.state.as_str(), "merged" | "closed")) {
-                ws.forget_review(&record.key);
-                changed = true;
-            } else if review::needs_round(&record, pr) {
-                let ask = if record.draft.is_some() {
-                    Ask::Again
-                } else {
-                    Ask::Review
-                };
-                changed |= start(ws, &record.key, ask);
-            }
-        }
+        let changed = ws.review_rounds();
         let delivered = ws.deliver_feedback().is_ok_and(|d| !d.is_empty());
         asked || changed || delivered
     }
 
     /// One row for every review, so they do not crowd the board.
     fn rows(&self, ws: &Workspace) -> Vec<Row> {
-        let prs = views(ws);
-        if prs.is_empty() {
+        let reviews = views(ws);
+        if reviews.is_empty() {
             return Vec::new();
         }
+        let prs: Vec<&PrView> = reviews.iter().flat_map(|r| &r.prs).collect();
         let count = |s| prs.iter().filter(|p| p.section() == s).count();
         let (drafts, reviewing, submitted) = (
             count(Section::Draft),
@@ -130,7 +120,7 @@ impl Plugin for Reviews {
         vec![Row {
             id: format!("{ID}:summary"),
             lane,
-            title: format!("{} {}", prs.len(), plural(prs.len())),
+            title: format!("{} {}", reviews.len(), plural(reviews.len())),
             context: format!(
                 "{drafts} draft{} ready · {reviewing} reviewing · {submitted} with authors",
                 if drafts == 1 { "" } else { "s" }
@@ -141,7 +131,7 @@ impl Plugin for Reviews {
             since: None,
             asking: false,
             fresh: false,
-            live: prs.iter().any(|p| p.running.is_some()),
+            live: reviews.iter().any(|r| r.live),
             kind: Kind::Pr,
             target: Target::Plugin {
                 plugin: ID,
@@ -155,16 +145,24 @@ impl Plugin for Reviews {
     }
 }
 
-/// Every PR under review.
-pub fn list(host: &Host, ws: &str) -> Result<Vec<PrView>> {
+pub fn list(host: &Host, ws: &str) -> Result<Vec<ReviewView>> {
     Ok(views(host.core(ws)?))
 }
 
-pub fn pr(host: &Host, ws: &str, key: &str) -> Result<PrView> {
+/// The review `key` is in.
+pub fn of(host: &Host, ws: &str, key: &str) -> Result<ReviewView> {
     views(host.core(ws)?)
         .into_iter()
+        .find(|r| r.prs.iter().any(|p| p.key == key))
+        .with_context(|| format!("{} is not under review", short(key)))
+}
+
+pub fn pr(host: &Host, ws: &str, key: &str) -> Result<PrView> {
+    of(host, ws, key)?
+        .prs
+        .into_iter()
         .find(|p| p.key == key)
-        .with_context(|| format!("{key} is not under review"))
+        .with_context(|| format!("{} is not under review", short(key)))
 }
 
 /// The PR `raw` names, when it is a GitHub PR link.
@@ -174,39 +172,60 @@ pub fn link(raw: &str) -> Option<String> {
         .flatten()
 }
 
-/// Hands `pr` to the reviewer without running it, for a process that does
-/// not tick; the app starts the run. Returns the key and whether it is new.
-pub fn hand(host: &Host, ws: &str, pr: &str) -> Result<(String, bool)> {
-    Ok(host.core(ws)?.review(pr)?)
+/// Hands `prs` to one reviewer session with your `note`, and starts it. PRs
+/// already in one review find it. Returns the review and whether it is new.
+pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Review, bool)> {
+    Ok(host.core(ws)?.review(prs, note)?)
 }
 
-/// Hands `pr` to the reviewer and starts its first round. A PR already under
-/// review is left as it is. Returns the key.
-pub fn review(host: &Host, ws: &str, pr: &str) -> Result<String> {
-    let w = host.core(ws)?;
-    let (key, new) = w.review(pr)?;
-    if new && start(w, &key, Ask::Review) {
-        started(host, ws);
-    }
-    Ok(key)
-}
-
-/// Runs the review again now, whatever the round: on new commits as a
-/// re-review, else from the start.
+/// Asks for `key`'s review again now: on new commits as a re-review, else
+/// from the start.
 pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
     let p = pr(host, ws, key)?;
-    let ask = if p.stale() { Ask::Again } else { Ask::Review };
-    run(host, ws, key, ask)
+    let text = match &p.draft {
+        Some(d) if p.stale() => review::again(key, &d.head),
+        _ => format!("Review {key} again from the start, and hand over a new draft."),
+    };
+    tell(host, ws, &p.review, &text)
 }
 
-/// Asks for a new draft that applies `how` to this one.
+/// Asks for a new draft of `key` that applies `how`.
 pub fn amend(host: &Host, ws: &str, key: &str, how: &str) -> Result<()> {
-    run(host, ws, key, Ask::Amend(how.to_string()))
+    let p = pr(host, ws, key)?;
+    tell(
+        host,
+        ws,
+        &p.review,
+        &format!("Amend your draft of {key}: {how}"),
+    )
 }
 
-/// Stops watching `key`; its record goes.
+/// Types `text` at review `id`'s session, starting it if it is down.
+pub fn tell(host: &Host, ws: &str, id: &str, text: &str) -> Result<()> {
+    host.core(ws)?.tell_review(id, text)?;
+    Ok(())
+}
+
+/// Takes the draft review `id`'s agent hands over for `pr`.
+pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<()> {
+    host.core(ws)?.draft_review(id, pr, text)?;
+    Ok(())
+}
+
+/// Review `id`'s session, started if it is down.
+pub fn attach(host: &Host, ws: &str, id: &str) -> Result<Attach> {
+    let w = host.core(ws)?;
+    w.review_up(id)?;
+    let space = w.space();
+    Ok(Attach {
+        argv: review::attach_argv(space, id),
+        env: spawn::environment(&space.env).into_iter().collect(),
+    })
+}
+
+/// Stops watching `key`; a review left with no PR goes, and its session.
 pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
-    host.core(ws)?.forget_review(key);
+    host.core(ws)?.forget_review(key)?;
     Ok(())
 }
 
@@ -262,78 +281,6 @@ pub fn short(key: &str) -> &str {
     key.split_once('/').map_or(key, |(_, rest)| rest)
 }
 
-/// Starts `ask` now, clearing a failure so its error does not linger.
-fn run(host: &Host, ws: &str, key: &str, ask: Ask) -> Result<()> {
-    let w = host.core(ws)?;
-    if running(key).is_some() {
-        bail!("{} is already being reviewed", short(key));
-    }
-    w.clear_review_failure(key)?;
-    if start(w, key, ask) {
-        started(host, ws);
-    }
-    Ok(())
-}
-
-/// Tells the screens a run began: it lives in memory, so no file changes to
-/// say so.
-fn started(host: &Host, ws: &str) {
-    host.publish(Event::Plugin {
-        workspace: ws.to_string(),
-        plugin: ID,
-    });
-}
-
-/// Runs `ask` on its own thread unless a run for `key` is going. Returns
-/// whether it started one.
-fn start(ws: &Workspace, key: &str, ask: Ask) -> bool {
-    let Ok(mut running) = RUNNING.lock() else {
-        return false;
-    };
-    if running.contains_key(key) {
-        return false;
-    }
-    running.insert(
-        key.to_string(),
-        Run {
-            started: Instant::now(),
-            steps: Vec::new(),
-        },
-    );
-    let runner = ws.reviewer();
-    let pr: Option<Pr> = ws.prs().prs.get(key).cloned();
-    let key = key.to_string();
-    std::thread::spawn(move || {
-        let record = |step| {
-            if let Some(run) = RUNNING.lock().ok().as_mut().and_then(|r| r.get_mut(&key)) {
-                if run.steps.len() == STEPS {
-                    run.steps.remove(0);
-                }
-                run.steps.push(step);
-            }
-        };
-        if let Err(e) = runner.run(&key, pr.as_ref(), &ask, record) {
-            eprintln!("uplink: review of {key}: {e}");
-        }
-        if let Ok(mut running) = RUNNING.lock() {
-            running.remove(&key);
-        }
-    });
-    true
-}
-
-fn running(key: &str) -> Option<Duration> {
-    RUNNING.lock().ok()?.get(key).map(|r| r.started.elapsed())
-}
-
-fn steps(key: &str) -> Vec<Step> {
-    RUNNING
-        .lock()
-        .ok()
-        .and_then(|r| r.get(key).map(|r| r.steps.clone()))
-        .unwrap_or_default()
-}
-
 fn publish(
     host: &Host,
     ws: &str,
@@ -345,7 +292,7 @@ fn publish(
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
-        bail!("{} has no draft yet", short(key));
+        anyhow::bail!("{} has no draft yet", short(key));
     };
     github::submit(
         key,
@@ -359,37 +306,39 @@ fn publish(
     Ok(())
 }
 
-fn views(ws: &Workspace) -> Vec<PrView> {
+fn views(ws: &Workspace) -> Vec<ReviewView> {
     let cache = ws.prs();
+    let space = ws.space();
     ws.reviews()
         .into_iter()
-        .map(|r| {
-            let pr = cache.prs.get(&r.key);
-            PrView {
-                title: pr.map_or_else(|| r.key.clone(), |p| p.title.clone()),
-                author: pr.map(|p| p.author.clone()).unwrap_or_default(),
-                url: pr.map_or_else(|| pr_url(&r.key), |p| p.url.clone()),
-                head: pr.map(|p| p.head.clone()).unwrap_or_default(),
-                additions: pr.map_or(0, |p| p.additions),
-                deletions: pr.map_or(0, |p| p.deletions),
-                checks: pr.and_then(|p| p.checks.clone()),
-                unresolved: pr.map_or(0, |p| p.unresolved),
-                mine: pr.and_then(|p| p.mine.clone()),
-                running: running(&r.key),
-                steps: steps(&r.key),
-                round: r.round.clamp(1, MAX_ROUNDS),
-                draft: r.draft,
-                failed: r.failed,
-                cost_usd: r.cost_usd,
-                key: r.key,
-            }
+        .map(|r| ReviewView {
+            live: review::live(space, &r.id),
+            prs: r
+                .prs
+                .into_iter()
+                .map(|p| {
+                    let pr = cache.prs.get(&p.key);
+                    PrView {
+                        review: r.id.clone(),
+                        title: pr.map_or_else(|| p.key.clone(), |p| p.title.clone()),
+                        author: pr.map(|p| p.author.clone()).unwrap_or_default(),
+                        url: pr.map_or_else(|| pr_url(&p.key), |p| p.url.clone()),
+                        head: pr.map(|p| p.head.clone()).unwrap_or_default(),
+                        additions: pr.map_or(0, |p| p.additions),
+                        deletions: pr.map_or(0, |p| p.deletions),
+                        checks: pr.and_then(|p| p.checks.clone()),
+                        unresolved: pr.map_or(0, |p| p.unresolved),
+                        mine: pr.and_then(|p| p.mine.clone()),
+                        round: p.round.clamp(1, review::MAX_ROUNDS),
+                        draft: p.draft,
+                        key: p.key,
+                    }
+                })
+                .collect(),
+            id: r.id,
+            note: r.note,
         })
         .collect()
-}
-
-struct Run {
-    started: Instant,
-    steps: Vec<Step>,
 }
 
 fn pr_url(key: &str) -> String {
