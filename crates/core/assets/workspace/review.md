@@ -13,15 +13,15 @@ How the reviewer reviews, and what it holds every PR to. Edit any of it.
 
 ## Re-review
 
-"Re-review … Your last draft: {…}". The person submitted that draft; the author pushed and resolved every thread.
+"Re-review <pr>: new commits since <old> …". The person submitted your last draft; the author pushed and resolved every thread.
 
 1. Read only what changed: `gh api repos/<o>/<r>/compare/<old>...<new>`, and the replies on the threads (`gh api graphql` on `pullRequest.reviewThreads { comments { body author { login } } }`).
 2. For each earlier comment: is it fixed, or answered with a reason you accept? Read the new code for new findings. Read the full diff again only when the new commits change more than half of the PR's files.
-3. Return a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `kinds` and `overview` unless the new commits change what the PR does.
+3. Hand over a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `kinds` and `overview` unless the new commits change what the PR does.
 
 ## Amend
 
-"Amend your draft … : <how>. The draft: {…}". Apply the change and return the whole draft. Read the PR again only if the change needs it.
+"Amend your draft of <pr>: <how>". Apply the change and hand over the whole draft again. Read the PR again only if the change needs it.
 
 ## The draft
 

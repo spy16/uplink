@@ -3,7 +3,9 @@ mod pr;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
-use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt, report};
+use uplink_ui::{
+    AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt_described, report,
+};
 
 use crate::api::{self, ID};
 use list::ReviewsScreen;
@@ -26,7 +28,9 @@ actions!(
         ToggleComment,
         ShowSummary,
         ShowComments,
-        ShowActivity,
+        ShowSession,
+        NextPr,
+        PrevPr,
     ]
 );
 
@@ -40,21 +44,30 @@ fn pr_route(key: &str) -> Route {
     Route::new(ID, format!("pr/{key}"))
 }
 
-/// Hands `pr` to the reviewer, or finds it under review, and shows it.
-fn start(pr: &str, window: &mut Window, cx: &mut App) {
+/// Hands `prs` to one reviewer session with `note`, or finds them under
+/// review, and shows the first.
+fn start(prs: &[String], note: &str, window: &mut Window, cx: &mut App) {
     let host = ctx::host(cx);
-    match api::review(&host, &ctx::workspace(cx), pr) {
-        Ok(key) => navigate(pr_route(&key), window, cx),
+    match api::review(&host, &ctx::workspace(cx), prs, note) {
+        Ok((r, _)) => {
+            if let Some(p) = r.prs.first() {
+                navigate(pr_route(&p.key), window, cx);
+            }
+        }
         Err(e) => report(Err(e), window, cx),
     }
 }
 
-/// Asks for a PR link and reviews it.
+/// Asks for PRs and a note for the reviewer, and reviews them together.
 fn new_review(window: &mut Window, cx: &mut App) {
-    prompt(
-        "Review a PR",
-        "A PR link, or owner/repo#n",
-        |pr, window, cx| start(pr.trim(), window, cx),
+    prompt_described(
+        "Review PRs",
+        "PR links, or owner/repo#n, separated by spaces",
+        "What the reviewer should know (optional)",
+        |prs, note, window, cx| {
+            let prs: Vec<String> = prs.split_whitespace().map(str::to_string).collect();
+            start(&prs, &note, window, cx);
+        },
         window,
         cx,
     );
@@ -90,7 +103,7 @@ impl UiPlugin for ReviewsUi {
                 navigate(list_route(), window, cx)
             })
             .icon(IconName::Github),
-            Command::new("Reviews", "Review a PR…", new_review).icon(IconName::Github),
+            Command::new("Reviews", "Review PRs…", new_review).icon(IconName::Github),
             Command::new("Reviews", "Edit review rules", |window, cx| {
                 let host = ctx::host(cx);
                 match api::rules(&host, &ctx::workspace(cx)) {
@@ -110,7 +123,7 @@ impl UiPlugin for ReviewsUi {
             Command::new(
                 "Reviews",
                 format!("Submit {} for review", api::short(&key)),
-                move |window, cx| start(&key, window, cx),
+                move |window, cx| start(std::slice::from_ref(&key), "", window, cx),
             )
             .icon(IconName::Github),
         ]
@@ -118,7 +131,7 @@ impl UiPlugin for ReviewsUi {
 
     fn bindings(&self) -> Vec<KeyBinding> {
         let list = Some("Reviews && !Input");
-        let pr = Some("Pr && !Input");
+        let pr = Some("Pr && !Input && !Terminal");
         vec![
             KeyBinding::new("enter", OpenPr, list),
             KeyBinding::new("n", NewReview, list),
@@ -135,7 +148,13 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("space", ToggleComment, pr),
             KeyBinding::new("1", ShowSummary, pr),
             KeyBinding::new("2", ShowComments, pr),
-            KeyBinding::new("3", ShowActivity, pr),
+            KeyBinding::new("3", ShowSession, pr),
+            KeyBinding::new("t", ShowSession, pr),
+            KeyBinding::new("ctrl-1", ShowSummary, Some("Pr")),
+            KeyBinding::new("ctrl-2", ShowComments, Some("Pr")),
+            KeyBinding::new("ctrl-3", ShowSession, Some("Pr")),
+            KeyBinding::new("]", NextPr, pr),
+            KeyBinding::new("[", PrevPr, pr),
             KeyBinding::new("j", NextComment, pr),
             KeyBinding::new("k", PrevComment, pr),
             KeyBinding::new("down", NextComment, pr),
