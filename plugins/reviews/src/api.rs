@@ -89,12 +89,8 @@ impl Plugin for Reviews {
         ID
     }
 
-    /// GitHub being unreachable must not stop the rest of the tick.
     fn tick(&self, ws: &Workspace) -> bool {
-        let asked = ws.refresh_prs(false).unwrap_or(false);
-        let changed = ws.review_rounds();
-        let delivered = ws.deliver_feedback().is_ok_and(|d| !d.is_empty());
-        asked || changed || delivered
+        ws.review_rounds()
     }
 
     /// One row for every review, so they do not crowd the board.

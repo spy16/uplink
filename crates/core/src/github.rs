@@ -27,8 +27,14 @@ use crate::{Error, Result, store, time};
 
 // ===== constants =====
 
-/// How long a fetched answer stands when config does not say.
-pub const DEFAULT_POLL_SECS: u64 = 300;
+/// The least time between two polls when config does not say; the
+/// rate-limit budget can only widen it.
+pub const DEFAULT_POLL_SECS: u64 = 15;
+/// The share of the hourly GraphQL points polling may spend: review sessions'
+/// `gh` calls and your own share the same account.
+const POLL_SHARE: f64 = 0.2;
+/// Under this share of the points left, polling waits for the reset.
+const RESERVE: f64 = 0.2;
 /// Bumped when the cache's shape changes: a cache from another version is
 /// read as nothing seen yet, so an upgrade cannot replay old activity.
 const VERSION: u32 = 4;
@@ -108,6 +114,18 @@ pub struct Cache {
     #[serde(default)]
     pub viewer: String,
     pub prs: BTreeMap<Key, Pr>,
+    /// GitHub's GraphQL rate limit, as the fetch left it.
+    #[serde(default)]
+    pub budget: Option<Budget>,
+}
+
+/// What the last poll cost and what the account has left this hour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Budget {
+    pub cost: u32,
+    pub remaining: u32,
+    pub limit: u32,
+    pub reset_ms: i64,
 }
 
 /// Something that happened on a PR since the last refresh.
@@ -172,8 +190,22 @@ impl Cache {
         store::write(path, &body)
     }
 
-    pub fn stale(&self, poll_secs: u64) -> bool {
-        time::now_ms() - self.fetched_ms >= poll_secs as i64 * 1000
+    /// When the next poll may run: `floor_secs` after this one, widened so
+    /// polling spends at most [`POLL_SHARE`] of the hourly points, and held
+    /// to the reset once fewer than [`RESERVE`] of them are left.
+    pub fn next_ms(&self, floor_secs: u64) -> i64 {
+        let mut gap = floor_secs as i64 * 1000;
+        let Some(b) = self.budget.filter(|b| b.limit > 0) else {
+            return self.fetched_ms + gap;
+        };
+        let share = (b.limit as f64 * POLL_SHARE).max(1.);
+        gap = gap.max((b.cost as f64 * 3_600_000. / share) as i64);
+        let next = self.fetched_ms + gap;
+        if (b.remaining as f64) < b.limit as f64 * RESERVE {
+            next.max(b.reset_ms)
+        } else {
+            next
+        }
     }
 
     /// What this cache can be diffed against: itself, unless it was written
@@ -204,6 +236,7 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
             fetched_ms: time::now_ms(),
             viewer: previous.viewer.clone(),
             prs: BTreeMap::new(),
+            budget: previous.budget,
         };
         return Ok((empty, Vec::new()));
     }
@@ -222,11 +255,21 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
         });
     }
 
+    let limit = &body["data"]["rateLimit"];
     let mut next = Cache {
         version: VERSION,
         fetched_ms: time::now_ms(),
         viewer: viewer.clone(),
         prs: BTreeMap::new(),
+        budget: Some(Budget {
+            cost: limit["cost"].as_u64().unwrap_or(0) as u32,
+            remaining: limit["remaining"].as_u64().unwrap_or(0) as u32,
+            limit: limit["limit"].as_u64().unwrap_or(0) as u32,
+            reset_ms: limit["resetAt"]
+                .as_str()
+                .and_then(time::from_rfc3339)
+                .unwrap_or(0),
+        }),
     };
     let mut events = Vec::new();
     for (i, k) in keys.iter().enumerate() {
@@ -369,7 +412,7 @@ fn query(keys: &[Key], base: Option<&Cache>, viewer: &str) -> String {
              commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{timeline} }} }}"
         ));
     }
-    q.push_str(" }");
+    q.push_str(" rateLimit { cost remaining limit resetAt } }");
     q
 }
 
@@ -652,5 +695,24 @@ mod tests {
         assert!(cache.baseline(ME).is_some());
         assert!(cache.baseline("someone").is_none());
         assert!(Cache::default().baseline(ME).is_none());
+    }
+
+    #[test]
+    fn polling_spends_its_share_of_the_points_and_waits_out_a_low_balance() {
+        let at = |cost, remaining| Cache {
+            fetched_ms: 1_000_000,
+            budget: Some(Budget {
+                cost,
+                remaining,
+                limit: 5000,
+                reset_ms: 9_000_000,
+            }),
+            ..Cache::default()
+        };
+        assert_eq!(Cache::default().next_ms(15), 15_000);
+        // 1 point a poll fits a 15 s floor; 10 a poll needs 36 s.
+        assert_eq!(at(1, 4000).next_ms(15), 1_015_000);
+        assert_eq!(at(10, 4000).next_ms(15), 1_036_000);
+        assert_eq!(at(1, 999).next_ms(15), 9_000_000);
     }
 }

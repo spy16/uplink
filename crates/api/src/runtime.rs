@@ -1,11 +1,11 @@
 //! The host's background threads, inside the app process: file watchers that
-//! announce changes once they settle, and the tick that brings deferrals
-//! back and gives each plugin its pass.
+//! announce changes once they settle, the tick that brings deferrals back and
+//! gives each plugin its pass, and the one loop that asks GitHub.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use uplink_core::transcript;
@@ -17,6 +17,11 @@ use crate::{Event, Host};
 const UNITS_SETTLE: Duration = Duration::from_millis(120);
 /// Transcripts stream while an agent works; the activity line can lag.
 const TRANSCRIPT_SETTLE: Duration = Duration::from_secs(1);
+/// How often the GitHub loop checks whether a workspace is due a poll and
+/// whether a unit can take its waiting feedback.
+const GITHUB_STEP: Duration = Duration::from_secs(5);
+/// The longest a failing poll waits before it tries again.
+const GITHUB_BACKOFF: Duration = Duration::from_secs(600);
 
 /// Keeps the watchers alive; dropping it stops them.
 pub struct Runtime {
@@ -88,6 +93,7 @@ impl Runtime {
         for plugin in host.plugins() {
             plugin.start(&host);
         }
+        github(host.clone());
         let every = host.config().tick_every();
         std::thread::spawn(move || {
             loop {
@@ -121,6 +127,48 @@ pub fn tick(host: &Host) {
             }
         }
     }
+}
+
+/// Polls GitHub for each workspace as its rate-limit budget allows, backing
+/// off while it fails, and hands each unit its PR feedback once it can take
+/// it.
+fn github(host: Arc<Host>) {
+    std::thread::spawn(move || {
+        let mut failing: HashMap<String, (Instant, Duration)> = HashMap::new();
+        loop {
+            for (name, ws) in host.each() {
+                let waiting = failing
+                    .get(name)
+                    .is_some_and(|(until, _)| Instant::now() < *until);
+                if !waiting {
+                    match ws.refresh_prs(false) {
+                        Ok(changed) => {
+                            failing.remove(name);
+                            if changed {
+                                host.publish(Event::Prs {
+                                    workspace: name.to_string(),
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            let wait = failing
+                                .get(name)
+                                .map_or(GITHUB_STEP * 3, |(_, w)| (*w * 2).min(GITHUB_BACKOFF));
+                            eprintln!(
+                                "uplink: {name}: GitHub: {e}; next try in {}s",
+                                wait.as_secs()
+                            );
+                            failing.insert(name.to_string(), (Instant::now() + wait, wait));
+                        }
+                    }
+                }
+                if let Err(e) = ws.deliver_feedback() {
+                    eprintln!("uplink: {name}: PR feedback: {e}");
+                }
+            }
+            std::thread::sleep(GITHUB_STEP);
+        }
+    });
 }
 
 /// Publishes an event once `dir` has been quiet for `settle` after a change.
