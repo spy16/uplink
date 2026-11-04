@@ -156,6 +156,34 @@ enum ReviewCmd {
     Attach {
         id: String,
     },
+    /// A PR's draft: verdict, summary and numbered comments.
+    Show {
+        pr: String,
+    },
+    /// Publish the draft: changes requested when it fails or a kept comment
+    /// blocks, else a comment.
+    Submit {
+        pr: String,
+        /// Comments to leave out, by number, as `show` prints them.
+        #[arg(long, value_delimiter = ',')]
+        drop: Vec<usize>,
+    },
+    /// Approve, with the kept comments and without the summary.
+    Approve {
+        pr: String,
+        #[arg(long, value_delimiter = ',')]
+        drop: Vec<usize>,
+    },
+    /// Ask the reviewer for a new draft: on new commits a re-review, else
+    /// from the start.
+    Again {
+        pr: String,
+    },
+    /// Ask the reviewer to change the draft.
+    Amend {
+        pr: String,
+        how: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -474,7 +502,7 @@ fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {
 fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
     use uplink_reviews::api;
     match args.cmd {
-        None if args.prs.is_empty() => bail!("name a PR, or ls, draft or attach"),
+        None if args.prs.is_empty() => bail!("name a PR, or a subcommand"),
         None => {
             let (r, new) = api::review(host, ws, &args.prs, &args.message)?;
             let what = if new {
@@ -512,8 +540,82 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             &std::io::read_to_string(std::io::stdin())?,
         )?,
         Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
+        Some(ReviewCmd::Show { pr }) => print!("{}", draft_text(&api::find(host, ws, &pr)?)),
+        Some(ReviewCmd::Submit { pr, drop }) => {
+            let key = api::find(host, ws, &pr)?.key;
+            let blocking = api::submit(host, ws, &key, &dropped(&drop))?;
+            let what = if blocking {
+                "changes requested"
+            } else {
+                "commented"
+            };
+            println!("{}: {what}", api::short(&key));
+        }
+        Some(ReviewCmd::Approve { pr, drop }) => {
+            let key = api::find(host, ws, &pr)?.key;
+            api::approve(host, ws, &key, &dropped(&drop))?;
+            println!("{}: approved", api::short(&key));
+        }
+        Some(ReviewCmd::Again { pr }) => api::again(host, ws, &api::find(host, ws, &pr)?.key)?,
+        Some(ReviewCmd::Amend { pr, how }) => {
+            let key = api::find(host, ws, &pr)?.key;
+            api::amend(host, ws, &key, &message(how)?)?;
+        }
     }
     Ok(())
+}
+
+/// What `uplink review show` prints: the verdict and size first, so the
+/// first lines say whether to read on.
+fn draft_text(p: &uplink_reviews::api::PrView) -> String {
+    let checks = p
+        .checks
+        .as_ref()
+        .map_or("no checks".to_string(), |c| format!("checks {c}"));
+    let mut out = format!(
+        "{}  {}\nround {} · {} · {checks} · {} unresolved\n",
+        p.key,
+        p.title,
+        p.round,
+        p.size(),
+        p.unresolved
+    );
+    let Some(d) = &p.draft else {
+        out.push_str("\nNo draft yet.\n");
+        return out;
+    };
+    let stale = if p.stale() {
+        " (new commits since)"
+    } else {
+        ""
+    };
+    out.push_str(&format!(
+        "{} · {}{stale}\n\n{}\n\nSummary:\n{}\n",
+        d.kinds.join(", "),
+        if d.blocking() {
+            "needs changes"
+        } else {
+            "looks good"
+        },
+        d.overview.trim(),
+        d.summary.trim()
+    ));
+    for (i, c) in d.comments.iter().enumerate() {
+        out.push_str(&format!(
+            "\n{}. [{}] {}:{}\n   {}\n",
+            i + 1,
+            c.severity,
+            c.path,
+            c.line,
+            c.body.trim().replace('\n', "\n   ")
+        ));
+    }
+    out
+}
+
+/// `--drop 2,5` as the draft's indexes.
+fn dropped(numbers: &[usize]) -> std::collections::BTreeSet<usize> {
+    numbers.iter().filter_map(|n| n.checked_sub(1)).collect()
 }
 
 /// Replaces this process with `a`'s terminal.
