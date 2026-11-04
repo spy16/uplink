@@ -42,6 +42,7 @@ const KINDS: &[&str] = &[
     "chore",
 ];
 const SEVERITIES: &[&str] = &["blocking", "nit"];
+const MERGES: &[&str] = &["blind", "skim", "careful"];
 
 // ===== public types =====
 
@@ -86,6 +87,10 @@ pub struct Draft {
     pub summary: String,
     /// The PR cannot merge as it is, whatever its comments say.
     pub fails: bool,
+    /// How much reading merging it takes: `blind`, `skim` or `careful`.
+    pub merge: String,
+    /// Why, in one line.
+    pub merge_why: String,
     pub comments: Vec<Comment>,
 }
 
@@ -278,6 +283,12 @@ pub fn parse(text: &str) -> Result<Draft> {
     {
         return bad(format!("`kinds` is 1 to 3 of {}", KINDS.join(", ")));
     }
+    if !MERGES.contains(&draft.merge.as_str()) || draft.merge_why.trim().is_empty() {
+        return bad(format!(
+            "`merge` is one of {}, with a `merge_why`",
+            MERGES.join(", ")
+        ));
+    }
     for (i, c) in draft.comments.iter().enumerate() {
         if c.path.is_empty() || c.line == 0 || c.body.trim().is_empty() {
             return bad(format!(
@@ -408,7 +419,7 @@ mod tests {
     #[test]
     fn a_draft_is_held_to_what_github_and_the_app_need() {
         let ok = r#"{"head":"abc","kinds":["fix"],"overview":"o","summary":"s","fails":false,
-            "comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}]}"#;
+            "merge":"skim","merge_why":"w","comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}]}"#;
         let d = parse(ok).unwrap();
         assert_eq!(d.comments.len(), 1);
         assert!(!d.at.is_empty());
@@ -416,5 +427,7 @@ mod tests {
         assert!(parse(&ok.replace(r#""nit""#, r#""minor""#)).is_err());
         assert!(parse(&ok.replace(r#""line":3"#, r#""line":0"#)).is_err());
         assert!(parse(&ok.replace(r#""head":"abc""#, r#""head":"""#)).is_err());
+        assert!(parse(&ok.replace(r#""skim""#, r#""maybe""#)).is_err());
+        assert!(parse(&ok.replace(r#""merge_why":"w""#, r#""merge_why":"""#)).is_err());
     }
 }

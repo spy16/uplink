@@ -329,8 +329,9 @@ impl Workspace {
         self.keep_review(&r)
     }
 
-    /// Takes the draft of `pr` that review `id`'s agent hands over.
-    pub fn draft_review(&self, id: &str, pr: &str, text: &str) -> Result<()> {
+    /// Takes the draft of `pr` that review `id`'s agent hands over; returns
+    /// the PR's key.
+    pub fn draft_review(&self, id: &str, pr: &str, text: &str) -> Result<github::Key> {
         let draft = review::parse(text)?;
         let key = self.review_key(pr)?;
         let internal = self.root.join(INTERNAL);
@@ -341,7 +342,8 @@ impl Workspace {
             id: id.to_string(),
         })?;
         p.draft = Some(draft);
-        review::write(&internal, &r)
+        review::write(&internal, &r)?;
+        Ok(key)
     }
 
     /// Applies your edit to `key`'s draft.

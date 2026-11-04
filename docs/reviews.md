@@ -14,6 +14,7 @@ comments, talk to the session, and submit. The agent never writes to GitHub.
 | Reviews page | `N`: PR links or `owner/repo#n` on the first line, a note for the reviewer under it |
 | ⌘K | paste a PR link → *Submit owner/repo#n for review* |
 | CLI, control | `uplink review <pr>… [-m <note>]` |
+| Slack | DM the bot "review api#1253"; control runs the line above |
 
 The session starts at once. PRs that are all in one review find it; a PR
 already in another review is refused.
@@ -41,8 +42,32 @@ The agent hands over each draft, and again whenever it changes:
 uplink review draft <id> <owner/repo#n> < draft.json
 ```
 
-`review::parse` refuses a draft with no head or summary, unknown kinds, or a
-comment without a path, line, body and severity, and says why.
+`review::parse` refuses a draft with no head or summary, unknown kinds, no
+`merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
+or a comment without a path, line, body and severity, and says why.
+
+With `[plugins] slack = true`, each draft also DMs you a summary. The last
+line names the PR, so control knows what a reply in that thread is about:
+
+```
+api#1253 · fix, config · +120 −30 · checks passing
+Merge blindly: no, a skim will do. Touches the retry path only.
+Moves token refresh into the gateway.
+1 blocking · 3 nits · round 1
+acme/api#1253 · review api-1253
+```
+
+## From the CLI or Slack
+
+What the PR page does, for control acting on a reply:
+
+```sh
+uplink review show <pr>                  # the draft, comments numbered
+uplink review submit <pr> [--drop 2,5]   # as S, without comments 2 and 5
+uplink review approve <pr> [--drop 2,5]  # as A
+uplink review again <pr>                 # as R
+uplink review amend <pr> <how…>          # as M
+```
 
 ## The PR page
 

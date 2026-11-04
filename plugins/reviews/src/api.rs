@@ -203,10 +203,10 @@ pub fn tell(host: &Host, ws: &str, id: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Takes the draft review `id`'s agent hands over for `pr`.
-pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<()> {
-    host.core(ws)?.draft_review(id, pr, text)?;
-    Ok(())
+/// Takes the draft review `id`'s agent hands over for `pr`; returns the
+/// PR's key.
+pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<String> {
+    Ok(host.core(ws)?.draft_review(id, pr, text)?)
 }
 
 /// Review `id`'s session, started if it is down.
