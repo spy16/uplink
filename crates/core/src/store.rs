@@ -51,10 +51,10 @@ pub fn read_map(path: &Path) -> BTreeMap<String, i64> {
             continue;
         };
         let k = k.trim().trim_matches('"');
-        if let Ok(v) = v.trim().parse() {
-            if !k.is_empty() {
-                out.insert(k.to_string(), v);
-            }
+        if let Ok(v) = v.trim().parse()
+            && !k.is_empty()
+        {
+            out.insert(k.to_string(), v);
         }
     }
     out
