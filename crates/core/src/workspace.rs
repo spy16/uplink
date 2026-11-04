@@ -350,6 +350,18 @@ impl Workspace {
         review::write(&self.root.join(INTERNAL), &r)
     }
 
+    /// Records review `id`'s conversation, which `/clear` replaces.
+    pub fn keep_review_session(&self, id: &str, session: &str) -> Result<()> {
+        let internal = self.root.join(INTERNAL);
+        let mut r =
+            review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
+        if r.session != session {
+            r.session = session.to_string();
+            review::write(&internal, &r)?;
+        }
+        Ok(())
+    }
+
     /// Starts review `id`'s session if it is down; true if it did.
     pub fn review_up(&self, id: &str) -> Result<bool> {
         let r = review::read(&self.root.join(INTERNAL), id)

@@ -404,13 +404,16 @@ pub fn started(hook_input: &str) -> Option<String> {
 /// Control's hooks: only SessionStart, so a restart resumes the conversation
 /// it is on.
 pub fn write_control_hooks(root: &Path) -> Result<std::path::PathBuf> {
-    let body = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
-        "type": "command",
-        "command": format!("{} --root {} session", cli_path(), root.display()),
-    }]}]}});
-    let path = settings_path(root, CONTROL_HOOKS);
-    store::write(&path, &format!("{body:#}\n"))?;
-    Ok(path)
+    write_start_hook(root, CONTROL_HOOKS, "session")
+}
+
+/// A review session's hooks: control's, reporting to review `id`.
+pub fn write_review_hooks(root: &Path, id: &str) -> Result<std::path::PathBuf> {
+    write_start_hook(
+        root,
+        &format!("~review~{id}"),
+        &format!("session --review {id}"),
+    )
 }
 
 /// Where a unit's hook settings live. Gitignored: it names absolute paths on
@@ -423,6 +426,16 @@ pub fn settings_path(root: &Path, slug: &str) -> std::path::PathBuf {
 }
 
 // ===== private =====
+
+fn write_start_hook(root: &Path, folder: &str, args: &str) -> Result<std::path::PathBuf> {
+    let body = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
+        "type": "command",
+        "command": format!("{} --root {} {args}", cli_path(), root.display()),
+    }]}]}});
+    let path = settings_path(root, folder);
+    store::write(&path, &format!("{body:#}\n"))?;
+    Ok(path)
+}
 
 /// Hooks that keep the unit's phase honest: mid-turn, at its prompt, or on a
 /// dialog. uplink never has to poll, and the file the app watches is the one
