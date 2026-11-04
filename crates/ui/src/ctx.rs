@@ -72,9 +72,52 @@ pub fn concerns(event: &Event, cx: &App) -> bool {
     *event.workspace() == *workspace(cx)
 }
 
+/// [`load`], for a view whose `apply` needs the window.
+pub fn load_in<T: 'static, R: Send + 'static>(
+    window: &Window,
+    cx: &mut Context<T>,
+    work: impl FnOnce(&Host, &str) -> R + Send + 'static,
+    apply: impl FnOnce(&mut T, R, &mut Window, &mut Context<T>) + 'static,
+) -> Task<()> {
+    let host = host(cx);
+    let ws = workspace(cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let out = cx
+            .background_executor()
+            .spawn(async move { work(&host, &ws) })
+            .await;
+        let _ = this.update_in(cx, |this, window, cx| apply(this, out, window, cx));
+    })
+}
+
 /// Whether an event is plugin `id`'s, in the workspace on show.
 pub fn from_plugin(event: &Event, id: &str, cx: &App) -> bool {
     concerns(event, cx) && matches!(event, Event::Plugin { plugin, .. } if *plugin == id)
+}
+
+/// Does `work` on a background thread with the workspace on show, then
+/// `done` with what it returns, in the window that asked; an error is a
+/// toast there.
+pub fn act<R: Send + 'static>(
+    window: &Window,
+    cx: &mut App,
+    work: impl FnOnce(&Host, &str) -> anyhow::Result<R> + Send + 'static,
+    done: impl FnOnce(R, &mut Window, &mut App) + 'static,
+) {
+    let host = host(cx);
+    let ws = workspace(cx);
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let out = cx
+            .background_executor()
+            .spawn(async move { work(&host, &ws) })
+            .await;
+        let _ = handle.update(cx, |_, window, cx| match out {
+            Ok(r) => done(r, window, cx),
+            Err(e) => crate::report(Err(e), window, cx),
+        });
+    })
+    .detach();
 }
 
 /// Runs `work` on a background thread with the workspace on show, then

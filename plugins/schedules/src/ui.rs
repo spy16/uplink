@@ -7,8 +7,7 @@ use gpui_kit::component::{Icon, IconName};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, report,
-    widgets,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, widgets,
 };
 
 use crate::api::{self, ID, ScheduleView};
@@ -24,6 +23,7 @@ pub struct SchedulesUi;
 struct SchedulesScreen {
     list: Entity<List<Entry>>,
     entries: Vec<ScheduleView>,
+    loading: Task<()>,
     _events: Task<()>,
 }
 
@@ -82,6 +82,7 @@ impl SchedulesScreen {
         let mut screen = Self {
             list,
             entries: Vec::new(),
+            loading: Task::ready(()),
             _events: events,
         };
         screen.reload(cx);
@@ -89,8 +90,15 @@ impl SchedulesScreen {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let host = ctx::host(cx);
-        self.entries = api::list(&host, &ctx::workspace(cx)).unwrap_or_default();
+        self.loading = ctx::load(
+            cx,
+            |host, ws| api::list(host, ws).unwrap_or_default(),
+            |this, entries, cx| this.show(entries, cx),
+        );
+    }
+
+    fn show(&mut self, entries: Vec<ScheduleView>, cx: &mut Context<Self>) {
+        self.entries = entries;
         let rows = self.entries.iter().cloned().map(Entry).collect();
         let sections = vec![Section {
             title: "Entries".into(),
@@ -110,24 +118,28 @@ impl SchedulesScreen {
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.selected(cx) else { return };
-        let host = ctx::host(cx);
-        report(
-            api::set_enabled(&host, &ctx::workspace(cx), &s.key, !s.enabled),
+        let this = cx.entity().downgrade();
+        ctx::act(
             window,
             cx,
+            move |host, ws| api::set_enabled(host, ws, &s.key, !s.enabled),
+            move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.reload(cx));
+            },
         );
-        self.reload(cx);
     }
 
     fn run_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.selected(cx) else { return };
-        let host = ctx::host(cx);
-        report(
-            api::run_now(&host, &ctx::workspace(cx), &s.key).map(|_| ()),
+        let this = cx.entity().downgrade();
+        ctx::act(
             window,
             cx,
+            move |host, ws| api::run_now(host, ws, &s.key).map(|_| ()),
+            move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.reload(cx));
+            },
         );
-        self.reload(cx);
     }
 }
 

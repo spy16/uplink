@@ -7,7 +7,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
-use uplink_ui::{Hint, Screen, Span, ctx, navigate, report, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
 
 use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
 use crate::api::{self, PrView, ReviewView, Section};
@@ -87,18 +87,24 @@ impl ReviewsScreen {
         let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
             return;
         };
-        let host = ctx::host(cx);
-        report(api::again(&host, &ctx::workspace(cx), &key), window, cx);
-        self.reload(cx);
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::again(host, ws, &key),
+            |_, _, _| {},
+        );
     }
 
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
             return;
         };
-        let host = ctx::host(cx);
-        report(api::forget(&host, &ctx::workspace(cx), &key), window, cx);
-        self.reload(cx);
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::forget(host, ws, &key),
+            |_, _, _| {},
+        );
     }
 }
 

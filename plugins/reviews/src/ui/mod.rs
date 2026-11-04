@@ -4,9 +4,7 @@ mod pr;
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
 use uplink_api::Event;
-use uplink_ui::{
-    AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt_described, report,
-};
+use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt_described};
 
 use crate::api::{self, ID};
 use list::ReviewsScreen;
@@ -53,16 +51,17 @@ fn pr_route(key: &str) -> Route {
 
 /// Hands `prs` to one reviewer session with `note`, or finds them under
 /// review, and shows the first.
-fn start(prs: &[String], note: &str, window: &mut Window, cx: &mut App) {
-    let host = ctx::host(cx);
-    match api::review(&host, &ctx::workspace(cx), prs, note) {
-        Ok((r, _)) => {
+fn start(prs: Vec<String>, note: String, window: &mut Window, cx: &mut App) {
+    ctx::act(
+        window,
+        cx,
+        move |host, ws| api::review(host, ws, &prs, &note),
+        |(r, _), window, cx| {
             if let Some(p) = r.prs.first() {
                 navigate(pr_route(&p.key), window, cx);
             }
-        }
-        Err(e) => report(Err(e), window, cx),
-    }
+        },
+    );
 }
 
 /// Asks for PRs and a note for the reviewer, and reviews them together.
@@ -73,7 +72,7 @@ fn new_review(window: &mut Window, cx: &mut App) {
         "What the reviewer should know (optional)",
         |prs, note, window, cx| {
             let prs: Vec<String> = prs.split_whitespace().map(str::to_string).collect();
-            start(&prs, &note, window, cx);
+            start(prs, note, window, cx);
         },
         window,
         cx,
@@ -112,11 +111,9 @@ impl UiPlugin for ReviewsUi {
             .icon(IconName::Github),
             Command::new("Reviews", "Review PRs…", new_review).icon(IconName::Github),
             Command::new("Reviews", "Edit review rules", |window, cx| {
-                let host = ctx::host(cx);
-                match api::rules(&host, &ctx::workspace(cx)) {
-                    Ok(path) => cx.open_url(&format!("file://{}", path.display())),
-                    Err(e) => report(Err(e), window, cx),
-                }
+                ctx::act(window, cx, api::rules, |path, _, cx| {
+                    cx.open_url(&format!("file://{}", path.display()))
+                });
             })
             .icon(IconName::FileText),
         ]
@@ -130,7 +127,7 @@ impl UiPlugin for ReviewsUi {
             Command::new(
                 "Reviews",
                 format!("Submit {} for review", api::short(&key)),
-                move |window, cx| start(std::slice::from_ref(&key), "", window, cx),
+                move |window, cx| start(vec![key.clone()], String::new(), window, cx),
             )
             .icon(IconName::Github),
         ]

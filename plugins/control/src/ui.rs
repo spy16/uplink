@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString, Window,
+    App, Context, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString, Task, Window,
     actions, div, prelude::*,
 };
 use gpui_kit::component::IconName;
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::terminal::Terminal;
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
-    widgets,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, widgets,
 };
 
 use crate::api::{self, ID};
@@ -22,6 +21,7 @@ struct ControlScreen {
     terminal: Option<Entity<Terminal>>,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
+    _starting: Task<()>,
 }
 
 fn route() -> Route {
@@ -46,8 +46,8 @@ impl UiPlugin for ControlUi {
         }]
     }
 
-    fn open(&self, _: &Route, _: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
-        Some(Box::new(cx.new(ControlScreen::new)))
+    fn open(&self, _: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
+        Some(Box::new(cx.new(|cx| ControlScreen::new(window, cx))))
     }
 
     fn commands(&self, _: &App) -> Vec<Command> {
@@ -56,10 +56,7 @@ impl UiPlugin for ControlUi {
                 prompt(
                     "Send to control",
                     "Say it; control decides where it belongs",
-                    |text, window, cx| {
-                        let host = ctx::host(cx);
-                        report(api::tell(&host, &ctx::workspace(cx), &text), window, cx);
-                    },
+                    tell,
                     window,
                     cx,
                 )
@@ -79,10 +76,7 @@ impl UiPlugin for ControlUi {
             Command::new(
                 "Control",
                 format!("Send “{text}”"),
-                move |window, cx| {
-                    let host = ctx::host(cx);
-                    report(api::tell(&host, &ctx::workspace(cx), &text), window, cx);
-                },
+                move |window, cx| tell(text.clone(), window, cx),
             )
             .icon(gpui_kit::assets::IconName::SquarePen),
         ]
@@ -101,22 +95,29 @@ impl UiPlugin for ControlUi {
 }
 
 impl ControlScreen {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let host = ctx::host(cx);
-        let ws = ctx::workspace(cx);
-        let mut screen = Self {
+    /// Starts control if it is down, off the main thread, then attaches.
+    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        let starting = ctx::load_in(
+            window,
+            cx,
+            |host, ws| api::up(host, ws).and_then(|_| api::attach(host, ws)),
+            |this, attach, window, cx| {
+                match attach.and_then(|a| Terminal::spawn("control", &a.argv, &a.env, None, cx)) {
+                    Ok(t) => {
+                        window.focus(&t.read(cx).focus_handle(), cx);
+                        this.terminal = Some(t);
+                    }
+                    Err(e) => this.error = Some(format!("{e:#}").into()),
+                }
+                cx.notify();
+            },
+        );
+        Self {
             terminal: None,
             error: None,
             focus_handle: cx.focus_handle(),
-        };
-        let attached = api::up(&host, &ws)
-            .and_then(|_| api::attach(&host, &ws))
-            .and_then(|a| Terminal::spawn("control", &a.argv, &a.env, None, cx));
-        match attached {
-            Ok(t) => screen.terminal = Some(t),
-            Err(e) => screen.error = Some(format!("{e:#}").into()),
+            _starting: starting,
         }
-        screen
     }
 }
 
@@ -205,4 +206,14 @@ fn watch_up(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Types `text` at control's prompt, off the main thread.
+fn tell(text: String, window: &mut Window, cx: &mut App) {
+    ctx::act(
+        window,
+        cx,
+        move |host, ws| api::tell(host, ws, &text),
+        |_, _, _| {},
+    );
 }

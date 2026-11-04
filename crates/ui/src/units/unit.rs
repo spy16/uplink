@@ -121,15 +121,20 @@ impl UnitScreen {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let started = ctx::host(cx)
-            .units(&ctx::workspace(cx))
-            .and_then(|units| units.start(&self.slug));
-        if let Err(e) = started {
-            self.error = Some(e.to_string().into());
-        }
-        self.agent = None;
-        self.reload(cx);
-        self.set_tab(Tab::Agent, window, cx);
+        let slug = self.slug.clone();
+        let this = cx.entity().downgrade();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| host.units(ws)?.start(&slug),
+            move |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.agent = None;
+                    this.reload(cx);
+                    this.set_tab(Tab::Agent, window, cx);
+                });
+            },
+        );
     }
 
     fn open_shell(&mut self, cx: &mut Context<Self>) {
@@ -181,11 +186,13 @@ impl UnitScreen {
         else {
             return;
         };
-        let result = ctx::host(cx)
-            .units(&ctx::workspace(cx))
-            .and_then(|u| u.set_done(&self.slug, task.index, !task.done));
-        crate::report(result, window, cx);
-        self.reload(cx);
+        let slug = self.slug.clone();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| host.units(ws)?.set_done(&slug, task.index, !task.done),
+            |_, _, _| {},
+        );
     }
 
     fn render_tabs(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> Div {
