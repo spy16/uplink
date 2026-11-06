@@ -8,7 +8,6 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use uplink_core::transcript;
 use uplink_core::workspace::UNITS;
 
 use crate::{Event, Host};
@@ -37,9 +36,13 @@ impl Runtime {
             .flat_map(|p| p.skills().iter().copied())
             .collect();
         for (name, ws) in host.each() {
-            // A workspace made by an older build still has that build's skills
-            // and ignore lines.
-            if let Err(e) = ws.ensure_skills(&skills).and_then(|_| ws.ensure_ignored()) {
+            // A workspace made by an older build, or for another agent, still
+            // has that build's skills and ignore lines.
+            let synced = ws
+                .ensure_skills(&skills)
+                .and_then(|_| ws.ensure_ignored())
+                .and_then(|_| ws.instruct());
+            if let Err(e) = synced {
                 eprintln!("uplink: syncing {name}: {e}");
             }
             let units = ws.root().join(UNITS);
@@ -56,18 +59,15 @@ impl Runtime {
                     slugs,
                 },
             ));
-            if let Some(projects) = transcript::projects(ws.space()) {
-                let prefix = format!("{}-", transcript::folder(&ws.root().join(UNITS)));
-                let root = projects.clone();
+            if let Some(transcripts) = ws.agent().transcripts(ws.space()) {
+                let units = ws.root().join(UNITS);
+                let agent = ws.agent().clone();
                 let workspace = name.to_string();
                 watchers.extend(watch(
                     &host,
-                    &projects,
+                    &transcripts,
                     TRANSCRIPT_SETTLE,
-                    move |p| {
-                        let folder = first(p, &root)?;
-                        Some(Some(folder.strip_prefix(&prefix)?.to_string()))
-                    },
+                    move |p| Some(Some(agent.unit_of(p, &units)?)),
                     move |slugs| Event::Activity {
                         workspace: workspace.clone(),
                         slugs,

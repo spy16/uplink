@@ -71,11 +71,14 @@ impl Host {
         self.workspaces.iter().map(|w| w.view.clone()).collect()
     }
 
-    /// Makes `root` a workspace: its folders, `.gitignore`, `CLAUDE.md` and
-    /// the agents' skills. Add it under `[workspaces]` in the config to use it
+    /// Makes `root` a workspace: its folders, `.gitignore`, and the configured
+    /// agent's instructions file and skills. Add it under `[workspaces]` in the config to use it
     /// from anywhere.
     pub fn init(root: &Path) -> Result<()> {
         Workspace::create(root)?;
+        let ws = Config::load(Some(root)).open(root)?;
+        ws.instruct()?;
+        ws.ensure_skills(&[])?;
         Ok(())
     }
 

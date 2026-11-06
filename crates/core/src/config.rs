@@ -23,10 +23,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::session::{Agent, Space};
+use crate::agent::{self, Agent};
+use crate::session::Space;
 use crate::{Result, Workspace};
 
 // ===== constants =====
@@ -83,23 +85,21 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {
-    pub command: String,
+    /// `claude` or `codex`.
+    pub kind: String,
+    /// The binary, when it is not the kind's own name on PATH.
+    pub command: Option<String>,
+    /// Passed before anything uplink adds.
     pub args: Vec<String>,
-    pub settings_flag: Option<String>,
-    pub resume_flag: Option<String>,
-    pub session_id_flag: Option<String>,
-    pub add_dir_flag: Option<String>,
-    pub append_prompt_flag: Option<String>,
-    pub remote_control_flag: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Entry {
     pub root: PathBuf,
-    /// Set on everything this workspace runs: `CLAUDE_CONFIG_DIR` picks the
-    /// Claude account, `GH_CONFIG_DIR` the GitHub login. A leading `~/` is
-    /// expanded.
+    /// Set on everything this workspace runs: `CLAUDE_CONFIG_DIR` or
+    /// `CODEX_HOME` picks the agent's account, `GH_CONFIG_DIR` the GitHub
+    /// login. A leading `~/` is expanded.
     pub env: BTreeMap<String, String>,
 }
 
@@ -149,32 +149,17 @@ impl Default for Sched {
 
 impl Default for AgentConfig {
     fn default() -> Self {
-        let a = Agent::default();
         Self {
-            command: a.command,
-            args: a.args,
-            settings_flag: a.settings_flag,
-            resume_flag: a.resume_flag,
-            session_id_flag: a.session_id_flag,
-            add_dir_flag: a.add_dir_flag,
-            append_prompt_flag: a.append_prompt_flag,
-            remote_control_flag: a.remote_control_flag,
+            kind: "claude".into(),
+            command: None,
+            args: Vec::new(),
         }
     }
 }
 
 impl AgentConfig {
-    pub fn agent(&self) -> Agent {
-        Agent {
-            command: self.command.clone(),
-            args: self.args.clone(),
-            settings_flag: self.settings_flag.clone(),
-            resume_flag: self.resume_flag.clone(),
-            session_id_flag: self.session_id_flag.clone(),
-            add_dir_flag: self.add_dir_flag.clone(),
-            append_prompt_flag: self.append_prompt_flag.clone(),
-            remote_control_flag: self.remote_control_flag.clone(),
-        }
+    pub fn agent(&self) -> Arc<dyn Agent> {
+        agent::from_config(&self.kind, self.command.as_deref(), &self.args)
     }
 }
 

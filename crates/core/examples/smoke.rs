@@ -2,10 +2,14 @@
 //! test: `cargo run --example smoke -p uplink-core`. Run it on a new machine to
 //! prove the session wiring before trusting the app with it.
 //!
-//! It stands a shell in for the agent, so what is under test is uplink rather
-//! than claude.
+//! It stands a shell in for the agent, run as Claude's command so every flag
+//! uplink adds lands as a positional argument `bash -c` ignores. What is under
+//! test is uplink rather than claude.
 
-use uplink_core::{Agent, Workspace, session};
+use std::sync::Arc;
+
+use uplink_core::agent::Claude;
+use uplink_core::{Workspace, session};
 
 fn main() {
     let root = std::env::temp_dir().join("uplink-smoke-ws");
@@ -14,16 +18,12 @@ fn main() {
 
     // ----- a session uplink drives -----
     let u = ws.new_unit("Smoke test").unwrap();
-    let plain = Agent {
-        command: "bash".into(),
-        args: vec!["--norc".into()],
-        settings_flag: None,
-        resume_flag: None,
-        session_id_flag: None,
-        add_dir_flag: None,
-        append_prompt_flag: None,
-        remote_control_flag: None,
-    };
+    // `-c` makes everything after the script a positional arg, so the flags
+    // uplink appends are accepted and ignored.
+    let plain = Claude::new(
+        "bash",
+        &["-c".into(), "exec bash --norc".into(), "uplink".into()],
+    );
     say(
         "spawned",
         session::spawn(ws.root(), ws.space(), &u, &plain, false, None).unwrap(),
@@ -51,20 +51,9 @@ fn main() {
 
     // ----- hooks are written when the agent can load them -----
     let h = ws.new_unit("Hooked").unwrap();
-    let hooked = Agent {
-        command: "bash".into(),
-        // `-c` makes everything after the script a positional arg, so the
-        // flag uplink appends is accepted and ignored.
-        args: vec!["-c".into(), "sleep 60".into(), "uplink".into()],
-        settings_flag: Some("--settings".into()),
-        resume_flag: None,
-        session_id_flag: None,
-        add_dir_flag: None,
-        append_prompt_flag: None,
-        remote_control_flag: None,
-    };
+    let hooked = Claude::new("bash", &["-c".into(), "sleep 60".into(), "uplink".into()]);
     session::spawn(ws.root(), ws.space(), &h, &hooked, false, None).unwrap();
-    let settings = session::settings_path(ws.root(), &h.slug);
+    let settings = Claude::settings_path(ws.root(), &h.slug);
     say("hooks written", settings.exists());
     say(
         "hooks claim the unit",
@@ -76,16 +65,7 @@ fn main() {
 
     // ----- a broken agent is an error, not a silent no-op -----
     let b = ws.new_unit("Broken").unwrap();
-    let broken = Agent {
-        command: "bash".into(),
-        args: vec!["--no-such-flag".into()],
-        settings_flag: None,
-        resume_flag: None,
-        session_id_flag: None,
-        add_dir_flag: None,
-        append_prompt_flag: None,
-        remote_control_flag: None,
-    };
+    let broken = Claude::new("bash", &["--no-such-flag".into()]);
     say(
         "instant exit is caught",
         session::spawn(ws.root(), ws.space(), &b, &broken, false, None).is_err(),
@@ -94,21 +74,17 @@ fn main() {
     // ----- a deferral stops the agent; surfacing brings it back, prompted -----
     let d = ws.new_unit("Deferred").unwrap();
     // Echoes the arguments it was started with, so the resume prompt shows.
-    let echo = Agent {
-        command: "bash".into(),
-        args: vec![
+    let echo = Claude::new(
+        "bash",
+        &[
             "-c".into(),
             "echo \"started: $*\"; exec cat".into(),
             "uplink".into(),
         ],
-        settings_flag: None,
-        resume_flag: None,
-        session_id_flag: None,
-        add_dir_flag: None,
-        append_prompt_flag: None,
-        remote_control_flag: None,
-    };
-    let wd = Workspace::open(ws.root()).unwrap().with_agent(echo);
+    );
+    let wd = Workspace::open(ws.root())
+        .unwrap()
+        .with_agent(Arc::new(echo));
     wd.start(&d.slug, None).unwrap();
     say("running before defer", session::alive(ws.space(), &d.slug));
     wd.defer(&d.slug, None, "waiting on the vendor fix")

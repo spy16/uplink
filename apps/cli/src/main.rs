@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use uplink_api::core::session;
+use uplink_api::core::{agent, session};
 use uplink_api::{Attach, Host, Lane, Turn, units::Units};
 
 #[derive(Parser)]
@@ -108,6 +108,10 @@ enum Cmd {
         #[arg(long)]
         review: Option<String>,
     },
+    /// What a hook reports for the session `UPLINK_SESSION` names: agent,
+    /// asking or you.
+    #[command(hide = true)]
+    Hook { phase: String },
 }
 
 #[derive(Subcommand)]
@@ -321,6 +325,11 @@ fn exec(cli: Cli) -> Result<()> {
                 host.core(&name)?.keep_session(Some(&slug), &id)?;
             }
             units.report(&slug, &phase)?
+        }
+        Cmd::Hook { phase } => {
+            let session = std::env::var(agent::SESSION_ENV)
+                .map_err(|_| anyhow::anyhow!("{} is not set", agent::SESSION_ENV))?;
+            units.hook(&session, &phase, hook_session().as_deref())?
         }
         Cmd::Session { review } => {
             if let Some(id) = hook_session() {

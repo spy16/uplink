@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow};
 use uplink_core::queue::{self, Entry};
-use uplink_core::{Actor, Phase, Unit, Workspace, session, spawn, time, transcript, when};
+use uplink_core::{Actor, Phase, Unit, Workspace, control, review, session, spawn, time, when};
 
 use crate::{
     Attach, Board, CheckoutView, Event, Host, Kind, Lane, Row, Section, Target, TaskView, Turn,
@@ -221,6 +221,25 @@ impl<'a> Units<'a> {
         Ok(())
     }
 
+    /// What a hook reports for tmux session `session`: the conversation it
+    /// started on, if any, and for a unit its phase.
+    pub fn hook(&self, session: &str, phase: &str, started: Option<&str>) -> Result<()> {
+        let space = self.ws.space();
+        if let Some(slug) = session::slug_of(space, session) {
+            if let Some(id) = started {
+                self.ws.keep_session(Some(slug), id)?;
+            }
+            return self.report(slug, phase);
+        }
+        let Some(id) = started else { return Ok(()) };
+        if session == control::session(space) {
+            self.ws.keep_session(None, id)?;
+        } else if let Some(review) = review::id_of(space, session) {
+            self.ws.keep_review_session(review, id)?;
+        }
+        Ok(())
+    }
+
     fn changed(&self, slug: &str) {
         self.host.publish(Event::Units {
             workspace: self.name.to_string(),
@@ -273,7 +292,7 @@ impl<'a> Units<'a> {
     }
 
     fn activity(&self, u: &Unit) -> Option<String> {
-        transcript::activity(self.ws.space(), &u.path, u.session()?)
+        self.ws.agent().step(self.ws.space(), &u.path, u.session()?)
     }
 }
 

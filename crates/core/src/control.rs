@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::{self, Agent, Launch, Space};
-use crate::{Error, Result, store, transcript};
+use crate::agent::{Agent, Hooks};
+use crate::session::{self, Launch, Space};
+use crate::{Error, Result, store};
 
 // ===== constants =====
 
@@ -71,13 +72,19 @@ pub fn session(space: &Space) -> String {
 }
 
 /// Starts control if it is not running. Idempotent; true when it started it.
-pub fn up(root: &Path, space: &Space, agent: &Agent) -> Result<bool> {
+pub fn up(root: &Path, space: &Space, agent: &dyn Agent) -> Result<bool> {
     start(root, space, agent, None)
 }
 
 /// Hands `body` to control: pasted in if it is running, its opening input if
 /// this starts it. The one way in, whatever the source.
-pub fn tell(root: &Path, space: &Space, agent: &Agent, body: &str, source: &Source) -> Result<()> {
+pub fn tell(
+    root: &Path,
+    space: &Space,
+    agent: &dyn Agent,
+    body: &str,
+    source: &Source,
+) -> Result<()> {
     let text = compose(body, source);
     let name = session(space);
     if session::alive_at(&name) {
@@ -101,10 +108,10 @@ pub fn live(space: &Space) -> bool {
 }
 
 /// What control last did, from its transcript.
-pub fn activity(root: &Path, space: &Space) -> Option<String> {
+pub fn activity(root: &Path, space: &Space, agent: &dyn Agent) -> Option<String> {
     let id = read(root).session;
     (!id.is_empty())
-        .then(|| transcript::activity(space, root, &id))
+        .then(|| agent.step(space, root, &id))
         .flatten()
 }
 
@@ -114,7 +121,7 @@ pub fn attach_argv(space: &Space) -> Vec<String> {
 
 // ===== private =====
 
-fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Result<bool> {
+fn start(root: &Path, space: &Space, agent: &dyn Agent, prompt: Option<&str>) -> Result<bool> {
     let name = session(space);
     if session::alive_at(&name) {
         return Ok(false);
@@ -123,28 +130,30 @@ fn start(root: &Path, space: &Space, agent: &Agent, prompt: Option<&str>) -> Res
     let mut state = read(root);
     let resume = !state.session.is_empty()
         && state.instructions == instructions
-        && transcript::exists(space, root, &state.session);
-    if !resume && agent.session_id_flag.is_some() {
-        state.session = session::new_id();
+        && agent.exists(space, root, &state.session);
+    if !resume {
+        // An agent that names its own conversation reports it from its
+        // SessionStart hook.
+        state.session = if agent.picks_id() {
+            session::new_id()
+        } else {
+            String::new()
+        };
         state.instructions = instructions.clone();
         write(root, &state)?;
     }
-    let settings = match agent.settings_flag {
-        Some(_) => Some(session::write_control_hooks(root)?),
-        None => None,
-    };
     let launch = Launch {
         session: &name,
         dir: root,
         env: &space.env,
         id: (!state.session.is_empty()).then_some(state.session.as_str()),
         resume,
-        settings: settings.as_deref(),
+        hooks: Hooks::Control,
         extra: None,
         instructions: Some(&instructions),
         prompt,
     };
-    session::spawn_at(&launch, agent).map_err(fail)
+    session::spawn_at(root, &launch, agent).map_err(fail)
 }
 
 /// `control.md`, written from the starter if missing.
