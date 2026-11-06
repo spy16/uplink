@@ -168,7 +168,7 @@ None of it is interactive. Answering, steering, stopping — all of it is keys i
 
 **Mirror mode, if its spike passes.** A unit can show a native view instead of the TUI while the session stays an interactive `claude --remote-control` process in a hidden pty: the transcript rendered from Claude's own log, permission prompts answered in a native dialog through a `PermissionRequest` hook, questions through a `PreToolUse` hook on `AskUserQuestion`, messages typed into the pty. Remote mode keeps working because the process is unchanged. The terminal stays one key away for every dialog the mirror cannot draw. It is a per-unit toggle, off until the spike proves the hook decisions close the TUI's dialogs and the transcript keeps up. Headless `-p` or the Agent SDK is not an option for this: Remote Control is documented only for interactive sessions, and third-party products may not use claude.ai login at all.
 
-**The agent is configuration.** `[agent] command = "claude"` with its flags, as `uplink-core`'s `Agent`; a second CLI is a config block, and a unit can name one in its frontmatter when created.
+**The agent is configuration.** `[agent] kind = "claude" | "codex"`, per workspace, as an implementation of `uplink-core`'s `Agent` trait: its argv, its hooks, its transcripts, its instructions file and skills folder. Another CLI is another implementation.
 
 **Control** is the same kind of session in the workspace root, with `control.md` as its instructions, always up.
 
@@ -231,7 +231,7 @@ pub trait Module: Send + Sync {
 }
 ```
 
-**Agents** — `[agent]` config blocks, as `uplink-core`'s `Agent`: command, flags for settings, resume, session id, added directories and Remote Control. A CLI that lacks a flag loses the feature that needs it, and is still a terminal.
+**Agents** — `uplink-core::agent::Agent`, one implementation per CLI (`Claude`, `Codex`), picked by `[agent] kind`. A CLI that lacks a feature (Remote Control, a chosen session id) loses what needs it, and is still a terminal.
 
 **Providers** — any executable. `uplink-<name> items` on `PATH` prints JSON items polled on the tick; `[hooks]` in config runs a command on an event with the event as JSON on stdin.
 

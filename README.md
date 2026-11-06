@@ -10,7 +10,7 @@ cargo run -p uplink-cli -- ls    # the CLI (binary `uplink`)
 scripts/bundle.sh                # target/Uplink.app, both binaries, ad-hoc signed
 ```
 
-Needs Rust stable, Xcode command line tools, `tmux`, `gh`, `claude`. The CLI alone needs only Rust and tmux.
+Needs Rust stable, Xcode command line tools, `tmux`, `gh`, and `claude` or `codex`. The CLI alone needs only Rust and tmux.
 
 ## Workspaces
 
@@ -40,6 +40,17 @@ slack = false                          # off unless switched on: docs/slack.md
 ```
 
 Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. Agents run on Uplink's own tmux server: `tmux -L uplink ls`.
+
+The agent is Claude Code unless a workspace's `.uplink/config.toml` (or the base file) says otherwise:
+
+```toml
+[agent]
+kind = "codex"                         # claude (default) or codex
+command = "/opt/homebrew/bin/codex"    # optional: else the kind's name on PATH
+args = ["--search"]                    # optional: before anything uplink adds
+```
+
+A Codex workspace gets `AGENTS.md` and `.agents/skills/`, and its account comes from `CODEX_HOME` in `env`. Codex runs with `sandbox_mode = "workspace-write"` so a unit's checkouts are writable; `-s …` in `args` overrides it. On the first session Codex asks you to trust the workspace folder and uplink's hooks — once per Codex account, as every session's hook commands are the same.
 
 ## The CLI
 

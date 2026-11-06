@@ -15,6 +15,7 @@
 //! prose.** Every mutation goes through [`Workspace`], and [`uplink_md`] makes
 //! each one a splice, so an agent's paragraphs survive untouched.
 
+pub mod agent;
 pub mod checkout;
 pub mod config;
 pub mod control;
@@ -30,16 +31,15 @@ pub mod skills;
 pub mod spawn;
 pub mod store;
 pub mod time;
-pub mod transcript;
 pub mod unit;
 pub mod when;
 pub mod workspace;
 
+pub use agent::Agent;
 pub use config::Config;
 pub use note::Note;
 pub use queue::{Entry, Lane, Queue};
 pub use schedule::{Schedule, Spec};
-pub use session::Agent;
 pub use unit::{Phase, State, Turn, Unit};
 pub use uplink_md::{Actor, Doc, PrEntry, Ref, Task};
 pub use workspace::Workspace;

@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{Agent, Hooks};
 use crate::github::{Key, Pr};
-use crate::session::{self, Agent, Launch, Space};
-use crate::{Error, Result, store, time, transcript};
+use crate::session::{self, Launch, Space};
+use crate::{Error, Result, store, time};
 
 // ===== constants =====
 
@@ -176,6 +177,11 @@ pub fn session(space: &Space, id: &str) -> String {
     }
 }
 
+/// The review a tmux session named by [`session`] belongs to.
+pub fn id_of<'a>(space: &Space, session: &'a str) -> Option<&'a str> {
+    session.strip_prefix(&self::session(space, ""))
+}
+
 pub fn live(space: &Space, id: &str) -> bool {
     session::alive_at(&session(space, id))
 }
@@ -209,7 +215,7 @@ pub fn again(key: &str, since: &str) -> String {
 pub fn start(
     root: &Path,
     space: &Space,
-    agent: &Agent,
+    agent: &dyn Agent,
     review: &Review,
     prompt: Option<&str>,
 ) -> Result<bool> {
@@ -219,15 +225,11 @@ pub fn start(
     }
     ensure_rules(root)?;
     let instructions = format!("{CONTRACT}\n{}", store::read(&root.join(RULES))?);
-    let resume = transcript::exists(space, root, &review.session);
+    let resume = agent.exists(space, root, &review.session);
     let opening = match prompt {
         _ if resume => prompt.map(str::to_string),
         Some(p) => Some(format!("{}\n\n{p}", opening(review))),
         None => Some(opening(review)),
-    };
-    let settings = match agent.settings_flag {
-        Some(_) => Some(session::write_review_hooks(root, &review.id)?),
-        None => None,
     };
     let launch = Launch {
         session: &name,
@@ -235,19 +237,25 @@ pub fn start(
         env: &space.env,
         id: Some(&review.session),
         resume,
-        settings: settings.as_deref(),
+        hooks: Hooks::Review(&review.id),
         extra: None,
         instructions: Some(&instructions),
         prompt: opening.as_deref(),
     };
-    session::spawn_at(&launch, agent).map_err(|detail| Error::Session {
+    session::spawn_at(root, &launch, agent).map_err(|detail| Error::Session {
         slug: review.id.clone(),
         detail,
     })
 }
 
 /// Types `text` at the review's session, starting it if it is down.
-pub fn tell(root: &Path, space: &Space, agent: &Agent, review: &Review, text: &str) -> Result<()> {
+pub fn tell(
+    root: &Path,
+    space: &Space,
+    agent: &dyn Agent,
+    review: &Review,
+    text: &str,
+) -> Result<()> {
     let name = session(space, &review.id);
     if session::alive_at(&name) {
         return session::send_to(&name, text).map_err(|detail| Error::Session {

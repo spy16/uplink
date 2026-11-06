@@ -6,9 +6,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use uplink_md::{Actor, Config, Doc};
 
+use crate::agent::{self, Agent};
 use crate::checkout::{self, Checkout};
 use crate::config::Github;
 use crate::control::{self, Source};
@@ -18,11 +20,10 @@ use crate::note::{self, Note};
 use crate::queue::Queue;
 use crate::review;
 use crate::schedule::{self, RunState, Schedule, States};
-use crate::session::{self, Agent, Space};
+use crate::session::{self, Space};
 use crate::skills;
 use crate::store;
 use crate::time;
-use crate::transcript;
 use crate::unit::{self, Phase, State, Unit};
 use crate::when;
 use crate::{Error, Result};
@@ -76,7 +77,7 @@ pub struct Workspace {
     config: Config,
     /// What a session is started with — deferral stops and resumes agents
     /// itself, so the workspace has to know how to run one.
-    agent: Agent,
+    agent: Arc<dyn Agent>,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
     space: Space,
@@ -96,7 +97,7 @@ impl Workspace {
         Ok(Self {
             root,
             config: Config::default(),
-            agent: Agent::default(),
+            agent: agent::from_config("claude", None, &[]),
             github: Github::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
@@ -118,7 +119,9 @@ impl Workspace {
         }
     }
 
-    /// Lays out an empty workspace.
+    /// Lays out an empty workspace: folders and ignore lines. What its agent
+    /// reads comes from [`Self::instruct`] and [`Self::ensure_skills`], once
+    /// it is opened with that agent.
     pub fn create(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
         store::mkdir(&root.join(UNITS))?;
@@ -130,8 +133,6 @@ impl Workspace {
         )?;
         let ws = Self::open(root)?;
         ws.ensure_ignored()?;
-        skills::instruct(&ws.root)?;
-        ws.ensure_skills(&[])?;
         Ok(ws)
     }
 
@@ -141,7 +142,7 @@ impl Workspace {
         self
     }
 
-    pub fn with_agent(mut self, agent: Agent) -> Self {
+    pub fn with_agent(mut self, agent: Arc<dyn Agent>) -> Self {
         self.agent = agent;
         self
     }
@@ -169,13 +170,13 @@ impl Workspace {
 
     /// Starts the workspace's control session if it is not running.
     pub fn control_up(&self) -> Result<bool> {
-        control::up(&self.root, &self.space, &self.agent)
+        control::up(&self.root, &self.space, &*self.agent)
     }
 
     /// Hands `body` to control — from ⌘K, the CLI, or anything that pipes
     /// into it later. See [`control`].
     pub fn tell_control(&self, body: &str, source: &Source) -> Result<()> {
-        control::tell(&self.root, &self.space, &self.agent, body, source)
+        control::tell(&self.root, &self.space, &*self.agent, body, source)
     }
 
     /// What a SessionStart hook reports: the conversation the agent is on
@@ -193,7 +194,7 @@ impl Workspace {
     }
 
     pub fn control_activity(&self) -> Option<String> {
-        control::activity(&self.root, &self.space)
+        control::activity(&self.root, &self.space, &*self.agent)
     }
 
     // ----- PRs -----
@@ -305,7 +306,7 @@ impl Workspace {
         };
         review::write(&internal, &review)?;
         let _ = self.refresh_prs(true);
-        review::start(&self.root, &self.space, &self.agent, &review, None)?;
+        review::start(&self.root, &self.space, &*self.agent, &review, None)?;
         Ok((review, true))
     }
 
@@ -375,14 +376,14 @@ impl Workspace {
     pub fn review_up(&self, id: &str) -> Result<bool> {
         let r = review::read(&self.root.join(INTERNAL), id)
             .ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
-        review::start(&self.root, &self.space, &self.agent, &r, None)
+        review::start(&self.root, &self.space, &*self.agent, &r, None)
     }
 
     /// Types `text` at review `id`'s session, starting it if it is down.
     pub fn tell_review(&self, id: &str, text: &str) -> Result<()> {
         let r = review::read(&self.root.join(INTERNAL), id)
             .ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
-        review::tell(&self.root, &self.space, &self.agent, &r, text)
+        review::tell(&self.root, &self.space, &*self.agent, &r, text)
     }
 
     /// Drops the PRs that merged or closed, and asks each session for the
@@ -415,7 +416,7 @@ impl Workspace {
             }
             changed = true;
             if self.keep_review(&r).is_ok() && !asks.is_empty() {
-                let _ = review::tell(&self.root, &self.space, &self.agent, &r, &asks.join("\n"));
+                let _ = review::tell(&self.root, &self.space, &*self.agent, &r, &asks.join("\n"));
             }
         }
         changed
@@ -487,16 +488,21 @@ impl Workspace {
 
     /// `extra`: the skills the plugins switched on ship, as (name, SKILL.md).
     pub fn ensure_skills(&self, extra: &[(&str, &str)]) -> Result<Vec<PathBuf>> {
-        skills::ensure(&self.root, extra)
+        skills::ensure(&self.root, self.agent.skills_dir(), extra)
     }
 
-    /// The workspace's `CLAUDE.md`, written only if it has none.
+    /// The workspace's instructions file, written only if it has none.
     pub fn instruct(&self) -> Result<Option<PathBuf>> {
-        skills::instruct(&self.root)
+        skills::instruct(&self.root, self.agent.instructions())
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The agent CLI its sessions run.
+    pub fn agent(&self) -> &Arc<dyn Agent> {
+        &self.agent
     }
 
     // ----- units -----
@@ -961,20 +967,22 @@ impl Workspace {
         // reusing the old one fails if a transcript exists after all.
         let resume = u
             .session()
-            .is_some_and(|s| !s.is_empty() && transcript::exists(&self.space, &u.path, s));
-        let id = (!resume && self.agent.session_id_flag.is_some()).then(session::new_id);
-        // Not idle until its SessionStart hook says the prompt is up — before
-        // that, typing into the pane lands on whatever Claude is drawing.
-        let hooked = self.agent.settings_flag.is_some();
+            .is_some_and(|s| !s.is_empty() && self.agent.exists(&self.space, &u.path, s));
+        // An agent that names its own conversation reports it from its
+        // SessionStart hook.
+        let id = (!resume).then(|| self.agent.picks_id().then(session::new_id));
         u = self.update(slug, move |d| {
-            if let Some(id) = id {
-                d.set_front(unit::SESSION, id);
+            match id {
+                Some(Some(id)) => d.set_front(unit::SESSION, id),
+                Some(None) => d.remove_front(unit::SESSION),
+                None => {}
             }
-            if hooked {
-                d.set_front(unit::STARTING, "true");
-            }
+            // Not idle until its SessionStart hook says the prompt is up —
+            // before that, typing into the pane lands on whatever the agent
+            // is drawing.
+            d.set_front(unit::STARTING, "true");
         })?;
-        session::spawn(&self.root, &self.space, &u, &self.agent, resume, prompt)
+        session::spawn(&self.root, &self.space, &u, &*self.agent, resume, prompt)
     }
 
     /// `text` as the unit's next input, starting its agent if it has to —
