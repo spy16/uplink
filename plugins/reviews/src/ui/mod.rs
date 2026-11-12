@@ -122,16 +122,25 @@ impl UiPlugin for ReviewsUi {
         ]
     }
 
+    /// One PR link, or several separated by whitespace: all of them, or
+    /// nothing.
     fn fallback(&self, text: &str, _: &App) -> Vec<Command> {
-        let Some(key) = api::link(text) else {
+        let Some(keys) = text
+            .split_whitespace()
+            .map(api::link)
+            .collect::<Option<Vec<String>>>()
+            .filter(|k| !k.is_empty())
+        else {
             return Vec::new();
         };
+        let title = match keys.as_slice() {
+            [key] => format!("Submit {} for review", api::short(key)),
+            keys => format!("Review {} PRs together", keys.len()),
+        };
         vec![
-            Command::new(
-                "Reviews",
-                format!("Submit {} for review", api::short(&key)),
-                move |window, cx| start(vec![key.clone()], String::new(), window, cx),
-            )
+            Command::new("Reviews", title, move |window, cx| {
+                start(keys.clone(), String::new(), window, cx)
+            })
             .icon(IconName::Github),
         ]
     }
