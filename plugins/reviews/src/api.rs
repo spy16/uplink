@@ -145,6 +145,13 @@ pub fn list(host: &Host, ws: &str) -> Result<Vec<ReviewView>> {
     Ok(views(host.core(ws)?))
 }
 
+pub fn get(host: &Host, ws: &str, id: &str) -> Result<ReviewView> {
+    views(host.core(ws)?)
+        .into_iter()
+        .find(|r| r.id == id)
+        .with_context(|| format!("no review {id}"))
+}
+
 /// The review `key` is in.
 pub fn of(host: &Host, ws: &str, key: &str) -> Result<ReviewView> {
     views(host.core(ws)?)

@@ -9,7 +9,7 @@ use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
 use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
 
-use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, pr_route};
+use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, review_route};
 use crate::api::{self, PrView, ReviewView, Section};
 use uplink_api::core::review::MAX_ROUNDS;
 
@@ -160,7 +160,7 @@ impl Render for ReviewsScreen {
             .size_full()
             .on_action(cx.listener(|this, _: &OpenPr, window, cx| {
                 if let Some(p) = this.selected(cx) {
-                    navigate(pr_route(&p.key), window, cx);
+                    navigate(review_route(&p.review, Some(&p.key)), window, cx);
                 }
             }))
             .on_action(|_: &NewReview, w, cx| new_review(w, cx))

@@ -1,5 +1,5 @@
 mod list;
-mod pr;
+mod review;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
@@ -8,7 +8,7 @@ use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt
 
 use crate::api::{self, ID};
 use list::ReviewsScreen;
-use pr::PrScreen;
+use review::ReviewScreen;
 
 actions!(
     reviews,
@@ -45,22 +45,22 @@ fn list_route() -> Route {
     Route::new(ID, "list")
 }
 
-fn pr_route(key: &str) -> Route {
-    Route::new(ID, format!("pr/{key}"))
+/// Review `id`, focused on PR `key`, else its first.
+fn review_route(id: &str, key: Option<&str>) -> Route {
+    match key {
+        Some(key) => Route::new(ID, format!("review/{id}/{key}")),
+        None => Route::new(ID, format!("review/{id}")),
+    }
 }
 
 /// Hands `prs` to one reviewer session with `note`, or finds them under
-/// review, and shows the first.
+/// review, and shows the review.
 fn start(prs: Vec<String>, note: String, window: &mut Window, cx: &mut App) {
     ctx::act(
         window,
         cx,
         move |host, ws| api::review(host, ws, &prs, &note),
-        |(r, _), window, cx| {
-            if let Some(p) = r.prs.first() {
-                navigate(pr_route(&p.key), window, cx);
-            }
-        },
+        |(r, _), window, cx| navigate(review_route(&r.id, None), window, cx),
     );
 }
 
@@ -99,8 +99,10 @@ impl UiPlugin for ReviewsUi {
         if route.path == "list" {
             return Some(Box::new(cx.new(ReviewsScreen::new)));
         }
-        let key = route.path.strip_prefix("pr/")?.to_string();
-        Some(Box::new(cx.new(|cx| PrScreen::new(key, cx))))
+        let rest = route.path.strip_prefix("review/")?;
+        let (id, key) = rest.split_once('/').unwrap_or((rest, ""));
+        let (id, key) = (id.to_string(), key.to_string());
+        Some(Box::new(cx.new(|cx| ReviewScreen::new(id, key, cx))))
     }
 
     fn commands(&self, _: &App) -> Vec<Command> {
@@ -135,7 +137,7 @@ impl UiPlugin for ReviewsUi {
 
     fn bindings(&self) -> Vec<KeyBinding> {
         let list = Some("Reviews && !Input");
-        let pr = Some("Pr && !Input && !Terminal");
+        let pr = Some("Review && !Input && !Terminal");
         vec![
             KeyBinding::new("enter", OpenPr, list),
             KeyBinding::new("n", NewReview, list),
@@ -154,9 +156,9 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("2", ShowComments, pr),
             KeyBinding::new("3", ShowSession, pr),
             KeyBinding::new("t", ShowSession, pr),
-            KeyBinding::new("ctrl-1", ShowSummary, Some("Pr")),
-            KeyBinding::new("ctrl-2", ShowComments, Some("Pr")),
-            KeyBinding::new("ctrl-3", ShowSession, Some("Pr")),
+            KeyBinding::new("ctrl-1", ShowSummary, Some("Review")),
+            KeyBinding::new("ctrl-2", ShowComments, Some("Review")),
+            KeyBinding::new("ctrl-3", ShowSession, Some("Review")),
             KeyBinding::new("]", NextPr, pr),
             KeyBinding::new("[", PrevPr, pr),
             KeyBinding::new("j", NextComment, pr),
