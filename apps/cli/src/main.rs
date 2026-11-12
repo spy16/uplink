@@ -167,7 +167,11 @@ enum ReviewCmd {
     /// Publish the draft: changes requested when it fails or a kept comment
     /// blocks, else a comment.
     Submit {
+        /// With `--all`, a review id or any PR in it.
         pr: String,
+        /// Every drafted PR of the review, each with its own verdict.
+        #[arg(long, conflicts_with = "drop")]
+        all: bool,
         /// Comments to drop before publishing, by number, as `show` prints
         /// them.
         #[arg(long, value_delimiter = ',')]
@@ -560,7 +564,21 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
         }
         Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
         Some(ReviewCmd::Show { pr }) => print!("{}", draft_text(&api::find(host, ws, &pr)?)),
-        Some(ReviewCmd::Submit { pr, drop }) => {
+        Some(ReviewCmd::Submit { pr, all: true, .. }) => {
+            let id = match api::find(host, ws, &pr) {
+                Ok(p) => p.review,
+                Err(_) => api::get(host, ws, &pr)?.id,
+            };
+            for (key, blocking) in api::submit_all(host, ws, &id)? {
+                let what = if blocking {
+                    "changes requested"
+                } else {
+                    "commented"
+                };
+                println!("{}: {what}", api::short(&key));
+            }
+        }
+        Some(ReviewCmd::Submit { pr, drop, .. }) => {
             let key = api::find(host, ws, &pr)?.key;
             api::drop_comments(host, ws, &key, &indexes(&drop))?;
             let blocking = api::submit(host, ws, &key)?;

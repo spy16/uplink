@@ -239,6 +239,21 @@ pub fn submit(host: &Host, ws: &str, key: &str) -> Result<bool> {
     publish(host, ws, key, None)
 }
 
+/// Submits every PR of review `id` with a draft you have not submitted, as
+/// [`submit`] would, stopping at the first that fails. Returns each PR it
+/// submitted and whether it requested changes.
+pub fn submit_all(host: &Host, ws: &str, id: &str) -> Result<Vec<(String, bool)>> {
+    let mut done = Vec::new();
+    for p in get(host, ws, id)?.prs {
+        if p.section() == Section::Draft {
+            let blocking = submit(host, ws, &p.key)
+                .with_context(|| format!("after {} submitted", done.len()))?;
+            done.push((p.key, blocking));
+        }
+    }
+    Ok(done)
+}
+
 /// Approves with the kept comments; the summary is the draft's verdict, so
 /// it stays out.
 pub fn approve(host: &Host, ws: &str, key: &str) -> Result<()> {
