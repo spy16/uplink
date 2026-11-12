@@ -1,8 +1,6 @@
 //! One PR under review: what it does and the draft's comments on the left;
 //! the round and what you can do on the right.
 
-use std::collections::BTreeSet;
-
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, ScrollHandle,
     SharedString, Task, Window, div, point, prelude::*, px, relative,
@@ -37,8 +35,6 @@ pub struct PrScreen {
     error: Option<SharedString>,
     /// The highlighted comment.
     at: Option<usize>,
-    /// Comments left out of your review, by index.
-    dropped: BTreeSet<usize>,
     scroll: ScrollHandle,
     tab: Tab,
     /// Every PR in its review, this one too.
@@ -64,7 +60,6 @@ impl PrScreen {
             pr: None,
             error: None,
             at: None,
-            dropped: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             tab: Tab::Summary,
             siblings: Vec::new(),
@@ -78,7 +73,6 @@ impl PrScreen {
         screen
     }
 
-    /// A new draft resets what was kept.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let key = self.key.clone();
         self.loading = ctx::load(
@@ -100,7 +94,6 @@ impl PrScreen {
             Ok(pr) => {
                 let draft = |p: &PrView| p.draft.as_ref().map(|d| d.at.clone());
                 if self.pr.as_ref().map(draft) != Some(draft(&pr)) {
-                    self.dropped.clear();
                     self.at = None;
                 }
                 self.pr = Some(pr);
@@ -179,12 +172,25 @@ impl PrScreen {
         }
     }
 
-    fn toggle(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.at
-            && !self.dropped.remove(&at)
-        {
-            self.dropped.insert(at);
-        }
+    /// Flips the highlighted comment here at once, then saves it.
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.at else { return };
+        let Some(c) = self
+            .pr
+            .as_mut()
+            .and_then(|p| p.draft.as_mut())
+            .and_then(|d| d.comments.get_mut(at))
+        else {
+            return;
+        };
+        c.dropped = !c.dropped;
+        let key = self.key.clone();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::toggle(host, ws, &key, at),
+            |_, _, _| {},
+        );
         cx.notify();
     }
 
@@ -192,11 +198,11 @@ impl PrScreen {
         if self.busy.is_some() {
             return;
         }
-        let (key, dropped) = (self.key.clone(), self.dropped.clone());
+        let key = self.key.clone();
         self.publish(
             "Submitting…",
             move |host, ws| {
-                api::submit(host, ws, &key, &dropped).map(|blocking| {
+                api::submit(host, ws, &key).map(|blocking| {
                     if blocking {
                         "Changes requested on"
                     } else {
@@ -213,10 +219,10 @@ impl PrScreen {
         if self.busy.is_some() {
             return;
         }
-        let (key, dropped) = (self.key.clone(), self.dropped.clone());
+        let key = self.key.clone();
         self.publish(
             "Approving…",
-            move |host, ws| api::approve(host, ws, &key, &dropped).map(|_| "Approved"),
+            move |host, ws| api::approve(host, ws, &key).map(|_| "Approved"),
             cx,
             window,
         );
@@ -413,7 +419,7 @@ impl PrScreen {
         let comments = self.comments().to_vec();
         let n = comments.len();
         let aside = if n > 0 {
-            format!("{} of {n} in your review", n - self.dropped.len())
+            format!("{} of {n} in your review", kept(&comments))
         } else {
             String::new()
         };
@@ -451,7 +457,7 @@ impl PrScreen {
         a: &Appearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let kept = !self.dropped.contains(&ix);
+        let kept = !c.dropped;
         let focused = self.at == Some(ix);
         let s = &a.base.status;
         let tag = if c.severity == "blocking" {
@@ -664,7 +670,7 @@ impl PrScreen {
                 div().child(if n == 0 {
                     "none".to_string()
                 } else {
-                    format!("{} of {n} kept", n - self.dropped.len())
+                    format!("{} of {n} kept", kept(self.comments()))
                 }),
             ),
             ("Drafted", div().child(drafted.unwrap_or("not yet".into()))),
@@ -858,7 +864,7 @@ impl Render for PrScreen {
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &ToggleComment, _, cx| this.toggle(cx)))
+            .on_action(cx.listener(|this, _: &ToggleComment, window, cx| this.toggle(window, cx)))
             .on_action(cx.listener(|this, _: &ShowSummary, w, cx| this.show(Tab::Summary, w, cx)))
             .on_action(cx.listener(|this, _: &ShowComments, w, cx| this.show(Tab::Comments, w, cx)))
             .on_action(cx.listener(|this, _: &ShowSession, w, cx| this.show(Tab::Session, w, cx)))
@@ -1003,4 +1009,8 @@ fn hex(path: &str) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn kept(comments: &[Comment]) -> usize {
+    comments.iter().filter(|c| !c.dropped).count()
 }

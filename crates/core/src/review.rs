@@ -106,6 +106,8 @@ pub struct Comment {
     pub body: String,
     pub excerpt_from: u32,
     pub excerpt: Vec<String>,
+    /// You left it out of the review; the agent never sets it.
+    pub dropped: bool,
 }
 
 // ===== public API =====
@@ -308,6 +310,9 @@ pub fn parse(text: &str) -> Result<Draft> {
             return bad(format!("comment {}: `severity` is blocking or nit", i + 1));
         }
     }
+    for c in &mut draft.comments {
+        c.dropped = false;
+    }
     draft.at = time::to_rfc3339(time::now_ms());
     Ok(draft)
 }
@@ -323,8 +328,13 @@ impl Review {
 }
 
 impl Draft {
+    /// What publishing posts.
+    pub fn kept(&self) -> impl Iterator<Item = &Comment> {
+        self.comments.iter().filter(|c| !c.dropped)
+    }
+
     pub fn blocking(&self) -> bool {
-        self.fails || self.comments.iter().any(|c| c.severity == "blocking")
+        self.fails || self.kept().any(|c| c.severity == "blocking")
     }
 }
 
@@ -437,5 +447,26 @@ mod tests {
         assert!(parse(&ok.replace(r#""head":"abc""#, r#""head":"""#)).is_err());
         assert!(parse(&ok.replace(r#""skim""#, r#""maybe""#)).is_err());
         assert!(parse(&ok.replace(r#""merge_why":"w""#, r#""merge_why":"""#)).is_err());
+        let set = ok.replace(r#""excerpt":["l"]"#, r#""excerpt":["l"],"dropped":true"#);
+        assert!(
+            !parse(&set).unwrap().comments[0].dropped,
+            "the agent cannot drop"
+        );
+    }
+
+    #[test]
+    fn only_kept_comments_block() {
+        let comment = |dropped| Comment {
+            severity: "blocking".into(),
+            dropped,
+            ..Comment::default()
+        };
+        let mut d = Draft {
+            comments: vec![comment(true)],
+            ..Draft::default()
+        };
+        assert!(!d.blocking());
+        d.comments.push(comment(false));
+        assert!(d.blocking());
     }
 }
