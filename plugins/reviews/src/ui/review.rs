@@ -17,7 +17,7 @@ use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, to
 
 use super::{
     Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, PrevComment, PrevPr,
-    ShowComments, ShowSession, ShowSummary, Submit, ToggleComment, list_route,
+    ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment, list_route,
 };
 use crate::api::{self, PrView, ReviewView, Section};
 
@@ -266,13 +266,8 @@ impl ReviewScreen {
         self.publish(
             "Submitting…",
             move |host, ws| {
-                api::submit(host, ws, &key).map(|blocking| {
-                    if blocking {
-                        "Changes requested on"
-                    } else {
-                        "Review submitted on"
-                    }
-                })
+                let blocking = api::submit(host, ws, &key)?;
+                Ok(format!("{} {}", said(blocking), api::short(&key)))
             },
             cx,
             window,
@@ -283,18 +278,43 @@ impl ReviewScreen {
         let key = self.focus.clone();
         self.publish(
             "Approving…",
-            move |host, ws| api::approve(host, ws, &key).map(|_| "Approved"),
+            move |host, ws| {
+                api::approve(host, ws, &key)?;
+                Ok(format!("Approved {}", api::short(&key)))
+            },
             cx,
             window,
         );
     }
 
-    /// Sends the focused PR's review to GitHub off the main thread, saying
-    /// `busy` until it lands; then toasts what `work` says it did.
+    /// Submits every PR with a draft you have not submitted, each with its
+    /// own verdict.
+    fn submit_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id.clone();
+        self.publish(
+            "Submitting all…",
+            move |host, ws| {
+                let done = api::submit_all(host, ws, &id)?;
+                if done.is_empty() {
+                    anyhow::bail!("no draft is waiting");
+                }
+                let lines: Vec<String> = done
+                    .iter()
+                    .map(|(key, blocking)| format!("{} {}", said(*blocking), api::short(key)))
+                    .collect();
+                Ok(lines.join(" · "))
+            },
+            cx,
+            window,
+        );
+    }
+
+    /// Sends reviews to GitHub off the main thread, saying `busy` until they
+    /// land; then toasts what `work` says it did.
     fn publish(
         &mut self,
         busy: &'static str,
-        work: impl FnOnce(&Host, &str) -> anyhow::Result<&'static str> + Send + 'static,
+        work: impl FnOnce(&Host, &str) -> anyhow::Result<String> + Send + 'static,
         cx: &mut Context<Self>,
         window: &mut Window,
     ) {
@@ -304,7 +324,6 @@ impl ReviewScreen {
         self.busy = Some(busy);
         cx.notify();
         let (host, ws) = (ctx::host(cx), ctx::workspace(cx));
-        let short = api::short(&self.focus).to_string();
         cx.spawn_in(window, async move |this, cx| {
             let out = cx
                 .background_executor()
@@ -313,7 +332,7 @@ impl ReviewScreen {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = None;
                 match out {
-                    Ok(done) => toast(format!("{done} {short}"), window, cx),
+                    Ok(done) => toast(done, window, cx),
                     Err(e) => report(Err(e), window, cx),
                 }
                 this.reload(cx);
@@ -1009,6 +1028,7 @@ impl Screen for ReviewScreen {
     fn hints(&self) -> Vec<Hint> {
         vec![
             Hint::new("S", "Submit"),
+            Hint::new("⇧S", "Submit all"),
             Hint::new("A", "Approve"),
             Hint::new("M", "Amend"),
             Hint::new("E", "Edit"),
@@ -1042,6 +1062,7 @@ impl Render for ReviewScreen {
             .flex()
             .gap(px(a.frame.layout.panel_gap))
             .on_action(cx.listener(|this, _: &Submit, w, cx| this.submit(w, cx)))
+            .on_action(cx.listener(|this, _: &SubmitAll, w, cx| this.submit_all(w, cx)))
             .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
             .on_action(cx.listener(|this, _: &Amend, w, cx| this.amend(w, cx)))
             .on_action(cx.listener(|this, _: &Edit, w, cx| this.edit(w, cx)))
@@ -1118,6 +1139,14 @@ impl Verdict {
             ),
             Self::Submitted => (IconName::Clock, a.base.lane.owed.0, "With the author"),
         }
+    }
+}
+
+fn said(blocking: bool) -> &'static str {
+    if blocking {
+        "Changes requested on"
+    } else {
+        "Review submitted on"
     }
 }
 
