@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -226,17 +225,37 @@ pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Publishes the draft without the comments `dropped` names, by index:
-/// changes requested when the PR fails or a kept comment blocks, else a
-/// comment. Returns whether it requested changes.
-pub fn submit(host: &Host, ws: &str, key: &str, dropped: &BTreeSet<usize>) -> Result<bool> {
-    publish(host, ws, key, None, dropped)
+/// Publishes the draft with the kept comments: changes requested when the
+/// PR fails or a kept comment blocks, else a comment. Returns whether it
+/// requested changes.
+pub fn submit(host: &Host, ws: &str, key: &str) -> Result<bool> {
+    publish(host, ws, key, None)
 }
 
-/// Approves without the comments `dropped` names; the summary is the
-/// draft's verdict, so it stays out.
-pub fn approve(host: &Host, ws: &str, key: &str, dropped: &BTreeSet<usize>) -> Result<()> {
-    publish(host, ws, key, Some("APPROVE"), dropped).map(|_| ())
+/// Approves with the kept comments; the summary is the draft's verdict, so
+/// it stays out.
+pub fn approve(host: &Host, ws: &str, key: &str) -> Result<()> {
+    publish(host, ws, key, Some("APPROVE")).map(|_| ())
+}
+
+/// Keeps or drops the draft's comment `ix`.
+pub fn toggle(host: &Host, ws: &str, key: &str, ix: usize) -> Result<()> {
+    host.core(ws)?.edit_draft(key, |d| {
+        if let Some(c) = d.comments.get_mut(ix) {
+            c.dropped = !c.dropped;
+        }
+    })?;
+    Ok(())
+}
+
+/// Drops the draft's comments at `ixs`.
+pub fn drop_comments(host: &Host, ws: &str, key: &str, ixs: &[usize]) -> Result<()> {
+    host.core(ws)?.edit_draft(key, |d| {
+        for (ix, c) in d.comments.iter_mut().enumerate() {
+            c.dropped |= ixs.contains(&ix);
+        }
+    })?;
+    Ok(())
 }
 
 /// The PR under review that `raw` names: `owner/repo#n`, `repo#n` or a link.
@@ -280,33 +299,19 @@ pub fn short(key: &str) -> &str {
 
 /// `event` is `APPROVE`, else the draft's own verdict with its summary.
 /// Returns whether it requested changes.
-fn publish(
-    host: &Host,
-    ws: &str,
-    key: &str,
-    event: Option<&str>,
-    dropped: &BTreeSet<usize>,
-) -> Result<bool> {
+fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
         anyhow::bail!("{} has no draft yet", short(key));
     };
-    let kept: Vec<&review::Comment> = draft
-        .comments
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !dropped.contains(i))
-        .map(|(_, c)| c)
-        .collect();
-    let blocking = draft.fails || kept.iter().any(|c| c.severity == "blocking");
     let (event, body) = match event {
         Some(e) => (e, ""),
-        None if blocking => ("REQUEST_CHANGES", draft.summary.as_str()),
+        None if draft.blocking() => ("REQUEST_CHANGES", draft.summary.as_str()),
         None => ("COMMENT", draft.summary.as_str()),
     };
-    let lines: Vec<LineComment> = kept
-        .into_iter()
+    let lines: Vec<LineComment> = draft
+        .kept()
         .map(|c| LineComment {
             path: c.path.clone(),
             line: c.line,
