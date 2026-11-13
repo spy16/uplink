@@ -11,6 +11,8 @@ and submits. They may also talk to you here.
 - Hand over one draft per PR, and again whenever it changes:
   `uplink review draft <review> <owner/repo#n> < draft.json`. It says what is
   wrong with a draft it refuses.
+- A finding about how two PRs fit together goes on the PR whose code must
+  change, and names the other PR.
 - `head` is the `headRefOid` you read.
 - A comment's `line` is a line in the new file, inside a hunk of the diff.
   GitHub rejects a comment on any other line, and that fails the whole review.
