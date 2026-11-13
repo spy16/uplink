@@ -167,8 +167,13 @@ enum ReviewCmd {
     /// Publish the draft: changes requested when it fails or a kept comment
     /// blocks, else a comment.
     Submit {
+        /// With `--all`, a review id or any PR in it.
         pr: String,
-        /// Comments to leave out, by number, as `show` prints them.
+        /// Every drafted PR of the review, each with its own verdict.
+        #[arg(long, conflicts_with = "drop")]
+        all: bool,
+        /// Comments to drop before publishing, by number, as `show` prints
+        /// them.
         #[arg(long, value_delimiter = ',')]
         drop: Vec<usize>,
     },
@@ -530,11 +535,11 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
                         (api::Section::Reviewing, _) => "reviewing".to_string(),
                         (api::Section::Submitted, _) => "with the author".to_string(),
                         (api::Section::Draft, Some(d)) if d.blocking() => {
-                            format!("draft: needs changes, {} comments", d.comments.len())
+                            format!("draft: needs changes, {} comments", d.kept().count())
                         }
                         (api::Section::Draft, d) => format!(
                             "draft: looks good, {} comments",
-                            d.as_ref().map_or(0, |d| d.comments.len())
+                            d.as_ref().map_or(0, |d| d.kept().count())
                         ),
                     };
                     println!("  {:<22} round {}  {state}", api::short(&p.key), p.round);
@@ -559,9 +564,24 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
         }
         Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
         Some(ReviewCmd::Show { pr }) => print!("{}", draft_text(&api::find(host, ws, &pr)?)),
-        Some(ReviewCmd::Submit { pr, drop }) => {
+        Some(ReviewCmd::Submit { pr, all: true, .. }) => {
+            let id = match api::find(host, ws, &pr) {
+                Ok(p) => p.review,
+                Err(_) => api::get(host, ws, &pr)?.id,
+            };
+            for (key, blocking) in api::submit_all(host, ws, &id)? {
+                let what = if blocking {
+                    "changes requested"
+                } else {
+                    "commented"
+                };
+                println!("{}: {what}", api::short(&key));
+            }
+        }
+        Some(ReviewCmd::Submit { pr, drop, .. }) => {
             let key = api::find(host, ws, &pr)?.key;
-            let blocking = api::submit(host, ws, &key, &dropped(&drop))?;
+            api::drop_comments(host, ws, &key, &indexes(&drop))?;
+            let blocking = api::submit(host, ws, &key)?;
             let what = if blocking {
                 "changes requested"
             } else {
@@ -571,7 +591,8 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
         }
         Some(ReviewCmd::Approve { pr, drop }) => {
             let key = api::find(host, ws, &pr)?.key;
-            api::approve(host, ws, &key, &dropped(&drop))?;
+            api::drop_comments(host, ws, &key, &indexes(&drop))?;
+            api::approve(host, ws, &key)?;
             println!("{}: approved", api::short(&key));
         }
         Some(ReviewCmd::Again { pr }) => api::again(host, ws, &api::find(host, ws, &pr)?.key)?,
@@ -622,9 +643,10 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     ));
     for (i, c) in d.comments.iter().enumerate() {
         out.push_str(&format!(
-            "\n{}. [{}] {}:{}\n   {}\n",
+            "\n{}. [{}]{} {}:{}\n   {}\n",
             i + 1,
             c.severity,
+            if c.dropped { " dropped" } else { "" },
             c.path,
             c.line,
             c.body.trim().replace('\n', "\n   ")
@@ -681,7 +703,7 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
 }
 
 /// `--drop 2,5` as the draft's indexes.
-fn dropped(numbers: &[usize]) -> std::collections::BTreeSet<usize> {
+fn indexes(numbers: &[usize]) -> Vec<usize> {
     numbers.iter().filter_map(|n| n.checked_sub(1)).collect()
 }
 

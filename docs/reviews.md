@@ -12,7 +12,7 @@ comments, talk to the session, and submit. The agent never writes to GitHub.
 | Where | How |
 | --- | --- |
 | Reviews page | `N`: PR links or `owner/repo#n` on the first line, a note for the reviewer under it |
-| ⌘K | paste a PR link → *Submit owner/repo#n for review* |
+| ⌘K | paste one PR link or several → *Review N PRs together* |
 | CLI, control | `uplink review <pr>… [-m <note>]` |
 | Slack | DM the bot "review api#1253"; control runs the line above |
 
@@ -23,7 +23,7 @@ already in another review is refused.
 
 | Fact | Lives in |
 | --- | --- |
-| A review: its id, your note, its PRs, each one's round and draft | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
+| A review: its id, your note, its PRs, each one's round and draft, and which comments you dropped | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
 | Its conversation | the agent's own transcript, resumed when the session restarts |
 | Title, author, head, checks, open threads, size | the PR cache, `.uplink/prs.state.json` |
 | What you submitted | GitHub: the cache's `mine`, your latest review's state and commit |
@@ -59,31 +59,40 @@ acme/api#1253 · review api-1253
 
 ## From the CLI or Slack
 
-What the PR page does, for control acting on a reply:
+What the review page does, for control acting on a reply:
 
 ```sh
-uplink review show <pr>                  # the draft, comments numbered
-uplink review submit <pr> [--drop 2,5]   # as S, without comments 2 and 5
+uplink review show <pr>                  # the draft, comments numbered, dropped ones marked
+uplink review submit <pr> [--drop 2,5]   # as S, after dropping comments 2 and 5
+uplink review submit --all <review|pr>   # as ⇧S
 uplink review approve <pr> [--drop 2,5]  # as A
 uplink review again <pr>                 # as R
 uplink review amend <pr> <how…>          # as M
 ```
 
-## The PR page
+## The review page
+
+One page per review. On top, a row per PR: its state, kinds, `+a −d`,
+checks, merge verdict and how many comments you kept. Under it, the Summary
+tab holds your note and every PR's review body and overview; the Comments
+tab holds every PR's comments, a heading per PR. On the right, the focused
+PR's verdict and buttons. A drop is saved on the draft until a new draft
+replaces it.
 
 | Key | Does |
 | --- | --- |
 | 1 2 3 · ⌃1 ⌃2 ⌃3 | the Summary, Comments and Session tabs; the ⌃ keys work inside the terminal |
 | T | the Session tab: the review's terminal, started if it is down |
-| [ ] | the review's previous or next PR |
-| J K · Space | move through comments · keep or drop one |
-| E | edit the review body (Summary) or the highlighted comment (Comments) |
-| S | submit the draft with the kept comments: `REQUEST_CHANGES` when the PR fails or one blocks, else `COMMENT` |
-| A | approve, with the kept comments and no body |
+| [ ] | focus the previous or next PR, and scroll to it |
+| J K · Space | move through comments, across PRs · keep or drop one |
+| E | edit the highlighted comment (Comments), else the focused PR's review body |
+| S | submit the focused PR's draft with the kept comments: `REQUEST_CHANGES` when the PR fails or one blocks, else `COMMENT` |
+| ⇧S | submit every PR with a draft you have not submitted, each as S would |
+| A | approve the focused PR, with the kept comments and no body |
 | M | amend: your words, typed into the session |
-| R | review again: asks the session for a new draft |
-| X | stop watching the PR; a review with no PR left goes, and its session |
-| O | the PR, or the highlighted comment's line, on GitHub |
+| R | review the focused PR again: asks the session for a new draft |
+| X | stop watching the focused PR; a review with no PR left goes, and its session |
+| O | the highlighted comment's line, else the focused PR, on GitHub |
 
 ## Re-review and the end
 
