@@ -5,13 +5,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Context, Div, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
+    AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
     MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity, Window,
     actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Band, NavActive, Surface, TitleLayout, ToolbarMode};
+use crate::browser::Browser;
 use crate::{AnyScreen, Page, Route, UiPlugin, ctx, widgets};
 
 actions!(
@@ -22,6 +23,7 @@ actions!(
         Back,
         NextWorkspace,
         Dismiss,
+        ToggleBrowser,
         Page1,
         Page2,
         Page3,
@@ -35,6 +37,8 @@ actions!(
 const TRAFFIC_LIGHTS_ROW: f32 = 26.;
 /// Room the traffic lights take when the sidebar is hidden.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
+/// The browser pane's share of the window's width.
+const BROWSER_WIDTH: f32 = 0.42;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
@@ -45,6 +49,8 @@ pub struct Shell {
     history: Vec<Route>,
     sidebar: bool,
     overlay: Option<AnyView>,
+    browser: Entity<Browser>,
+    browsing: bool,
     focus_handle: FocusHandle,
     _front: Subscription,
 }
@@ -81,6 +87,8 @@ impl Shell {
             history: Vec::new(),
             sidebar: true,
             overlay: None,
+            browser: cx.new(Browser::new),
+            browsing: false,
             focus_handle: cx.focus_handle(),
             _front: front,
         };
@@ -96,6 +104,7 @@ impl Shell {
             KeyBinding::new("cmd-\\", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
+            KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
             KeyBinding::new("escape", Dismiss, Some("Overlay")),
             KeyBinding::new("escape", Dismiss, Some("Overlay > Input")),
             KeyBinding::new("cmd-1", Page1, None),
@@ -477,6 +486,17 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Shows `url` in the browser pane, opening the pane.
+pub fn browse(url: &str, window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+        shell.update(cx, |shell, cx| {
+            shell.browsing = true;
+            shell.browser.update(cx, |b, cx| b.open(url, window, cx));
+            cx.notify();
+        });
+    }
+}
+
 /// Asks the plugins for the sidebar's entries again.
 pub fn refresh_pages(cx: &mut App) {
     if let Some(shell) = cx.try_global::<Nav>().and_then(|n| n.0.upgrade()) {
@@ -508,6 +528,12 @@ pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The unit the screen on show is about, for the palette's `@`.
+pub fn current_unit(cx: &App) -> Option<String> {
+    let shell = cx.global::<Nav>().0.upgrade()?;
+    shell.read(cx).screen.as_ref()?.unit(cx)
+}
+
 /// The screen on show, for the palette.
 pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
     cx.global::<Nav>()
@@ -522,6 +548,8 @@ impl Render for Shell {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
         let content = self.screen.as_ref().map(|s| s.view());
+        let shown = self.browsing && self.overlay.is_none();
+        self.browser.update(cx, |b, _| b.show(shown));
         let scrim = a.base.surface.scrim;
         let band = |angle: f32, b: &Band| {
             div().absolute().bg(linear_gradient(
@@ -550,6 +578,10 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|this, _: &Dismiss, window, cx| this.set_overlay(None, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
+                this.browsing = !this.browsing;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &Page1, window, cx| this.open_page(0, window, cx)))
             .on_action(cx.listener(|this, _: &Page2, window, cx| this.open_page(1, window, cx)))
             .on_action(cx.listener(|this, _: &Page3, window, cx| this.open_page(2, window, cx)))
@@ -610,7 +642,16 @@ impl Render for Shell {
                             .child(self.render_toolbar(cx))
                             .child(div().flex_1().min_h_0().children(content))
                             .children(self.render_hints(cx)),
-                    ),
+                    )
+                    .when(self.browsing, |el| {
+                        el.child(
+                            div()
+                                .w(relative(BROWSER_WIDTH))
+                                .flex_shrink_0()
+                                .h_full()
+                                .child(self.browser.clone()),
+                        )
+                    }),
             )
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(

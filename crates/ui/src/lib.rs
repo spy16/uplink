@@ -4,6 +4,7 @@
 
 pub mod appearance;
 mod boards;
+mod browser;
 pub mod ctx;
 pub mod fmt;
 mod hotkey;
@@ -33,7 +34,8 @@ pub use plugin::{Command, Hint, Page, Route, UiPlugin};
 pub use prompt::{edit, prompt, prompt_described, prompt_previewed};
 pub use screen::{AnyScreen, Screen, Span};
 pub use shell::{
-    Plugins, current_screen_commands, dismiss, navigate, overlay, refresh_pages, switch_workspace,
+    Plugins, browse, current_screen_commands, dismiss, navigate, overlay, refresh_pages,
+    switch_workspace,
 };
 pub use units::unit_route;
 

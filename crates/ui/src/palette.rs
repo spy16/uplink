@@ -1,17 +1,21 @@
 //! ⌘K: the screen's commands first, then every plugin's, filtered as you
-//! type. A leading [`PREFIXES`] character searches one kind of thing instead.
+//! type. A leading [`PREFIXES`] character searches one kind of thing instead;
+//! `@` what the unit on show links to, opened in the browser pane.
 //! Enter runs, arrows move, Escape leaves.
 
 use gpui::{
-    App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Window, actions, div, point,
-    prelude::*, px,
+    App, Context, Entity, KeyBinding, ScrollHandle, Subscription, Task, Window, actions, div,
+    point, prelude::*, px,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::appearance::{self, Surface};
 use crate::shell::Dismiss;
-use crate::{Command, Plugins, current_screen_commands, dismiss, overlay, widgets};
+use crate::shell::current_unit;
+use crate::{Command, Plugins, browse, ctx, current_screen_commands, dismiss, overlay, widgets};
+use uplink_api::{Resource, ResourceKind};
 
 actions!(palette, [Up, Down]);
 
@@ -21,16 +25,22 @@ const MARGIN: f32 = 48.;
 /// Its height, fixed so it stays put while the list narrows.
 const HEIGHT: f32 = 520.;
 const ITEM_HEIGHT: f32 = 34.;
-/// What a leading character searches: `>` units, `#` deferred, `?` notes.
-const PREFIXES: [char; 3] = ['>', '#', '?'];
+/// What a leading character searches: `>` units, `#` deferred, `?` notes,
+/// `@` the unit's links.
+const PREFIXES: [char; 4] = ['>', '#', '?', LINKED];
+const LINKED: char = '@';
 
 pub struct Palette {
     input: Entity<InputState>,
     all: Vec<Command>,
     shown: Vec<Command>,
+    /// What the unit on show links to, once loaded.
+    linked: Vec<Command>,
     selected: usize,
     scroll: ScrollHandle,
     _sub: Subscription,
+    /// Loads [`Self::linked`], from the first `@` on.
+    linking: Option<Task<()>>,
 }
 
 pub fn bindings() -> Vec<KeyBinding> {
@@ -64,7 +74,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Search or run…   > units   # deferred   ? notes")
+                .placeholder("Search or run…   > units   # deferred   ? notes   @ linked")
         });
         let sub = cx.subscribe_in(
             &input,
@@ -79,9 +89,11 @@ pub fn open(window: &mut Window, cx: &mut App) {
             input,
             shown: Vec::new(),
             all,
+            linked: Vec::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
             _sub: sub,
+            linking: None,
         };
         palette.filter(cx);
         palette
@@ -97,6 +109,10 @@ impl Palette {
         let plugins = cx.global::<Plugins>().clone();
         let prefix = text.chars().next().filter(|c| PREFIXES.contains(c));
         let (pool, query, key): (Vec<Command>, String, fn(&Command) -> String) = match prefix {
+            Some(LINKED) => {
+                self.link(cx);
+                (self.linked.clone(), text[1..].trim().to_lowercase(), label)
+            }
             Some(p) => (
                 plugins
                     .0
@@ -127,6 +143,26 @@ impl Palette {
         cx.notify();
     }
 
+    fn link(&mut self, cx: &mut Context<Self>) {
+        if self.linking.is_some() {
+            return;
+        }
+        let Some(slug) = current_unit(cx) else {
+            self.linking = Some(Task::ready(()));
+            return;
+        };
+        self.linking = Some(ctx::load(
+            cx,
+            move |host, ws| host.units(ws).and_then(|u| u.resources(&slug)),
+            |this, found, cx| {
+                this.linked = found.unwrap_or_default().into_iter().map(link).collect();
+                if this.input.read(cx).value().trim().starts_with(LINKED) {
+                    this.filter(cx);
+                }
+            },
+        ));
+    }
+
     fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(command) = self.shown.get(self.selected).cloned() else {
             return;
@@ -143,6 +179,22 @@ impl Palette {
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
         self.scroll.scroll_to_item(self.selected);
         cx.notify();
+    }
+}
+
+/// A link of the unit's, opened in the browser pane.
+fn link(r: Resource) -> Command {
+    let (group, icon) = match r.kind {
+        ResourceKind::Artifact => ("Artifact", IconName::Globe),
+        ResourceKind::Markdown => ("Markdown", IconName::FileText),
+        ResourceKind::Pr => ("PR", IconName::GitPullRequest),
+    };
+    let url = r.url;
+    let command =
+        Command::new(group, r.title, move |window, cx| browse(&url, window, cx)).icon(icon);
+    match r.aside {
+        Some(aside) => command.aside(aside),
+        None => command,
     }
 }
 

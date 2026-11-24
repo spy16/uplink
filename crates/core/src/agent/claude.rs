@@ -14,6 +14,8 @@ use crate::{Result, store};
 
 /// Where Claude keeps an account's settings and transcripts.
 pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+/// Where a published artifact lives.
+const ARTIFACT_URL: &str = "https://claude.ai/artifact/";
 /// Hook wiring, written per session. Gitignored — it is machine state.
 const SESSIONS: &str = "sessions";
 const SETTINGS: &str = "settings.json";
@@ -121,6 +123,23 @@ impl Agent for Claude {
         })
     }
 
+    fn artifacts(&self, transcript: &Path) -> Vec<(String, String)> {
+        let Ok(raw) = std::fs::read_to_string(transcript) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, String)> = Vec::new();
+        for line in raw.lines().filter(|l| l.contains(ARTIFACT_URL)) {
+            let Some((title, url)) = artifact(line) else {
+                continue;
+            };
+            match out.iter_mut().find(|(_, u)| *u == url) {
+                Some(seen) => seen.0 = title,
+                None => out.push((title, url)),
+            }
+        }
+        out
+    }
+
     fn transcripts(&self, space: &Space) -> Option<PathBuf> {
         let own = space.env.get(CLAUDE_CONFIG_DIR).map(PathBuf::from);
         let config = match (own, std::env::var_os(CLAUDE_CONFIG_DIR)) {
@@ -206,6 +225,17 @@ fn write_hooks(root: &Path, slug: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The artifact an Artifact tool call published or read, from its
+/// transcript entry.
+fn artifact(line: &str) -> Option<(String, String)> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let result = v.get("toolUseResult")?;
+    let url = result.get("url")?.as_str()?;
+    let title = result.get("title")?.as_str()?;
+    url.starts_with(ARTIFACT_URL)
+        .then(|| (title.to_string(), url.to_string()))
+}
+
 /// One content item as a status line.
 fn step(item: &Value) -> Option<String> {
     match item.get("type")?.as_str()? {
@@ -240,6 +270,36 @@ mod tests {
         assert_eq!(
             step(&serde_json::json!({"type": "thinking", "thinking": "hm"})).unwrap(),
             "Thinking…"
+        );
+    }
+
+    #[test]
+    fn artifacts_come_from_artifact_results_once_each() {
+        let dir = std::env::temp_dir().join(format!("uplink-artifacts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.jsonl");
+        let entry = |title: &str, url: &str| {
+            serde_json::json!({"type": "user", "toolUseResult": {"url": url, "title": title}})
+                .to_string()
+        };
+        let lines = [
+            entry("Plan", "https://claude.ai/artifact/A"),
+            entry("Repo", "https://github.com/x/y"),
+            r#"{"type":"assistant","message":{"content":"see https://claude.ai/artifact/B"}}"#
+                .to_string(),
+            entry("Plan v2", "https://claude.ai/artifact/A"),
+            entry("Chart", "https://claude.ai/artifact/C"),
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let got = Claude::new("claude", &[]).artifacts(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let url = |id: &str| format!("{ARTIFACT_URL}{id}");
+        assert_eq!(
+            got,
+            [
+                ("Plan v2".to_string(), url("A")),
+                ("Chart".to_string(), url("C"))
+            ]
         );
     }
 

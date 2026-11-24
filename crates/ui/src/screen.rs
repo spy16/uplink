@@ -30,6 +30,11 @@ pub trait Screen: Render + Focusable {
     fn commands(&self, _cx: &App) -> Vec<Command> {
         Vec::new()
     }
+
+    /// The unit this screen is about, whose links the palette's `@` lists.
+    fn unit(&self, _cx: &App) -> Option<String> {
+        None
+    }
 }
 
 /// A piece of a toolbar subtitle: words, an id in mono, or a count after a
@@ -74,6 +79,7 @@ pub trait AnyScreen {
     fn status(&self, cx: &App) -> Option<AnyElement>;
     fn hints(&self, cx: &App) -> Vec<Hint>;
     fn commands(&self, cx: &App) -> Vec<Command>;
+    fn unit(&self, cx: &App) -> Option<String>;
     fn focus(&self, window: &mut Window, cx: &mut App);
 }
 
@@ -104,6 +110,10 @@ impl<T: Screen> AnyScreen for Entity<T> {
 
     fn commands(&self, cx: &App) -> Vec<Command> {
         self.read(cx).commands(cx)
+    }
+
+    fn unit(&self, cx: &App) -> Option<String> {
+        self.read(cx).unit(cx)
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {

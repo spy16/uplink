@@ -1,13 +1,18 @@
 //! The core: units, their tasks, and their agent sessions.
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{Result, anyhow};
 use uplink_core::queue::{self, Entry};
 use uplink_core::{Actor, Phase, Unit, Workspace, control, review, session, spawn, time, when};
 
 use crate::{
-    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Row, Section, Target, TaskView, Turn,
-    UnitPr, UnitView,
+    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Resource, ResourceKind, Row, Section,
+    Target, TaskView, Turn, UnitPr, UnitView,
 };
+
+/// How far below a unit's folder its Markdown files are looked for.
+const MARKDOWN_DEPTH: usize = 2;
 
 /// The core API on one workspace. Every change it makes is announced on the
 /// host's bus, so views redraw without waiting for the file watcher.
@@ -72,30 +77,57 @@ impl<'a> Units<'a> {
                     done: t.done,
                 })
                 .collect(),
-            prs: {
-                let cache = self.ws.prs();
-                u.prs()
-                    .iter()
-                    .map(|p| {
-                        let key = self.ws.pr_key(&p.pr);
-                        let known = key.as_ref().and_then(|k| cache.prs.get(k));
-                        UnitPr {
-                            label: p.pr.label(),
-                            url: known
-                                .map(|k| k.url.clone())
-                                .or_else(|| p.pr.url.clone())
-                                .or_else(|| key.map(|k| github_url(&k))),
-                            title: known.map(|k| k.title.clone()),
-                            state: known.map(|k| k.state.clone()),
-                        }
-                    })
-                    .collect()
-            },
+            prs: self.prs(&u),
             above_tasks,
             below_tasks,
             activity: (turn == Turn::Agent).then(|| self.activity(&u)).flatten(),
             turn,
         })
+    }
+
+    /// What the unit links to: the artifacts its agent published, its
+    /// Markdown files and the ones its README links, and its PRs.
+    pub fn resources(&self, slug: &str) -> Result<Vec<Resource>> {
+        let u = self.ws.unit(slug)?;
+        let agent = self.ws.agent();
+        let artifacts = u
+            .session()
+            .and_then(|id| agent.transcript(self.ws.space(), &u.path, id))
+            .map(|t| agent.artifacts(&t))
+            .unwrap_or_default();
+        let mut out: Vec<Resource> = artifacts
+            .into_iter()
+            .map(|(title, url)| Resource {
+                kind: ResourceKind::Artifact,
+                title,
+                url,
+                aside: None,
+            })
+            .collect();
+        let root = std::fs::canonicalize(self.ws.root())?;
+        out.extend(markdown(&u.path).into_iter().map(|path| {
+            Resource {
+                kind: ResourceKind::Markdown,
+                title: heading(&path),
+                url: format!("file://{}", path.display()),
+                aside: path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(&root).ok())
+                    .map(|p| p.display().to_string()),
+            }
+        }));
+        out.extend(self.prs(&u).into_iter().filter_map(|p| {
+            Some(Resource {
+                kind: ResourceKind::Pr,
+                title: match p.title {
+                    Some(t) => format!("{} · {t}", p.label),
+                    None => p.label,
+                },
+                url: p.url?,
+                aside: p.state,
+            })
+        }));
+        Ok(out)
     }
 
     /// The unit's worktrees: a `git status` each, so slow with many.
@@ -291,9 +323,95 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// The PRs the unit names, with what GitHub last said of each.
+    fn prs(&self, u: &Unit) -> Vec<UnitPr> {
+        let cache = self.ws.prs();
+        u.prs()
+            .iter()
+            .map(|p| {
+                let key = self.ws.pr_key(&p.pr);
+                let known = key.as_ref().and_then(|k| cache.prs.get(k));
+                UnitPr {
+                    label: p.pr.label(),
+                    url: known
+                        .map(|k| k.url.clone())
+                        .or_else(|| p.pr.url.clone())
+                        .or_else(|| key.map(|k| github_url(&k))),
+                    title: known.map(|k| k.title.clone()),
+                    state: known.map(|k| k.state.clone()),
+                }
+            })
+            .collect()
+    }
+
     fn activity(&self, u: &Unit) -> Option<String> {
         self.ws.agent().step(self.ws.space(), &u.path, u.session()?)
     }
+}
+
+/// The unit's README first, then its other Markdown files, then the ones
+/// its README links to elsewhere: each once, symlinks resolved.
+fn markdown(dir: &Path) -> Vec<PathBuf> {
+    let readme = dir.join("README.md");
+    let mut out = vec![readme.clone()];
+    walk(dir, MARKDOWN_DEPTH, &mut out);
+    let links = std::fs::read_to_string(&readme).unwrap_or_default();
+    for target in links
+        .split("](")
+        .skip(1)
+        .filter_map(|s| s.split(')').next())
+    {
+        let file = target.split('#').next().unwrap_or_default();
+        if file.ends_with(".md") && !file.contains("://") {
+            out.push(dir.join(file));
+        }
+    }
+    let mut seen = Vec::new();
+    for real in out.iter().filter_map(|p| std::fs::canonicalize(p).ok()) {
+        if !seen.contains(&real) {
+            seen.push(real);
+        }
+    }
+    seen
+}
+
+/// Every `.md` file under `dir`, hidden folders left out, `depth` levels
+/// down.
+fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        let hidden = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        if hidden {
+            continue;
+        }
+        if path.is_dir() && depth > 0 {
+            walk(&path, depth - 1, out);
+        } else if path.extension().is_some_and(|e| e == "md") {
+            out.push(path);
+        }
+    }
+}
+
+/// A Markdown file's first `# ` heading, else its name.
+fn heading(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))
+        })
+        .unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
 }
 
 /// `owner/repo#n` as its page on GitHub.
