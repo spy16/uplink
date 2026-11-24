@@ -494,6 +494,10 @@ impl Screen for UnitScreen {
         }
     }
 
+    fn unit(&self, _: &App) -> Option<String> {
+        Some(self.slug.clone())
+    }
+
     /// The unit's actions, then its PRs: `pr:` narrows to them.
     fn commands(&self, _: &App) -> Vec<crate::Command> {
         let mut out = commands::for_unit(&self.slug);

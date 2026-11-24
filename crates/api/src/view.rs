@@ -122,6 +122,24 @@ pub struct UnitPr {
     pub state: Option<String>,
 }
 
+/// Something a unit links to, to open in the browser pane.
+#[derive(Debug, Clone)]
+pub struct Resource {
+    pub kind: ResourceKind,
+    pub title: String,
+    /// `https://…`, or `file://…` for a file on this machine.
+    pub url: String,
+    /// Said beside the title: a PR's state, a file's folder.
+    pub aside: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceKind {
+    Artifact,
+    Markdown,
+    Pr,
+}
+
 #[derive(Debug, Clone)]
 pub struct CheckoutView {
     pub repo: String,

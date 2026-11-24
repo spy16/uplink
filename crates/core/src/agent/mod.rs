@@ -66,6 +66,12 @@ pub trait Agent: Send + Sync {
         self.transcript(space, dir, id).is_some_and(|p| p.is_file())
     }
 
+    /// What a transcript published as claude.ai artifacts: `(title, url)`,
+    /// first publish first, each url once.
+    fn artifacts(&self, _transcript: &Path) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// [`Self::activity`] of conversation `id`.
     fn step(&self, space: &Space, dir: &Path, id: &str) -> Option<String> {
         self.activity(&self.transcript(space, dir, id)?)

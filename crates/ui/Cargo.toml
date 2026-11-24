@@ -12,10 +12,13 @@ gpui = { workspace = true }
 gpui-kit = { workspace = true, features = ["tree-sitter-markdown-inline"] }
 gpui_platform = { workspace = true }
 global-hotkey = "0.9.0"
+markdown = "1"
+percent-encoding = "2"
 portable-pty = "0.9"
 serde = { workspace = true }
 toml = { workspace = true }
 uplink-api = { path = "../api" }
+wry = { version = "0.57", default-features = false }
 
 [lints]
 workspace = true
