@@ -101,6 +101,7 @@ impl Shell {
     pub fn bindings() -> Vec<KeyBinding> {
         vec![
             KeyBinding::new("cmd-k", OpenPalette, None),
+            KeyBinding::new("cmd-b", ToggleSidebar, None),
             KeyBinding::new("cmd-\\", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
