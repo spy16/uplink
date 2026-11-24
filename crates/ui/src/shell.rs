@@ -87,7 +87,7 @@ impl Shell {
             history: Vec::new(),
             sidebar: true,
             overlay: None,
-            browser: cx.new(Browser::new),
+            browser: cx.new(|cx| Browser::new(window, cx)),
             browsing: false,
             focus_handle: cx.focus_handle(),
             _front: front,
@@ -568,6 +568,7 @@ impl Render for Shell {
             .text_color(a.base.text.primary.0)
             .font_family(a.font.clone())
             .text_size(px(a.base.text_style.body.size))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.browser.read(cx).release()))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
                 cx.notify();

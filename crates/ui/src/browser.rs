@@ -1,15 +1,17 @@
 //! The browser pane: a native web view docked at the window's right, beside
 //! the screen. It draws above everything GPUI draws, so the shell hides it
-//! while an overlay is up.
+//! while an overlay is up, and it holds the keyboard until it is given back
+//! with [`Browser::release`].
 
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, Context, Div, Hsla, Pixels, SharedString, Stateful, Task, Window, canvas, div,
-    prelude::*, px,
+    App, Bounds, Context, Div, Entity, Focusable, Hsla, Pixels, SharedString, Stateful, Task,
+    Window, canvas, div, prelude::*, px,
 };
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -35,36 +37,63 @@ const PATH: &AsciiSet = &CONTROLS
     .add(b'{')
     .add(b'}');
 const BAR_HEIGHT: f32 = 38.;
+/// Safari's: Google's sign-in refuses a web view's own.
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
+                          (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
 
 pub struct Browser {
     view: Option<WebView>,
     url: SharedString,
-    title: SharedString,
+    /// The address field: the page's URL, or one typed to go to.
+    address: Entity<InputState>,
     shown: bool,
     /// Where the view was last put, in window coordinates.
     placed: Cell<Bounds<Pixels>>,
     tx: async_channel::Sender<Nav>,
     _nav: Task<()>,
+    _address: gpui::Subscription,
 }
 
 impl Browser {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = async_channel::unbounded();
-        let nav = cx.spawn(async move |this, cx| {
+        let nav = cx.spawn_in(window, async move |this, cx| {
             while let Ok(nav) = rx.recv().await {
-                if this.update(cx, |this, cx| this.apply(nav, cx)).is_err() {
+                if this
+                    .update_in(cx, |this, window, cx| this.apply(nav, window, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
         });
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("Address"));
+        let typed = cx.subscribe_in(
+            &address,
+            window,
+            |this: &mut Self, input, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let url = input.read(cx).value().trim().to_string();
+                    if !url.is_empty() {
+                        let url = if url.contains("://") {
+                            url
+                        } else {
+                            format!("https://{url}")
+                        };
+                        this.open(&url, window, cx);
+                    }
+                }
+            },
+        );
         Self {
             view: None,
             url: SharedString::default(),
-            title: SharedString::default(),
+            address,
             shown: true,
             placed: Cell::default(),
             tx,
             _nav: nav,
+            _address: typed,
         }
     }
 
@@ -81,9 +110,7 @@ impl Browser {
                 Err(e) => crate::report(Err(e.into()), window, cx),
             },
         }
-        self.url = url.into();
-        self.title = SharedString::default();
-        cx.notify();
+        self.set_url(url, window, cx);
     }
 
     /// Hides the view or brings it back; it keeps its page and history.
@@ -91,8 +118,19 @@ impl Browser {
         if shown != self.shown {
             self.shown = shown;
             if let Some(view) = &self.view {
+                if !shown {
+                    let _ = view.focus_parent();
+                }
                 let _ = view.set_visible(shown);
             }
+        }
+    }
+
+    /// Gives the keyboard back to the app; macOS leaves it with the view
+    /// after a click there.
+    pub fn release(&self) {
+        if let Some(view) = &self.view {
+            let _ = view.focus_parent();
         }
     }
 
@@ -103,9 +141,11 @@ impl Browser {
             .filter_map(|w| std::fs::canonicalize(&w.root).ok())
             .collect();
         let style = style(cx);
-        let (loaded, titled, opened) = (self.tx.clone(), self.tx.clone(), self.tx.clone());
+        let (loaded, opened) = (self.tx.clone(), self.tx.clone());
         WebViewBuilder::new()
             .with_url(url)
+            .with_user_agent(USER_AGENT)
+            .with_focused(false)
             .with_back_forward_navigation_gestures(true)
             .with_custom_protocol(SCHEME.into(), move |_, req| serve(&roots, &style, &req))
             .with_on_page_load_handler(move |event, url| {
@@ -113,26 +153,37 @@ impl Browser {
                     let _ = loaded.try_send(Nav::Loaded(url));
                 }
             })
-            .with_document_title_changed_handler(move |title| {
-                let _ = titled.try_send(Nav::Title(title));
-            })
-            .with_new_window_req_handler(move |url, _| {
+            // A sized window is a sign-in popup that reports back to its
+            // opener; a link's new tab opens here instead.
+            .with_new_window_req_handler(move |url, features| {
+                if features.size.is_some() {
+                    return NewWindowResponse::Allow;
+                }
                 let _ = opened.try_send(Nav::Open(url));
                 NewWindowResponse::Deny
             })
             .build_as_child(window)
     }
 
-    fn apply(&mut self, nav: Nav, cx: &mut Context<Self>) {
+    fn apply(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         match nav {
-            Nav::Loaded(url) => self.url = url.into(),
-            Nav::Title(title) => self.title = title.into(),
+            Nav::Loaded(url) => self.set_url(url, window, cx),
             Nav::Open(url) => {
                 if let Some(view) = &self.view {
                     let _ = view.load_url(&url);
                 }
             }
         }
+    }
+
+    /// Shows `url` in the address field, unless you are typing there.
+    fn set_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let typing = self.address.read(cx).focus_handle(cx).is_focused(window);
+        if !typing {
+            self.address
+                .update(cx, |a, cx| a.set_value(url.clone(), window, cx));
+        }
+        self.url = url.into();
         cx.notify();
     }
 
@@ -150,11 +201,6 @@ impl Browser {
 
     fn render_bar(&self, cx: &mut Context<Self>) -> Div {
         let a = appearance::get(cx);
-        let heading = if self.title.is_empty() {
-            self.url.clone()
-        } else {
-            self.title.clone()
-        };
         let go = |id: &'static str, icon: IconName, f: fn(&WebView) -> wry::Result<()>| {
             tool(id, icon, cx).on_click(cx.listener(move |this, _, _, _| {
                 if let Some(view) = &this.view {
@@ -184,9 +230,8 @@ impl Browser {
                     .flex_1()
                     .min_w_0()
                     .px(px(6.))
-                    .truncate()
                     .text_color(a.base.text.secondary.0)
-                    .child(heading),
+                    .child(Input::new(&self.address).appearance(false)),
             )
             .child(
                 tool("browser-outside", IconName::ExternalLink, cx).on_click(cx.listener(
@@ -243,7 +288,6 @@ impl Render for Browser {
 /// What the view tells the pane, from its own callbacks.
 enum Nav {
     Loaded(String),
-    Title(String),
     /// A link asked for a new window; it opens here instead.
     Open(String),
 }
