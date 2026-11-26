@@ -13,7 +13,7 @@
 
 use crate::config::Config;
 use crate::front::{self, Frontmatter};
-use crate::model::{Actor, NoteLink, PrEntry, Ref, Section, Span, Task};
+use crate::model::{Actor, Mark, NoteLink, PrEntry, Ref, Section, Span, Task};
 
 // ===== constants =====
 
@@ -205,9 +205,11 @@ fn task(line: &str, off: usize) -> Option<Task> {
     let body_off = off + line.len() - body.len();
 
     let (actor, text) = split_actor(body);
+    let (mark, text) = split_mark(text.trim_start());
     Some(Task {
         done,
         actor,
+        mark,
         text: text.trim().to_string(),
         refs: refs(body, body_off),
         indent,
@@ -249,6 +251,19 @@ fn split_actor(body: &str) -> (Actor, &str) {
         }
     }
     (Actor::You, body)
+}
+
+/// Pulls a `` `!mark` `` off what follows the actor. A code span that names
+/// no mark is the task's own words.
+fn split_mark(text: &str) -> (Option<Mark>, &str) {
+    let span = text.strip_prefix('`').and_then(|rest| rest.split_once('`'));
+    match span {
+        Some((inner, rest)) if inner.starts_with('!') => match Mark::parse(inner) {
+            Some(mark) => (Some(mark), rest),
+            None => (None, text),
+        },
+        _ => (None, text),
+    }
 }
 
 fn pr_entry(line: &str, off: usize) -> Option<PrEntry> {

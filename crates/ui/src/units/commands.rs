@@ -76,7 +76,7 @@ pub fn add_task(slug: String, window: &mut Window, cx: &mut App) {
                 None => ("you", answer.as_str()),
             };
             let (slug, who, what) = (slug.clone(), who.to_string(), what.trim().to_string());
-            with_units(window, cx, move |u| u.add_task(&slug, &who, &what));
+            with_units(window, cx, move |u| u.add_task(&slug, &who, None, &what));
         },
         window,
         cx,

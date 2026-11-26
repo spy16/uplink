@@ -11,7 +11,9 @@ use gpui::{
 };
 use gpui_kit::component::{Icon, IconName};
 
-use crate::appearance::{self, Surface};
+use uplink_api::Mark;
+
+use crate::appearance::{self, Appearance, Surface};
 
 const LIVE_DOT: f32 = 8.;
 
@@ -223,6 +225,44 @@ pub fn pill(text: impl Into<SharedString>, color: Hsla, tint: Hsla, cx: &App) ->
         .bg(tint)
         .text_color(color)
         .child(text.into())
+}
+
+/// A task's mark, in the colour of what it asks for.
+pub fn mark(mark: Mark, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    let s = &a.base.status;
+    let status = match mark {
+        Mark::Urgent => s.danger,
+        Mark::Blocked => s.warn,
+        Mark::Review => s.owed,
+        Mark::Merge => s.ok,
+        Mark::Deploy => s.working,
+    };
+    pill(mark.label(), status.color.0, a.tint(status), cx).flex_shrink_0()
+}
+
+/// `@who` as a chip: the accent for you, a tint each for the agent and for
+/// anyone else.
+pub fn owner(who: &str, a: &Appearance) -> Div {
+    let tag = &a.base.owner_tag;
+    let (fill, text) = match who {
+        "you" => (a.accent.soft, a.accent.accent),
+        "agent" => (
+            tag.agent.tint.0.alpha(tag.agent.tint_alpha),
+            tag.agent.color.0,
+        ),
+        _ => (
+            tag.other.tint.0.alpha(tag.other.tint_alpha),
+            tag.other.color.0,
+        ),
+    };
+    a.text(div(), &a.base.text_style.mono_meta)
+        .flex_shrink_0()
+        .px(px(6.))
+        .rounded(px(a.frame.radius.chip))
+        .bg(fill)
+        .text_color(text)
+        .child(format!("@{who}"))
 }
 
 /// An on/off switch: the accent when on.

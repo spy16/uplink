@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use uplink_md::{Actor, Config, Doc};
+use uplink_md::{Actor, Config, Doc, Mark};
 
 use crate::agent::{self, Agent};
 use crate::checkout::{self, Checkout};
@@ -577,9 +577,20 @@ impl Workspace {
         self.unit(slug)
     }
 
-    pub fn add_task(&self, slug: &str, who: Actor, does: &str) -> Result<Unit> {
+    pub fn add_task(&self, slug: &str, who: Actor, mark: Option<Mark>, does: &str) -> Result<Unit> {
         let does = does.trim().to_string();
-        self.update(slug, |d| d.add_task(who, &does))
+        self.update(slug, |d| {
+            d.add_task(who, &does);
+            d.set_mark(d.tasks().len().saturating_sub(1), mark);
+        })
+    }
+
+    /// Sets a task's mark, or clears it with `None`.
+    pub fn mark_task(&self, slug: &str, index: usize, mark: Option<Mark>) -> Result<Unit> {
+        self.check_task(slug, index)?;
+        self.update(slug, |d| {
+            d.set_mark(index, mark);
+        })
     }
 
     /// Ticks a task — what an agent calls as it finishes one. Nobody ticks by
@@ -793,7 +804,7 @@ impl Workspace {
     /// a crashed session wedges a unit.
     pub fn queue(&self, live: impl Fn(&Unit) -> bool) -> Queue {
         let seen = self.seen();
-        Queue::build(self.units(), |slug| seen.get(slug).copied(), live)
+        Queue::build(self.units(), |slug| seen.get(slug).copied(), changed, live)
     }
 
     /// Deferrals whose time has come, surfaced in one pass — the tick a
@@ -1008,6 +1019,7 @@ impl Workspace {
         Queue::build(
             self.units(),
             |slug| seen.get(slug).copied(),
+            changed,
             |u| live.iter().any(|s| s == &u.slug),
         )
     }
@@ -1321,6 +1333,14 @@ pub fn is_workspace(root: &Path) -> bool {
 // ===== private =====
 
 /// Enough of a command's output to see what happened, from the end.
+/// When a unit's file last changed, ms. A turn's end writes the file, so on
+/// a unit that is the person's this is when it became theirs.
+fn changed(u: &Unit) -> Option<i64> {
+    let at = std::fs::metadata(u.file()).ok()?.modified().ok()?;
+    let ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    Some(ms as i64)
+}
+
 fn clone_repo(full: &str, into: &Path, env: &crate::spawn::Env) -> Result<()> {
     let out = crate::spawn::command("gh", env)
         .args(["repo", "clone", full])

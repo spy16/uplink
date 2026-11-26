@@ -7,8 +7,8 @@ use uplink_core::queue::{self, Entry};
 use uplink_core::{Actor, Phase, Unit, Workspace, control, review, session, spawn, time, when};
 
 use crate::{
-    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Resource, ResourceKind, Row, Section,
-    Target, TaskView, Turn, UnitPr, UnitView,
+    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Mark, Resource, ResourceKind, Row,
+    Section, Target, TaskView, Turn, UnitPr, UnitView,
 };
 
 /// How far below a unit's folder its Markdown files are looked for.
@@ -50,6 +50,9 @@ impl<'a> Units<'a> {
                 }
             }
         }
+        if let Some(yours) = sections.iter_mut().find(|s| s.lane == Lane::YourTurn) {
+            yours.rows.sort_by_key(|r| r.focus);
+        }
         Board { sections }
     }
 
@@ -74,6 +77,7 @@ impl<'a> Units<'a> {
                 .map(|(index, t)| TaskView {
                     index,
                     who: who(&t.actor),
+                    mark: t.mark,
                     what: t.text.trim().to_string(),
                     done: t.done,
                 })
@@ -152,8 +156,15 @@ impl<'a> Units<'a> {
         Ok(u.slug)
     }
 
-    pub fn add_task(&self, slug: &str, who: &str, what: &str) -> Result<()> {
-        self.ws.add_task(slug, Actor::parse(who), what)?;
+    pub fn add_task(&self, slug: &str, who: &str, mark: Option<Mark>, what: &str) -> Result<()> {
+        self.ws.add_task(slug, Actor::parse(who), mark, what)?;
+        self.changed(slug);
+        Ok(())
+    }
+
+    /// Sets a task's mark, or clears it with `None`.
+    pub fn mark_task(&self, slug: &str, index: usize, mark: Option<Mark>) -> Result<()> {
+        self.ws.mark_task(slug, index, mark)?;
         self.changed(slug);
         Ok(())
     }
@@ -292,13 +303,16 @@ impl<'a> Units<'a> {
             Turn::Asking => ("Asking".to_string(), next),
             Turn::Waiting(name) => (format!("Waiting on {name}"), next),
             Turn::Deferred => (u.because().unwrap_or("Deferred").to_string(), next),
+            Turn::You | Turn::Done if e.item.asking => ("Waiting on your answer".to_string(), next),
             Turn::You | Turn::Done => (
-                next.unwrap_or_else(|| "No open tasks".to_string()),
+                u.next_task()
+                    .map_or("No open tasks", |(_, t)| t.text.trim())
+                    .to_string(),
                 self.activity(u),
             ),
         };
         let (done, total) = u.progress();
-        let changed = modified(u);
+        let on_you = e.lane == queue::Lane::OnYou;
         Row {
             id: format!("unit:{}", u.slug),
             lane: lane(e.lane),
@@ -309,15 +323,20 @@ impl<'a> Units<'a> {
                 Turn::Agent | Turn::Asking => "agent".to_string(),
                 Turn::Waiting(name) => name.clone(),
                 Turn::Deferred => String::new(),
-                Turn::You | Turn::Done => "you".to_string(),
+                Turn::You | Turn::Done if e.item.asking => "agent".to_string(),
+                Turn::You | Turn::Done => u
+                    .next_task()
+                    .map_or("you".to_string(), |(_, t)| who(&t.actor)),
             },
             progress: (total > 0).then_some((done, total)),
             since: match turn {
                 Turn::Deferred => u.until(),
-                _ => changed,
+                _ => e.item.since,
             },
-            asking: turn == Turn::Asking,
-            fresh: e.lane == queue::Lane::OnYou && changed > e.seen,
+            asking: e.item.asking || turn == Turn::Asking,
+            fresh: on_you && e.item.unread(),
+            mark: e.item.mark,
+            focus: on_you.then(|| e.item.focus()),
             live: e.live,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
@@ -451,10 +470,4 @@ fn who(a: &Actor) -> String {
 
 fn task_line(a: &Actor, text: &str) -> String {
     format!("@{} {}", who(a), text.trim())
-}
-
-fn modified(u: &Unit) -> Option<i64> {
-    let at = std::fs::metadata(u.file()).ok()?.modified().ok()?;
-    let ms = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-    Some(ms as i64)
 }

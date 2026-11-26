@@ -38,10 +38,10 @@ pub mod workspace;
 pub use agent::Agent;
 pub use config::Config;
 pub use note::Note;
-pub use queue::{Entry, Lane, Queue};
+pub use queue::{Entry, Focus, Item, Lane, Queue};
 pub use schedule::{Schedule, Spec};
 pub use unit::{Phase, State, Turn, Unit};
-pub use uplink_md::{Actor, Doc, PrEntry, Ref, Task};
+pub use uplink_md::{Actor, Doc, Mark, PrEntry, Ref, Task};
 pub use workspace::Workspace;
 
 use std::path::PathBuf;

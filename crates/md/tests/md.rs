@@ -1,7 +1,7 @@
 //! What actually has to hold: prose survives, loose input canonicalises,
 //! and nothing outside a known section is ever touched.
 
-use uplink_md::{Actor, Config, Doc};
+use uplink_md::{Actor, Config, Doc, Mark};
 
 const UNIT: &str = r#"---
 state: open
@@ -133,6 +133,25 @@ fn adds_a_task_and_creates_the_section_when_missing() {
     d.add_task(Actor::Person("alex".into()), "review it");
     assert_eq!(d.tasks().len(), 2);
     assert!(d.source().ends_with("- [ ] `@alex` review it\n"));
+}
+
+#[test]
+fn a_mark_is_a_chip_after_the_actor() {
+    let src =
+        "# Thing\n\n## Tasks\n\n- [ ] `@you` `!deploy` roll it out\n- [ ] you: `!soon` is prose\n";
+    let mut d = Doc::parse(src);
+    assert_eq!(d.tasks()[0].mark, Some(Mark::Deploy));
+    assert_eq!(d.tasks()[0].text, "roll it out");
+    assert_eq!(d.tasks()[1].mark, None);
+    assert_eq!(d.tasks()[1].text, "`!soon` is prose");
+
+    assert!(d.set_mark(1, Some(Mark::Urgent)));
+    assert!(d.set_mark(0, None));
+    assert_eq!(
+        d.source(),
+        "# Thing\n\n## Tasks\n\n- [ ] `@you` roll it out\n- [ ] `@you` `!urgent` `!soon` is prose\n"
+    );
+    assert_eq!(d.tasks()[1].text, "`!soon` is prose");
 }
 
 #[test]

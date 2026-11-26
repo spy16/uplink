@@ -24,10 +24,15 @@ fn turn_falls_out_of_the_next_task() {
     // No tasks yet: yours, to say what happens next.
     assert_eq!(u.turn(false), Turn::You);
 
-    ws.add_task(&u.slug, Actor::Agent, "write the aggregation")
+    ws.add_task(&u.slug, Actor::Agent, None, "write the aggregation")
         .unwrap();
     let u = ws
-        .add_task(&u.slug, Actor::Person("alex".into()), "review feed#141")
+        .add_task(
+            &u.slug,
+            Actor::Person("alex".into()),
+            None,
+            "review feed#141",
+        )
         .unwrap();
     assert_eq!(u.progress(), (0, 2));
 
@@ -225,6 +230,7 @@ fn a_pinned_unit_is_on_you_only_when_it_asks() {
     ws.add_task(
         &u.slug,
         Actor::You,
+        None,
         "review acme/feed#3 — touches order routing",
     )
     .unwrap();
