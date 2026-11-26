@@ -328,6 +328,23 @@ pub fn started(hook_input: &str) -> Option<String> {
     v["session_id"].as_str().map(str::to_string)
 }
 
+/// Quotes an argv into one `sh -c` string.
+pub fn shell_join(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            if a.is_empty()
+                || a.chars()
+                    .any(|c| c.is_whitespace() || "\"'$`\\!*?[]{}()<>|&;#~".contains(c))
+            {
+                format!("'{}'", a.replace('\'', r"'\''"))
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 // ===== private =====
 
 /// A bare `-t name` falls back to a prefix match, so `uplink-x` would find
@@ -347,24 +364,6 @@ fn tmux(args: &[&str]) -> Result<std::process::Output> {
         .stdin(Stdio::null())
         .output()
         .map_err(|source| Error::Tmux { source })
-}
-
-/// Quotes an argv into the single string `tmux new-session` takes as its
-/// command.
-fn shell_join(argv: &[String]) -> String {
-    argv.iter()
-        .map(|a| {
-            if a.is_empty()
-                || a.chars()
-                    .any(|c| c.is_whitespace() || "\"'$`\\!*?[]{}()<>|&;#~".contains(c))
-            {
-                format!("'{}'", a.replace('\'', r"'\''"))
-            } else {
-                a.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
