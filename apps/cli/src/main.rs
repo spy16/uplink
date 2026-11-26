@@ -203,7 +203,8 @@ enum SchedCmd {
     Add {
         title: String,
         when: String,
-        /// A shell command, e.g. `uplink send <slug> text…`.
+        /// A command, e.g. `uplink send <slug> text…`; each word stays one
+        /// argument. A single argument is shell text, e.g. a pipeline.
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
         /// Run from that unit's folder; inert while the unit is closed.
@@ -473,7 +474,7 @@ fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
             unit,
         } => println!(
             "{}",
-            api::add(host, ws, &title, &when, &command.join(" "), unit.as_deref())?
+            api::add(host, ws, &title, &when, &script(command), unit.as_deref())?
         ),
         SchedCmd::Rm { key } => api::remove(host, ws, &key)?,
         SchedCmd::Run { key } => {
@@ -485,6 +486,14 @@ fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
         SchedCmd::Off { key } => api::set_enabled(host, ws, &key, false)?,
     }
     Ok(())
+}
+
+/// One argument is already shell text; several are an argv to quote.
+fn script(mut command: Vec<String>) -> String {
+    match command.len() {
+        1 => command.remove(0),
+        _ => session::shell_join(&command),
+    }
 }
 
 /// `2026-10-27 09:30`, in local time.
