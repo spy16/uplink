@@ -1,32 +1,32 @@
 //! What needs you on the left; what is in motion on the right.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight,
-    Hsla, SharedString, Subscription, Window, div, prelude::*, pulsating_between, px, relative,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString,
+    Subscription, Window, div, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target};
+use uplink_api::{Board, Focus, Kind, Lane, Row as ApiRow, Target};
 
 use super::{
     AddTask, Close, Defer, LeftSide, Open, RightSide, Start, Surface, commands, unit_route,
 };
 use crate::appearance::{self, Density};
 use crate::boards::Boards;
-use crate::list::{List, Row, Section};
+use crate::list::{Group, List, Row, Section};
 use crate::{Hint, Route, Screen, Span, boards, fmt, navigate, widgets};
 
-/// One breath of a fresh row's dot.
-const BREATH: Duration = Duration::from_millis(2400);
+/// The dot of a unit on you that you have not opened.
+const UNREAD_DOT: f32 = 8.;
 const DAY_MS: i64 = 86_400_000;
 /// Untouched this long, a row on you or owed is going stale, then rotting.
 const STALE_MS: i64 = 2 * DAY_MS;
 const ROTTING_MS: i64 = 5 * DAY_MS;
 /// The most characters of a title a section header quotes.
 const SHORT_TITLE: usize = 36;
+
 pub struct BoardScreen {
     /// Your turn.
     left: Entity<List<BoardRow>>,
@@ -291,33 +291,68 @@ impl Row for BoardRow {
         self.0.id.clone()
     }
 
+    fn group(&self, cx: &App) -> Option<Group> {
+        let a = appearance::get(cx);
+        let (title, color, aside) = match self.0.focus? {
+            Focus::Now => (
+                "Now",
+                a.base.status.danger.color.0,
+                "an agent asks, or it cannot wait",
+            ),
+            Focus::New => (
+                "New",
+                a.accent.accent,
+                "not opened yet · longest waiting first",
+            ),
+            Focus::Seen => (
+                "Seen",
+                a.base.text.tertiary.0,
+                "opened · longest ignored first",
+            ),
+        };
+        Some(Group {
+            title: title.into(),
+            color,
+            aside: aside.into(),
+        })
+    }
+
     fn render(&self, selected: bool, _: &mut Window, cx: &mut App) -> AnyElement {
         let a = appearance::get(cx);
         let r = &self.0;
         let types = &a.base.text_style;
         let text = &a.base.text;
+        let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit;
+        let strong = r.fresh || r.focus == Some(Focus::Now);
+        let quiet = r.lane == Lane::Deferred || (on_you && !strong);
         let title = a
             .text(div(), &types.row_title)
             .min_w_0()
-            .text_color(if r.lane == Lane::Deferred {
+            .text_size(px(13.5))
+            .text_color(if quiet {
                 text.primary.alpha(0.74)
             } else {
                 text.primary.0
             })
-            .when(r.fresh, |el| el.font_weight(FontWeight::SEMIBOLD))
+            .when(strong, |el| el.font_weight(FontWeight::SEMIBOLD))
             .truncate()
             .child(r.title.clone());
         let context = a
             .text(div(), &types.meta)
             .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
             .text_color(if r.asking {
                 a.base.status.warn.color.0
             } else {
                 text.secondary.0
             })
-            .truncate()
-            .child(r.context.clone());
-        let mark = rot(r, cx);
+            .when(on_you && !r.asking, |el| {
+                el.child(widgets::owner(&r.who, &a))
+            })
+            .child(div().min_w_0().truncate().child(r.context.clone()));
+        let stale = rot(r, cx);
         let age = a
             .text(div(), &types.mono_meta)
             .w(px(70.))
@@ -326,40 +361,33 @@ impl Row for BoardRow {
             .items_center()
             .justify_end()
             .gap(px(6.))
-            .text_color(mark.unwrap_or(text.tertiary.0))
+            .text_color(stale.unwrap_or(text.tertiary.0))
             .when(selected, |el| el.child(enter_keycap(cx)))
             .children(r.since.map(fmt::ago));
-        let progress = div()
-            .w(px(84.))
+        let done = a
+            .text(div(), &types.mono_meta)
             .flex_shrink_0()
-            .children(r.progress.map(|(d, t)| progress(d, t, cx)));
+            .text_color(text.tertiary.0)
+            .children(r.progress.map(|(done, total)| format!("{done}/{total}")));
         let compact = a.density == Density::Compact;
         let m = if compact {
             a.base.rows.board_compact
         } else {
             a.base.rows.board_comfortable
         };
-        let title = title.text_size(px(13.5));
-        // A unit on you needs no line saying so: its progress takes the line.
-        let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit && !r.asking;
-        let (title, inline, progress, below) = match (compact, on_you) {
-            (true, _) => (
-                title.max_w(relative(0.64)),
-                Some(context.flex_1()),
-                Some(progress),
-                None,
-            ),
-            (false, false) => (title.flex_1(), None, Some(progress), Some(context)),
-            (false, true) => (title.flex_1(), None, None, Some(progress)),
+        let (title, inline, below) = if compact {
+            (title.max_w(relative(0.64)), Some(context.flex_1()), None)
+        } else {
+            (title.flex_1(), None, Some(context))
         };
         let line = div()
             .flex()
             .items_center()
             .gap(px(10.))
-            .when(r.live, |el| el.child(widgets::live_dot(live_id(r), cx)))
             .child(title)
             .children(inline)
-            .children(progress)
+            .children(r.mark.map(|m| widgets::mark(m, cx)))
+            .child(done)
             .child(age);
         div()
             .relative()
@@ -369,9 +397,8 @@ impl Row for BoardRow {
             .flex()
             .items_center()
             .gap(px(12.))
-            .children(mark.map(bar))
-            .when(r.fresh, |el| el.child(fresh_dot(r, cx)))
-            .child(tile(r, m.tile, selected, mark, cx))
+            .children(stale.map(bar))
+            .child(tile(r, m.tile, selected, stale, cx))
             .child(
                 div()
                     .flex_1()
@@ -383,10 +410,6 @@ impl Row for BoardRow {
             )
             .into_any_element()
     }
-}
-
-fn live_id(r: &ApiRow) -> SharedString {
-    format!("live-{}", r.id).into()
 }
 
 /// Warn, then danger, as a row on you or owed goes untouched.
@@ -414,42 +437,39 @@ fn bar(color: Hsla) -> impl IntoElement {
         .bg(color)
 }
 
-/// A breathing accent dot at the row's left edge.
-fn fresh_dot(r: &ApiRow, cx: &App) -> impl IntoElement {
-    let accent = appearance::get(cx).accent.accent;
-    let dot = div().size(px(7.)).rounded_full().bg(accent);
-    div()
-        .absolute()
-        .left(px(0.))
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .child(if widgets::moving(cx) {
-            dot.with_animation(
-                SharedString::from(format!("fresh-{}", r.id)),
-                Animation::new(BREATH)
-                    .repeat()
-                    .with_easing(pulsating_between(0.3, 1.)),
-                |dot, delta| dot.opacity(delta),
-            )
-            .into_any_element()
-        } else {
-            dot.into_any_element()
-        })
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The kind of row, as a tinted icon on a small tile; a rotting row's tile
-/// takes its colour.
-fn tile(r: &ApiRow, size: f32, selected: bool, mark: Option<Hsla>, cx: &App) -> impl IntoElement {
+/// What the row is, where the eye lands first. A unit on you says how it
+/// stands: an accent dot until you open it, a question while its agent asks,
+/// then a bare glyph. Every other row is its kind as a tinted icon on a tile,
+/// which takes a rotting row's colour.
+fn tile(r: &ApiRow, size: f32, selected: bool, stale: Option<Hsla>, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
     let s = &a.base.status;
+    let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit;
+    let tile = div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.control.max(4.)));
+    if on_you && r.fresh && !r.asking {
+        return tile
+            .bg(a.accent.soft)
+            .border_1()
+            .border_color(a.accent.line)
+            .child(
+                div()
+                    .size(px(UNREAD_DOT))
+                    .rounded_full()
+                    .bg(a.accent.accent),
+            );
+    }
     let (icon, color) = match (r.lane, r.kind) {
         (Lane::Working, _) => (IconName::LoaderCircle, s.working.color.0),
         (Lane::Owed, _) => (IconName::Clock, s.owed.color.0),
@@ -457,45 +477,18 @@ fn tile(r: &ApiRow, size: f32, selected: bool, mark: Option<Hsla>, cx: &App) -> 
         (_, Kind::Pr) => (IconName::GitPullRequest, s.warn.color.0),
         (_, Kind::Ready) => (IconName::CircleCheck, s.ok.color.0),
         (_, Kind::Failed) => (IconName::TriangleAlert, s.danger.color.0),
+        (_, Kind::Unit) if r.asking => (IconName::MessageCircleQuestionMark, s.warn.color.0),
         (_, Kind::Unit) if selected => (IconName::Terminal, a.accent.accent),
-        (_, Kind::Unit) => (IconName::Terminal, mark.unwrap_or(a.base.text.secondary.0)),
+        (_, Kind::Unit) => (IconName::Terminal, stale.unwrap_or(a.base.text.tertiary.0)),
     };
-    div()
-        .size(px(size))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(a.frame.radius.control.max(4.)))
-        .bg(mark.map_or(a.base.text.chrome.alpha(0.06), |m| m.alpha(0.14)))
+    let fill = match stale {
+        Some(stale) => stale.alpha(0.14),
+        None if r.asking => a.tint(s.warn),
+        None if on_you => gpui::transparent_black(),
+        None => a.base.text.chrome.alpha(0.06),
+    };
+    tile.bg(fill)
         .child(Icon::new(icon).size(px(a.base.icon.size)).text_color(color))
-}
-
-/// A pip per task, the done ones filled, then `1/3`.
-fn progress(done: usize, total: usize, cx: &App) -> impl IntoElement {
-    let a = appearance::get(cx);
-    let p = &a.base.progress_pips;
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex()
-                .gap(px(p.gap))
-                .children((0..total.min(8)).map(|i| {
-                    div()
-                        .w(px(p.width))
-                        .h(px(p.height))
-                        .rounded_full()
-                        .bg(if i < done { a.accent.accent } else { p.empty.0 })
-                })),
-        )
-        .child(
-            a.text(div(), &a.base.text_style.mono_meta)
-                .text_color(a.base.text.tertiary.0)
-                .child(format!("{done}/{total}")),
-        )
 }
 
 /// The ↵ cap a selected row carries.

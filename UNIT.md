@@ -179,7 +179,7 @@ Each of these was considered and cut. They are listed so they don't get re-added
 
 | Not a field | Why |
 | --- | --- |
-| `priority` | a queue ordered by how long you have ignored something needs no second opinion, and every priority field decays into everything being high |
+| `priority` | every priority field decays into everything being high. What cannot wait is a mark on one step, and it ends when the step is ticked (see below) |
 | `assignee` | the next open step already names who acts. A unit-level owner would contradict it half the time |
 | `parent` / arcs | nesting is structure you have to maintain. Units that belong together share a label or point at the same note |
 | `source` | where a unit came from is a sentence in the body, not a taxonomy |
@@ -197,13 +197,14 @@ Each of these was considered and cut. They are listed so they don't get re-added
 The plan is a list of steps in the body, each with an actor. This is the core of the model and the thing the queue reads.
 
 ```
-- [ ] `@<who>` <what> [→ <repo>#<number>]
+- [ ] `@<who>` [`!<mark>`] <what> [→ <repo>#<number>]
 ```
 
 | Part | Rule |
 | --- | --- |
 | `[ ]` / `[x]` | unticked / ticked |
 | `<who>` | `you`, `agent`, or **any name** — as a code span. Looser spellings (`@name`, `**name**`, `name:`) are read and rewritten this way |
+| `!<mark>` | optional, as a code span: `urgent`, `blocked`, `review`, `merge` or `deploy`. Set with `uplink task mark`; any other word is part of `<what>` |
 | `<what>` | one line. A step needing a paragraph is several steps |
 | `→ <repo>#<n>` | optional; the PR this step is about |
 
@@ -238,6 +239,8 @@ Who needs to act. Computed on read, in this order; the first match wins:
 Rules 3 and 5 together are why a crashed session cannot wedge a unit: the claim only counts while something is behind it.
 
 The queue is these turns, grouped, each group ordered by **how long you have ignored it** — the last time you looked, not when it was created. That ordering lives in `.uplink/`, because it is per-machine and it churns every time you hop.
+
+What is on you has two groups ahead of that order. First, what cannot wait: an agent on a dialog, then a next step marked `urgent`, then one marked `blocked`. Second, what you have not opened since it became yours. Both list the longest-waiting first. The mark is on the step because the step is the thing to do: a list of steps across units reads the same mark, and nothing is left to clear when the step is done. `queue::order` is the one place this is decided.
 
 ---
 
