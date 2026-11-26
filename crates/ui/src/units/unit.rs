@@ -48,10 +48,10 @@ pub struct UnitScreen {
 }
 
 impl UnitScreen {
-    pub fn new(slug: String, cx: &mut Context<Self>) -> Self {
-        let events = ctx::subscribe(cx, |this, event, cx| {
+    pub fn new(slug: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let events = ctx::subscribe_in(window, cx, |this, event, window, cx| {
             if ctx::concerns(event, cx) && event.touches(&this.slug) {
-                this.reload(cx);
+                this.reload(window, cx);
             }
         });
         let mut screen = Self {
@@ -67,7 +67,7 @@ impl UnitScreen {
             loading: Task::ready(()),
             _events: events,
         };
-        screen.reload(cx);
+        screen.reload(window, cx);
         screen.mark_seen(cx);
         cx.on_release(|this, cx| this.mark_seen(cx)).detach();
         screen
@@ -85,16 +85,21 @@ impl UnitScreen {
             .detach();
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    /// A newly attached agent takes the keyboard while the screen still holds it.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slug = self.slug.clone();
-        self.loading = ctx::load(
+        self.loading = ctx::load_in(
+            window,
             cx,
             move |host, ws| host.units(ws).and_then(|units| units.unit(&slug)),
-            |this, view, cx| {
+            |this, view, window, cx| {
                 match view {
                     Ok(view) => {
                         if view.live && this.agent.is_none() {
                             this.attach(cx);
+                            if this.tab == Tab::Agent && this.focus_handle.is_focused(window) {
+                                this.set_tab(Tab::Agent, window, cx);
+                            }
                         }
                         this.view = Some(view);
                     }
@@ -130,7 +135,7 @@ impl UnitScreen {
             move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.agent = None;
-                    this.reload(cx);
+                    this.reload(window, cx);
                     this.set_tab(Tab::Agent, window, cx);
                 });
             },
