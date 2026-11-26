@@ -93,6 +93,9 @@ pub struct Draft {
     /// Why, in one line.
     pub merge_why: String,
     pub comments: Vec<Comment>,
+    /// When a draft to replace this one was asked for, RFC 3339; the agent
+    /// never sets it.
+    pub redraft: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -313,6 +316,7 @@ pub fn parse(text: &str) -> Result<Draft> {
     for c in &mut draft.comments {
         c.dropped = false;
     }
+    draft.redraft = None;
     draft.at = time::to_rfc3339(time::now_ms());
     Ok(draft)
 }
