@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, SharedString,
-    Task, Window, actions, div, prelude::*, px,
+    Task, WeakEntity, Window, actions, div, prelude::*, px,
 };
 use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::{Icon, IconName};
@@ -12,7 +12,7 @@ use uplink_ui::{
 
 use crate::api::{self, ID, ScheduleView};
 
-actions!(schedules, [Toggle, RunNow]);
+actions!(schedules, [Toggle, RunNow, Delete]);
 
 /// The entries panel's header and padding, around its rows.
 const ENTRIES_CHROME: f32 = 48.;
@@ -27,7 +27,7 @@ struct SchedulesScreen {
     _events: Task<()>,
 }
 
-struct Entry(ScheduleView);
+struct Entry(ScheduleView, WeakEntity<SchedulesScreen>);
 
 fn route() -> Route {
     Route::new(ID, "list")
@@ -67,6 +67,7 @@ impl UiPlugin for SchedulesUi {
         vec![
             KeyBinding::new("space", Toggle, keys),
             KeyBinding::new("r", RunNow, keys),
+            KeyBinding::new("cmd-backspace", Delete, keys),
         ]
     }
 }
@@ -99,7 +100,12 @@ impl SchedulesScreen {
 
     fn show(&mut self, entries: Vec<ScheduleView>, cx: &mut Context<Self>) {
         self.entries = entries;
-        let rows = self.entries.iter().cloned().map(Entry).collect();
+        let screen = cx.entity().downgrade();
+        let rows = self
+            .entries
+            .iter()
+            .map(|e| Entry(e.clone(), screen.clone()))
+            .collect();
         let sections = vec![Section {
             title: "Entries".into(),
             color: None,
@@ -116,13 +122,25 @@ impl SchedulesScreen {
         self.entries.iter().find(|e| &e.key == key).cloned()
     }
 
-    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.selected(cx) else { return };
+    fn toggle(&mut self, s: ScheduleView, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         ctx::act(
             window,
             cx,
             move |host, ws| api::set_enabled(host, ws, &s.key, !s.enabled),
+            move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.reload(cx));
+            },
+        );
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.selected(cx) else { return };
+        let this = cx.entity().downgrade();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::remove(host, ws, &s.key),
             move |_, _, cx| {
                 let _ = this.update(cx, |this, cx| this.reload(cx));
             },
@@ -161,6 +179,7 @@ impl Screen for SchedulesScreen {
             Hint::new("J K", "Move"),
             Hint::new("Space", "On / off"),
             Hint::new("R", "Run now"),
+            Hint::new("⌘⌫", "Delete"),
         ]
     }
 }
@@ -219,6 +238,11 @@ impl Render for SchedulesScreen {
                 })
                 .child(div().flex_1())
                 .child(
+                    widgets::button("delete", "Delete", "⌘⌫", false, cx)
+                        .h(px(30.))
+                        .on_click(cx.listener(|this, _, w, cx| this.delete(w, cx))),
+                )
+                .child(
                     widgets::button("run-now", "Run now", "R", false, cx)
                         .h(px(30.))
                         .on_click(cx.listener(|this, _, w, cx| this.run_now(w, cx))),
@@ -235,8 +259,13 @@ impl Render for SchedulesScreen {
             .flex()
             .flex_col()
             .gap(px(a.frame.layout.panel_gap))
-            .on_action(cx.listener(|this, _: &Toggle, w, cx| this.toggle(w, cx)))
+            .on_action(cx.listener(|this, _: &Toggle, w, cx| {
+                if let Some(s) = this.selected(cx) {
+                    this.toggle(s, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &RunNow, w, cx| this.run_now(w, cx)))
+            .on_action(cx.listener(|this, _: &Delete, w, cx| this.delete(w, cx)))
             .map(|el| {
                 if self.entries.is_empty() {
                     el.child(
@@ -317,7 +346,18 @@ impl Row for Entry {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(div().w(px(36.)).child(widgets::switch(s.enabled, cx)))
+            .child({
+                let (entry, screen) = (s.clone(), self.1.clone());
+                div()
+                    .id(SharedString::from(format!("switch-{}", s.key)))
+                    .w(px(36.))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        let entry = entry.clone();
+                        let _ = screen.update(cx, |this, cx| this.toggle(entry, window, cx));
+                    })
+                    .child(widgets::switch(s.enabled, cx))
+            })
             .child(
                 div()
                     .flex_1()
