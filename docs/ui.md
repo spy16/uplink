@@ -28,7 +28,8 @@ scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 - `appearance.rs`: the tokens as types, and the `Appearance` global
   (`appearance::get(cx)`).
 - `widgets.rs`: panel, stack, keycap, hint, tile, button, checkbox, pill,
-  switch.
+  switch, live dot, and for work under way: spinner, spinner tile, busy
+  button.
 - `list.rs`: sections as panels, rows with the selection treatment.
 - `shell.rs`: backdrop, scrim, sidebar, toolbar, hint bar.
 

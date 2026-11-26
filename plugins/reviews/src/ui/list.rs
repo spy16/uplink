@@ -197,6 +197,7 @@ impl Row for Item {
         let types = &a.base.text_style;
         let (icon, color) = match p.section() {
             Section::Reviewing => (IconName::LoaderCircle, s.working.color.0),
+            _ if p.redraft().is_some() => (IconName::LoaderCircle, s.working.color.0),
             Section::Submitted => (IconName::Clock, a.base.lane.owed.0),
             Section::Draft if p.draft.as_ref().is_some_and(|d| d.blocking()) => {
                 (IconName::CircleAlert, s.warn.color.0)
@@ -271,6 +272,7 @@ fn facts(p: &PrView) -> String {
     let comments = |n: usize| format!("{n} comment{}", if n == 1 { "" } else { "s" });
     parts.push(match (p.section(), &p.draft) {
         (Section::Reviewing, _) => "no draft yet".into(),
+        _ if p.redraft().is_some() => "new draft asked for".into(),
         (Section::Draft, Some(d)) if p.stale() => format!(
             "{} · new commits since {}",
             comments(d.comments.len()),

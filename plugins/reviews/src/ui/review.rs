@@ -1,9 +1,12 @@
 //! One review: a row per PR, then every PR's summary and comments on the
 //! left; the focused PR's round and what you can do with it on the right.
 
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, ScrollHandle,
-    SharedString, Task, Window, div, point, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle,
+    Focusable, ScrollHandle, SharedString, Task, Window, div, point, prelude::*, pulsating_between,
+    px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::text::TextView;
@@ -45,8 +48,10 @@ pub struct ReviewScreen {
     /// The review's session, attached once the tab is shown.
     terminal: Option<Entity<Terminal>>,
     focus_handle: FocusHandle,
-    /// What is on its way to GitHub, said in the toolbar.
-    busy: Option<&'static str>,
+    /// What is on its way to GitHub or the session, and the PRs it is for.
+    busy: Option<(Act, Vec<String>)>,
+    /// The last one that failed and why, until the next starts.
+    failed: Option<(Act, Vec<String>, SharedString)>,
     loading: Task<()>,
     _events: Task<()>,
 }
@@ -71,6 +76,7 @@ impl ReviewScreen {
             terminal: None,
             focus_handle: cx.focus_handle(),
             busy: None,
+            failed: None,
             loading: Task::ready(()),
             _events: events,
         };
@@ -120,6 +126,21 @@ impl ReviewScreen {
 
     fn focused(&self) -> Option<&PrView> {
         self.prs().iter().find(|p| p.key == self.focus)
+    }
+
+    /// What is under way for PR `key`.
+    fn doing(&self, key: &str) -> Option<Act> {
+        let (act, keys) = self.busy.as_ref()?;
+        keys.iter().any(|k| k == key).then_some(*act)
+    }
+
+    /// The PRs ⇧S submits.
+    fn drafts(&self) -> Vec<String> {
+        self.prs()
+            .iter()
+            .filter(|p| p.section() == Section::Draft)
+            .map(|p| p.key.clone())
+            .collect()
     }
 
     fn comment(&self) -> Option<&Comment> {
@@ -242,6 +263,9 @@ impl ReviewScreen {
         let Some((key, ix)) = self.at.clone() else {
             return;
         };
+        if self.doing(&key).is_some() {
+            return;
+        }
         let Some(c) = self
             .review
             .as_mut()
@@ -263,65 +287,125 @@ impl ReviewScreen {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
-        self.publish(
-            "Submitting…",
+        self.run(
+            Act::Submit,
+            vec![key.clone()],
             move |host, ws| {
                 let blocking = api::submit(host, ws, &key)?;
                 Ok(format!("{} {}", said(blocking), api::short(&key)))
             },
-            cx,
             window,
+            cx,
         );
     }
 
     fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
-        self.publish(
-            "Approving…",
+        self.run(
+            Act::Approve,
+            vec![key.clone()],
             move |host, ws| {
                 api::approve(host, ws, &key)?;
                 Ok(format!("Approved {}", api::short(&key)))
             },
-            cx,
             window,
+            cx,
         );
     }
 
     /// Submits every PR with a draft you have not submitted, each with its
     /// own verdict.
     fn submit_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let drafts = self.drafts();
+        if drafts.is_empty() {
+            return report(Err(anyhow::anyhow!("no draft is waiting")), window, cx);
+        }
         let id = self.id.clone();
-        self.publish(
-            "Submitting all…",
+        self.run(
+            Act::SubmitAll,
+            drafts,
             move |host, ws| {
                 let done = api::submit_all(host, ws, &id)?;
-                if done.is_empty() {
-                    anyhow::bail!("no draft is waiting");
-                }
                 let lines: Vec<String> = done
                     .iter()
                     .map(|(key, blocking)| format!("{} {}", said(*blocking), api::short(key)))
                     .collect();
                 Ok(lines.join(" · "))
             },
-            cx,
             window,
+            cx,
         );
     }
 
-    /// Sends reviews to GitHub off the main thread, saying `busy` until they
-    /// land; then toasts what `work` says it did.
-    fn publish(
+    fn amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let key = self.focus.clone();
+        let this = cx.entity().downgrade();
+        prompt(
+            format!("Amend the draft on {}", api::short(&key)),
+            "What should change?",
+            move |how, window, cx| {
+                let key = key.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.run(
+                        Act::Amend,
+                        vec![key.clone()],
+                        move |host, ws| {
+                            api::amend(host, ws, &key, &how)?;
+                            Ok(format!("Asked to amend {}", api::short(&key)))
+                        },
+                        window,
+                        cx,
+                    )
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.focus.clone();
+        self.run(
+            Act::Again,
+            vec![key.clone()],
+            move |host, ws| {
+                api::again(host, ws, &key)?;
+                Ok(format!("Asked for a new draft of {}", api::short(&key)))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            Act::Submit => self.submit(window, cx),
+            Act::SubmitAll => self.submit_all(window, cx),
+            Act::Approve => self.approve(window, cx),
+            Act::Amend => self.amend(window, cx),
+            Act::Again => self.again(window, cx),
+        }
+    }
+
+    /// Does `work` for the PRs `keys` off the main thread, showing `act`
+    /// under way until it ends; then toasts what `work` says it did, or keeps
+    /// why it failed.
+    fn run(
         &mut self,
-        busy: &'static str,
+        act: Act,
+        keys: Vec<String>,
         work: impl FnOnce(&Host, &str) -> anyhow::Result<String> + Send + 'static,
-        cx: &mut Context<Self>,
         window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         if self.busy.is_some() || self.focus.is_empty() {
             return;
         }
-        self.busy = Some(busy);
+        self.busy = Some((act, keys));
+        self.failed = None;
         cx.notify();
         let (host, ws) = (ctx::host(cx), ctx::workspace(cx));
         cx.spawn_in(window, async move |this, cx| {
@@ -330,34 +414,17 @@ impl ReviewScreen {
                 .spawn(async move { work(&host, &ws) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.busy = None;
+                let Some((act, keys)) = this.busy.take() else {
+                    return;
+                };
                 match out {
                     Ok(done) => toast(done, window, cx),
-                    Err(e) => report(Err(e), window, cx),
+                    Err(e) => this.failed = Some((act, keys, format!("{e:#}").into())),
                 }
                 this.reload(cx);
             });
         })
         .detach();
-    }
-
-    fn amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.focus.clone();
-        prompt(
-            format!("Amend the draft on {}", api::short(&key)),
-            "What should change?",
-            move |how, window, cx| {
-                let key = key.clone();
-                ctx::act(
-                    window,
-                    cx,
-                    move |host, ws| api::amend(host, ws, &key, &how),
-                    |_, _, _| {},
-                );
-            },
-            window,
-            cx,
-        );
     }
 
     /// The highlighted comment on the Comments tab, else the focused PR's
@@ -387,6 +454,9 @@ impl ReviewScreen {
                 )
             }
         };
+        if self.doing(&key).is_some() {
+            return;
+        }
         let this = cx.entity().downgrade();
         edit(
             title,
@@ -411,18 +481,11 @@ impl ReviewScreen {
         );
     }
 
-    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.focus.clone();
-        ctx::act(
-            window,
-            cx,
-            move |host, ws| api::again(host, ws, &key),
-            |_, _, _| {},
-        );
-    }
-
     /// Stops watching the focused PR; the list once no PR is left.
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
         let key = self.focus.clone();
         let last = self.prs().len() <= 1;
         ctx::act(
@@ -460,11 +523,16 @@ impl ReviewScreen {
         let types = &a.base.text_style;
         let rows = self.prs().iter().enumerate().map(|(i, p)| {
             let focused = p.key == self.focus;
-            let (icon, color, state) = Verdict::of(p).look(a);
+            let verdict = Verdict::of(p);
+            let (icon, color, state) = verdict.look(a);
+            let doing = self.doing(&p.key);
+            let under_way = doing.is_some() || verdict.under_way();
             let draft = p.draft.as_ref();
-            let kept = match draft.map(|d| (kept(&d.comments), d.comments.len())) {
-                Some((k, n)) if n > 0 => format!(" · {k}/{n} kept"),
-                _ => String::new(),
+            let state = match (doing, draft.map(|d| (kept(&d.comments), d.comments.len()))) {
+                (Some(act), _) => format!("{}…", act.doing()),
+                (None, _) if verdict == Verdict::Redrafting => format!("{state} · {}", asked(p)),
+                (None, Some((k, n))) if n > 0 => format!("{state} · {k}/{n} kept"),
+                _ => state.to_string(),
             };
             let checks = checks(p.checks.as_deref(), a);
             let key = p.key.clone();
@@ -490,7 +558,11 @@ impl ReviewScreen {
                     )
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.select(key.clone(), cx)))
-                .child(widgets::tile(icon, color, 22., cx))
+                .child(if under_way {
+                    widgets::spinner_tile(("pr-spinner", i), s.working.color.0, 22., cx)
+                } else {
+                    widgets::tile(icon, color, 22., cx)
+                })
                 .child(
                     a.text(div(), &types.mono_meta)
                         .w(px(92.))
@@ -547,8 +619,12 @@ impl ReviewScreen {
                         .flex()
                         .justify_end()
                         .truncate()
-                        .text_color(a.base.text.secondary.0)
-                        .child(format!("{state}{kept}")),
+                        .text_color(if under_way {
+                            s.working.color.0
+                        } else {
+                            a.base.text.secondary.0
+                        })
+                        .child(state),
                 )
         });
         widgets::panel(Surface::Card, cx)
@@ -730,6 +806,7 @@ impl ReviewScreen {
         } else {
             widgets::pill("nit", a.base.text.secondary.0, a.base.fill.raised.0, cx)
         };
+        let of = (self.prs().len() > 1).then(|| target(key, key == self.focus, a, cx));
         let key = key.to_string();
         inset(a)
             .id(("comment", row))
@@ -754,6 +831,7 @@ impl ReviewScreen {
                     .items_center()
                     .gap(px(10.))
                     .child(widgets::checkbox(kept, 18., cx))
+                    .children(of)
                     .child(
                         a.text(div(), &a.base.text_style.mono_meta)
                             .flex_1()
@@ -785,17 +863,11 @@ impl ReviewScreen {
     /// Summary, comments and the review's session: one at a time.
     fn render_tabs(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let n: usize = self.prs().iter().map(|p| comments(p).len()).sum();
+        let drafting = self.prs().iter().any(|p| Verdict::of(p).under_way());
         let tabs = [
-            (Tab::Summary, "Summary".to_string()),
-            (
-                Tab::Comments,
-                if n > 0 {
-                    format!("Comments {n}")
-                } else {
-                    "Comments".into()
-                },
-            ),
-            (Tab::Session, "Session".into()),
+            (Tab::Summary, "Summary"),
+            (Tab::Comments, "Comments"),
+            (Tab::Session, "Session"),
         ];
         let tab = self.tab;
         let (aside, body) = match tab {
@@ -826,11 +898,21 @@ impl ReviewScreen {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.show(t, window, cx)))
                     .child(label)
-                    .child(
-                        div()
-                            .text_color(a.base.text.tertiary.0)
-                            .child((i + 1).to_string()),
-                    )
+                    .when(t == Tab::Comments && n > 0, |el| {
+                        el.child(
+                            div()
+                                .text_color(a.base.text.tertiary.0)
+                                .child(n.to_string()),
+                        )
+                    })
+                    .when(t == Tab::Session && drafting, |el| {
+                        el.child(widgets::spinner(
+                            "drafting",
+                            a.base.status.working.color.0,
+                            12.,
+                            cx,
+                        ))
+                    })
             }));
         card(cx)
             .flex_1()
@@ -852,22 +934,65 @@ impl ReviewScreen {
             .child(body)
     }
 
+    /// `act`'s button: a spinner while it is under way for the focused PR or
+    /// the whole review, dim while anything else is.
+    fn button(
+        &self,
+        act: Act,
+        label: &str,
+        key: &str,
+        primary: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = act.name();
+        match &self.busy {
+            Some((doing, keys))
+                if *doing == act && (act == Act::SubmitAll || keys.contains(&self.focus)) =>
+            {
+                widgets::busy_button(id, &under_way(act, keys), cx).into_any_element()
+            }
+            Some(_) => widgets::button(id, label, key, false, cx)
+                .opacity(0.4)
+                .cursor_default()
+                .into_any_element(),
+            None => widgets::button(id, label, key, primary, cx)
+                .on_click(cx.listener(move |this, _, w, cx| this.start(act, w, cx)))
+                .into_any_element(),
+        }
+    }
+
+    /// The focused PR: where it stands, and every button named for what it
+    /// acts on.
     fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let s = &a.base.status;
+        let name = api::short(&pr.key);
         let verdict = Verdict::of(pr);
+        let doing = self.doing(&pr.key);
         let draft = pr.draft.as_ref();
         let (icon, color, title) = verdict.look(a);
-        let reason = match verdict {
-            Verdict::Reviewing => {
+        let title = match (&self.busy, doing) {
+            (Some((act, keys)), Some(_)) => under_way(*act, keys),
+            _ => title.to_string(),
+        };
+        let reason = match (doing, verdict) {
+            (Some(Act::Amend | Act::Again), _) => "On its way to the session.".into(),
+            (Some(_), _) => "On its way to GitHub.".into(),
+            (None, Verdict::Reviewing) => {
                 "The session is reading the PRs. It is on the Session tab.".into()
             }
-            Verdict::Clean => "Nothing blocks.".into(),
-            Verdict::Blocking if draft.is_some_and(|d| d.fails) => "The PR fails as it is.".into(),
-            Verdict::Blocking => "A comment blocks.".into(),
-            Verdict::Submitted if pr.round >= MAX_ROUNDS => {
+            (None, Verdict::Redrafting) => format!(
+                "A new draft was {}. This one stays until it lands. The session is on the Session tab.",
+                asked(pr)
+            ),
+            (None, Verdict::Clean) => "Nothing blocks.".into(),
+            (None, Verdict::Blocking) if draft.is_some_and(|d| d.fails) => {
+                "The PR fails as it is.".into()
+            }
+            (None, Verdict::Blocking) => "A comment blocks.".into(),
+            (None, Verdict::Submitted) if pr.round >= MAX_ROUNDS => {
                 "That was the last round. Press R for one more.".into()
             }
-            Verdict::Submitted => format!(
+            (None, Verdict::Submitted) => format!(
                 "Round {} starts when the author pushes and resolves every thread.",
                 pr.round + 1
             ),
@@ -885,49 +1010,79 @@ impl ReviewScreen {
             ("Open threads", pr.unresolved.to_string()),
             ("Drafted", drafted.unwrap_or("not yet".into())),
         ];
-        let button =
-            |id: &'static str, label: &str, key: &str, primary: bool, cx: &mut Context<Self>| {
-                widgets::button(id, label, key, primary, cx)
-            };
-        let submit = |primary, cx: &mut Context<Self>| {
-            button("submit", "Submit review", "S", primary, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx)))
+        let sends = if draft.is_some_and(|d| d.blocking()) {
+            "Request changes"
+        } else {
+            "Submit review"
         };
-        let approve = |primary, cx: &mut Context<Self>| {
-            button("approve", "Approve", "A", primary, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.approve(w, cx)))
+        let submit = (Act::Submit, format!("{sends} · {name}"), "S");
+        let approve = (Act::Approve, format!("Approve {name}"), "A");
+        let amend = (Act::Amend, format!("Amend {name}"), "M");
+        let again = (Act::Again, format!("Review {name} again"), "R");
+        let acts = match verdict {
+            Verdict::Reviewing => vec![],
+            Verdict::Clean => vec![approve, submit, amend, again],
+            Verdict::Blocking | Verdict::Redrafting => vec![submit, approve, amend, again],
+            Verdict::Submitted => vec![again, approve],
         };
-        let amend = |cx: &mut Context<Self>| {
-            button("amend", "Amend draft", "M", false, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.amend(w, cx)))
-        };
-        let again = |cx: &mut Context<Self>| {
-            button("again", "Review again", "R", false, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.again(w, cx)))
-        };
-        let github = |cx: &mut Context<Self>| {
-            button("github", "Open on GitHub", "O", false, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
-        };
-        let buttons = match verdict {
-            Verdict::Reviewing => vec![github(cx)],
-            Verdict::Clean => vec![
-                approve(true, cx),
-                submit(false, cx),
-                amend(cx),
-                again(cx),
-                github(cx),
-            ],
-            Verdict::Blocking => vec![
-                submit(true, cx),
-                approve(false, cx),
-                amend(cx),
-                again(cx),
-                github(cx),
-            ],
-            Verdict::Submitted => vec![github(cx), again(cx), approve(false, cx)],
-        };
+        let primary = matches!(verdict, Verdict::Clean | Verdict::Blocking);
+        let mut buttons: Vec<AnyElement> = acts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (act, label, key))| self.button(act, &label, key, primary && i == 0, cx))
+            .collect();
+        let github = widgets::button("github", &format!("Open {name} on GitHub"), "O", false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
+            .into_any_element();
+        buttons.insert(
+            if verdict == Verdict::Submitted {
+                0
+            } else {
+                buttons.len()
+            },
+            github,
+        );
         let hairline = a.frame.panel.hairline.0;
+        let drafts = self.drafts();
+        let all = (drafts.len() > 1).then(|| {
+            let names: Vec<&str> = drafts.iter().map(|k| api::short(k)).collect();
+            div()
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(hairline)
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(self.button(
+                    Act::SubmitAll,
+                    &format!("Submit all · {} PRs", drafts.len()),
+                    "⇧S",
+                    false,
+                    cx,
+                ))
+                .child(meta(a, names.join(", ")).truncate())
+        });
+        let failed = self.failed.as_ref().map(|(act, keys, why)| {
+            let names: Vec<&str> = keys.iter().map(|k| api::short(k)).collect();
+            inset(a)
+                .bg(a.tint(s.danger))
+                .border_color(s.danger.color.0.alpha(0.3))
+                .child(
+                    a.text(div(), &a.base.text_style.meta)
+                        .text_color(s.danger.color.0)
+                        .child(format!("{} failed · {}", act.name(), names.join(", "))),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(relative(1.5))
+                        .text_color(a.base.text.secondary.0)
+                        .child(why.clone()),
+                )
+        });
+        let n = self.prs().len();
+        let at = self.prs().iter().position(|p| p.key == pr.key).unwrap_or(0);
+        let working = doing.is_some() || verdict.under_way();
         widgets::panel(Surface::Card, cx)
             .w(px(VERDICT_WIDTH))
             .flex_shrink_0()
@@ -936,8 +1091,23 @@ impl ReviewScreen {
             .flex_col()
             .gap(px(12.))
             .when(a.hairline(), |el| el.border_l_1().border_color(hairline))
-            .child(widgets::tile(icon, color, 40., cx))
-            .child(meta(a, api::short(&pr.key)))
+            .child(if working {
+                widgets::spinner_tile("verdict-spinner", s.working.color.0, 40., cx)
+            } else {
+                widgets::tile(icon, color, 40., cx)
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(meta(a, "Acts on"))
+                    .child(target(&pr.key, true, a, cx))
+                    .when(n > 1, |el| {
+                        el.child(div().flex_1())
+                            .child(meta(a, format!("{} of {n}", at + 1)))
+                    }),
+            )
             .child(a.text(div(), &a.base.text_style.heading).child(title))
             .child(
                 div()
@@ -946,21 +1116,7 @@ impl ReviewScreen {
                     .text_color(a.base.text.secondary.0)
                     .child(reason),
             )
-            .when(verdict == Verdict::Reviewing, |el| {
-                el.child(
-                    div()
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(s.working.color.alpha(0.15))
-                        .child(
-                            div()
-                                .w(relative(0.35))
-                                .h_full()
-                                .rounded_full()
-                                .bg(s.working.color.0),
-                        ),
-                )
-            })
+            .when(working, |el| el.child(progress(a, cx)))
             .child(
                 div()
                     .pt(px(6.))
@@ -984,7 +1140,9 @@ impl ReviewScreen {
                     })),
             )
             .child(div().flex_1())
+            .children(failed)
             .child(div().flex().flex_col().gap(px(8.)).children(buttons))
+            .children(all)
     }
 }
 
@@ -999,9 +1157,6 @@ impl Screen for ReviewScreen {
     fn subtitle(&self, _: &App) -> Vec<Span> {
         let prs = self.prs();
         let mut out = vec![Span::mono(self.id.clone())];
-        if let Some(busy) = self.busy {
-            out.push(Span::text(format!("· {busy}")));
-        }
         out.push(Span::text(format!(
             "· {} PR{}",
             prs.len(),
@@ -1025,21 +1180,49 @@ impl Screen for ReviewScreen {
         self.terminal.is_some()
     }
 
+    fn status(&self, cx: &App) -> Option<AnyElement> {
+        let (act, keys) = self.busy.as_ref()?;
+        let a = appearance::get(cx);
+        let working = a.base.status.working.color.0;
+        Some(
+            a.text(div(), &a.base.text_style.meta)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_color(working)
+                .child(widgets::spinner("busy", working, 14., cx))
+                .child(under_way(*act, keys))
+                .into_any_element(),
+        )
+    }
+
     fn hints(&self) -> Vec<Hint> {
-        vec![
-            Hint::new("S", "Submit"),
-            Hint::new("⇧S", "Submit all"),
-            Hint::new("A", "Approve"),
+        let Some(pr) = self.focused() else {
+            return Vec::new();
+        };
+        let name = api::short(&pr.key);
+        let drafts = self.drafts().len();
+        let mut out = vec![Hint::new("S", format!("Submit {name}"))];
+        if drafts > 1 {
+            out.push(Hint::new("⇧S", format!("Submit all · {drafts} PRs")));
+        }
+        out.extend([
+            Hint::new("A", format!("Approve {name}")),
             Hint::new("M", "Amend"),
             Hint::new("E", "Edit"),
             Hint::new("1 2 3", "Tabs"),
-            Hint::new("[ ]", "PRs"),
+        ]);
+        if self.prs().len() > 1 {
+            out.push(Hint::new("[ ]", "PRs"));
+        }
+        out.extend([
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
             Hint::new("R", "Again"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "GitHub"),
-        ]
+        ]);
+        out
     }
 }
 
@@ -1112,6 +1295,8 @@ enum Tab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Reviewing,
+    /// A draft to replace the one on show was asked for.
+    Redrafting,
     Clean,
     Blocking,
     Submitted,
@@ -1121,6 +1306,7 @@ impl Verdict {
     fn of(pr: &PrView) -> Self {
         match (pr.section(), &pr.draft) {
             (Section::Reviewing, _) => Self::Reviewing,
+            _ if pr.redraft().is_some() => Self::Redrafting,
             (Section::Submitted, _) => Self::Submitted,
             (Section::Draft, Some(d)) if d.blocking() => Self::Blocking,
             (Section::Draft, _) => Self::Clean,
@@ -1131,6 +1317,7 @@ impl Verdict {
         let s = &a.base.status;
         match self {
             Self::Reviewing => (IconName::LoaderCircle, s.working.color.0, "Reviewing"),
+            Self::Redrafting => (IconName::LoaderCircle, s.working.color.0, "Redrafting"),
             Self::Clean => (IconName::CircleCheck, s.ok.color.0, "Draft: looks good"),
             Self::Blocking => (
                 IconName::CircleAlert,
@@ -1140,6 +1327,94 @@ impl Verdict {
             Self::Submitted => (IconName::Clock, a.base.lane.owed.0, "With the author"),
         }
     }
+
+    /// The session owes a draft.
+    fn under_way(self) -> bool {
+        matches!(self, Self::Reviewing | Self::Redrafting)
+    }
+}
+
+/// Something sent to GitHub or typed into the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Submit,
+    SubmitAll,
+    Approve,
+    Amend,
+    Again,
+}
+
+impl Act {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Submit => "Submit",
+            Self::SubmitAll => "Submit all",
+            Self::Approve => "Approve",
+            Self::Amend => "Amend",
+            Self::Again => "Review again",
+        }
+    }
+
+    /// While it is under way; the PR's name follows.
+    fn doing(self) -> &'static str {
+        match self {
+            Self::Submit | Self::SubmitAll => "Submitting",
+            Self::Approve => "Approving",
+            Self::Amend => "Amending",
+            Self::Again => "Asking to review",
+        }
+    }
+}
+
+/// `Approving feed#864…`, `Submitting 3 PRs…`.
+fn under_way(act: Act, keys: &[String]) -> String {
+    match keys {
+        [key] => format!("{} {}…", act.doing(), api::short(key)),
+        keys => format!("{} {} PRs…", act.doing(), keys.len()),
+    }
+}
+
+/// `asked 4m ago`, for a PR whose draft is being replaced.
+fn asked(p: &PrView) -> String {
+    match p.redraft().and_then(time::from_rfc3339).map(fmt::ago) {
+        Some(ago) if ago != "now" => format!("asked {ago} ago"),
+        _ => "asked just now".into(),
+    }
+}
+
+/// The PR a comment is on or a panel acts on, in the accent when it is the
+/// focused one.
+fn target(key: &str, focused: bool, a: &Appearance, cx: &App) -> Div {
+    let (fg, bg) = if focused {
+        (a.accent.accent, a.accent.soft)
+    } else {
+        (a.base.text.secondary.0, a.base.fill.raised.0)
+    };
+    widgets::pill(api::short(key).to_string(), fg, bg, cx).flex_shrink_0()
+}
+
+/// A bar for work with no end in sight; it moves while the window is in
+/// front.
+fn progress(a: &Appearance, cx: &App) -> Div {
+    let color = a.base.status.working.color;
+    let bar = div().w(relative(0.35)).h_full().rounded_full().bg(color.0);
+    div()
+        .h(px(3.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(color.alpha(0.15))
+        .child(if widgets::moving(cx) {
+            bar.with_animation(
+                "progress",
+                Animation::new(Duration::from_millis(1600))
+                    .repeat()
+                    .with_easing(pulsating_between(0., 1.)),
+                |bar, delta| bar.ml(relative(0.65 * delta)),
+            )
+            .into_any_element()
+        } else {
+            bar.into_any_element()
+        })
 }
 
 fn said(blocking: bool) -> &'static str {

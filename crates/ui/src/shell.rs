@@ -473,7 +473,11 @@ impl Shell {
             .when(a.hairline(), |el| {
                 el.border_t_1().border_color(a.frame.panel.hairline.0)
             })
-            .children(hints.into_iter().map(|h| widgets::hint(h.key, h.label, cx)))
+            .children(
+                hints
+                    .into_iter()
+                    .map(|h| widgets::hint(h.key, &h.label, cx)),
+            )
             .child(div().flex_1())
             .child(widgets::hint("⌘K", "Commands", cx));
         Some(bar)
