@@ -51,7 +51,7 @@ impl UiPlugin for Core {
             return Some(Box::new(cx.new(|cx| BoardScreen::new(window, cx))));
         }
         let slug = path.strip_prefix("unit/")?.to_string();
-        Some(Box::new(cx.new(|cx| UnitScreen::new(slug, cx))))
+        Some(Box::new(cx.new(|cx| UnitScreen::new(slug, window, cx))))
     }
 
     fn install(&self, cx: &mut App) {
