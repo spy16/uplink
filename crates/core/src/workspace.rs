@@ -409,6 +409,9 @@ impl Workspace {
                     asks.push(review::again(&p.key, since));
                     p.asked = Some(pr.head.clone());
                     p.round += 1;
+                    if let Some(d) = &mut p.draft {
+                        d.redraft = Some(time::to_rfc3339(time::now_ms()));
+                    }
                 }
             }
             if r.prs.len() == before && asks.is_empty() {

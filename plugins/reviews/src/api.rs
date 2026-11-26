@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Review};
-use uplink_api::core::{Workspace, spawn};
+use uplink_api::core::{Workspace, spawn, time};
 use uplink_api::{Attach, Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
@@ -76,6 +76,11 @@ impl PrView {
         self.draft
             .as_ref()
             .is_some_and(|d| !self.head.is_empty() && d.head != self.head)
+    }
+
+    /// When a draft to replace this one was asked for, until it lands.
+    pub fn redraft(&self) -> Option<&str> {
+        self.draft.as_ref()?.redraft.as_deref()
     }
 
     /// The `+a −d` GitHub counts.
@@ -189,18 +194,13 @@ pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
         Some(d) if p.stale() => review::again(key, &d.head),
         _ => format!("Review {key} again from the start, and hand over a new draft."),
     };
-    tell(host, ws, &p.review, &text)
+    ask(host, ws, &p, &text)
 }
 
 /// Asks for a new draft of `key` that applies `how`.
 pub fn amend(host: &Host, ws: &str, key: &str, how: &str) -> Result<()> {
     let p = pr(host, ws, key)?;
-    tell(
-        host,
-        ws,
-        &p.review,
-        &format!("Amend your draft of {key}: {how}"),
-    )
+    ask(host, ws, &p, &format!("Amend your draft of {key}: {how}"))
 }
 
 /// Types `text` at review `id`'s session, starting it if it is down.
@@ -319,6 +319,18 @@ pub fn short(key: &str) -> &str {
     key.split_once('/').map_or(key, |(_, rest)| rest)
 }
 
+/// Asks `p`'s session for a new draft with `text`, and marks the one it has
+/// as on its way out.
+fn ask(host: &Host, ws: &str, p: &PrView, text: &str) -> Result<()> {
+    tell(host, ws, &p.review, text)?;
+    if p.draft.is_some() {
+        host.core(ws)?.edit_draft(&p.key, |d| {
+            d.redraft = Some(time::to_rfc3339(time::now_ms()))
+        })?;
+    }
+    Ok(())
+}
+
 /// `event` is `APPROVE`, else the draft's own verdict with its summary.
 /// Returns whether it requested changes.
 fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool> {
@@ -341,6 +353,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
         })
         .collect();
     github::submit(key, &draft.head, event, body, &lines, &w.space().env)?;
+    w.edit_draft(key, |d| d.redraft = None)?;
     w.refresh_prs(true)?;
     Ok(event == "REQUEST_CHANGES")
 }

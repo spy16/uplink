@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Div, ElementId, FontWeight, Global, Hsla,
-    IntoElement, SharedString, Stateful, div, point, prelude::*, pulsating_between, px,
+    IntoElement, SharedString, Stateful, Transformation, div, percentage, point, prelude::*,
+    pulsating_between, px,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -90,7 +91,7 @@ pub fn keycaps(keys: &str, cx: &App) -> Div {
 }
 
 /// `[keys] Label`, for the hint bar and anywhere a key is explained.
-pub fn hint(keys: &str, label: &str, cx: &App) -> impl IntoElement {
+pub fn hint(keys: &str, label: &str, cx: &App) -> impl IntoElement + use<> {
     let a = appearance::get(cx);
     a.text(div(), &a.base.text_style.meta)
         .flex()
@@ -103,20 +104,34 @@ pub fn hint(keys: &str, label: &str, cx: &App) -> impl IntoElement {
 
 /// An icon on a small rounded tile, tinted by what it stands for.
 pub fn tile(icon: impl Into<gpui_kit::assets::IconName>, color: Hsla, size: f32, cx: &App) -> Div {
-    let a = appearance::get(cx);
-    div()
+    tile_of(color, size, cx).child(
+        Icon::new(icon.into())
+            .size(px(tile_icon(size)))
+            .text_color(color),
+    )
+}
+
+/// [`tile`] for something under way: its icon is a [`spinner`].
+pub fn spinner_tile(id: impl Into<ElementId>, color: Hsla, size: f32, cx: &App) -> Div {
+    tile_of(color, size, cx).child(spinner(id, color, tile_icon(size), cx))
+}
+
+/// Something under way with no end in sight: a ring that turns while the
+/// window is in front.
+pub fn spinner(id: impl Into<ElementId>, color: Hsla, size: f32, cx: &App) -> AnyElement {
+    let ring = Icon::new(IconName::LoaderCircle)
         .size(px(size))
         .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(a.frame.radius.control.max(4.)))
-        .bg(color.alpha(0.12))
-        .child(
-            Icon::new(icon.into())
-                .size(px((size * 0.5).clamp(12., 20.)))
-                .text_color(color),
-        )
+        .text_color(color);
+    if !moving(cx) {
+        return ring.into_any_element();
+    }
+    ring.with_animation(
+        id,
+        Animation::new(Duration::from_millis(900)).repeat(),
+        |ring, delta| ring.transform(Transformation::rotate(percentage(delta))),
+    )
+    .into_any_element()
 }
 
 /// A labelled button with its key; the primary one in the accent.
@@ -129,16 +144,8 @@ pub fn button(
 ) -> Stateful<Div> {
     let a = appearance::get(cx);
     let cap = keycap(key, cx);
-    div()
-        .id(id)
-        .h(px(38.))
-        .px(px(14.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(a.frame.radius.button))
+    button_of(id, label, cx)
         .cursor_pointer()
-        .font_weight(FontWeight::MEDIUM)
         .map(|el| {
             if primary {
                 el.bg(a.accent.accent)
@@ -157,7 +164,6 @@ pub fn button(
                     .hover(|el| el.bg(a.base.fill.hover.0))
             }
         })
-        .child(div().flex_1().child(label.to_string()))
         .child(if primary {
             cap.bg(a.accent.ink.alpha(0.12))
                 .border_color(a.accent.ink.alpha(0.2))
@@ -165,6 +171,18 @@ pub fn button(
         } else {
             cap
         })
+}
+
+/// A [`button`] whose action is under way: a [`spinner`] where its key was,
+/// and nothing to press.
+pub fn busy_button(id: impl Into<ElementId>, label: &str, cx: &App) -> Stateful<Div> {
+    let a = appearance::get(cx);
+    let working = a.base.status.working;
+    button_of(id, label, cx)
+        .bg(a.tint(working))
+        .border_1()
+        .border_color(working.color.0.alpha(0.3))
+        .child(spinner("spinner", working.color.0, 16., cx))
 }
 
 /// A square that is ticked in the accent when `on`.
@@ -260,4 +278,35 @@ pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> AnyElement {
         |dot, delta| dot.opacity(delta),
     )
     .into_any_element()
+}
+
+fn tile_of(color: Hsla, size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.control.max(4.)))
+        .bg(color.alpha(0.12))
+}
+
+fn tile_icon(size: f32) -> f32 {
+    (size * 0.5).clamp(12., 20.)
+}
+
+/// A button's box and its label, which gives way before the key does.
+fn button_of(id: impl Into<ElementId>, label: &str, cx: &App) -> Stateful<Div> {
+    let a = appearance::get(cx);
+    div()
+        .id(id)
+        .h(px(38.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(a.frame.radius.button))
+        .font_weight(FontWeight::MEDIUM)
+        .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
 }
