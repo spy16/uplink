@@ -85,22 +85,41 @@ H/← and L/→ move the keys between them.
 **Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
 count chip (mono 11, fill white .07, radius 7).
 
+**Your turn** lists its rows in three groups, each under a label row: the group's name (`B.type.label`, in its
+colour), its count (mono 11, tertiary) and, right-aligned, what puts a row in it (11.5, tertiary). The order is
+`queue::order` in core.
+
+| group | colour | holds | ordered by |
+|---|---|---|---|
+| **Now** | `status.danger` | an agent on a dialog · a next task marked `urgent` or `blocked` · a failed schedule | dialogs, urgent, blocked; then longest waiting |
+| **New** | accent | a unit that changed since you last opened or left it | longest waiting |
+| **Seen** | tertiary | the rest | longest since you looked |
+
 **Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 
 | col | width | content |
 |---|---|---|
-| kind tile | 28 (22 compact) | rounded square, fill white .06, 16px icon tinted by kind |
+| tile | 28 (22 compact) | what the row is, see below |
 | text | 1fr | title (`row_title`, ellipsis) + context (`meta`, secondary, ellipsis) |
-| progress | 84 | pips (`B.progress_pips`, one per task, filled = done) + "1/3" mono |
+| mark | auto | the next task's mark as a pill, when it has one |
+| done | auto | "1/3" mono, tertiary |
 | age | 70 | mono 12 right-aligned ("12h", "47m", "in 13h"); selected row prefixes an accent ↵ keycap |
 
-- Kind icons/tints: unit = terminal glyph (neutral; accent when selected), PR = pull-request glyph (warn),
+- **Tile**, a unit on you: **new** = `accent.soft` fill, 1px `accent.line`, an 8px accent dot · **asking** = question
+  bubble on the warn tint · **seen** = terminal glyph, tertiary, no fill (accent when selected).
+  Other rows, fill white .06 and a 16px icon tinted by kind: PR = pull-request glyph (warn),
   "N PRs ready" = check-circle (ok), failed schedule = warning triangle (danger), working = arc spinner (working),
-  owed = clock (owed), deferred = moon (deferred; row title drops to .74).
+  owed = clock (owed), deferred = moon (deferred).
+- **Title**: semibold on a row in Now or a new one; primary .74 on a seen unit and on a deferred row.
+- **Context**, a unit on you: the next task, its `@who` as a chip (`B.owner_tag`) and then its words;
+  "Waiting on your answer" in warn while its agent asks. Other lanes: what the agent is doing, who it waits on,
+  why it is deferred.
+- **Mark** pills: Urgent `status.danger` · Blocked `status.warn` · To review `status.owed` · Ready to merge
+  `status.ok` · Deploy pending `status.working`, each on its tint. An agent sets one with
+  `uplink task mark <slug> <n> <mark>`; ticking the task ends it.
 - **Comfortable** (`B.rows.board_comfortable`): title over context.
   **Compact** (`B.rows.board_compact`): context inline after title on one line; title max 64% width. Fits 22+ rows.
-- **New**: a unit on you whose README changed since you last opened or left it. A 7px accent dot breathing
-  at the left edge (2.4 s, opacity .3–1) and a semibold title; the subtitle counts them ("2 new").
+- The subtitle counts the new rows ("2 new"). No row shows whether its agent is up.
 - **Stale / rotting**: a row on you or owed untouched 2 / 5 days. A 3px bar at the left edge, the age, the tile
   fill (.14) and a unit's icon in `status.warn` / `status.danger`.
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).

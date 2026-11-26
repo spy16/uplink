@@ -120,7 +120,7 @@ The home screen. Everything that can want you is one `Item`, in five lanes:
 
 | Lane | Holds | Ordered by |
 | --- | --- | --- |
-| **Your turn** | a unit whose next task is `@you`, or `@agent` with no live session · an agent on a question or a permission dialog · a PR the reviewer handed back · a schedule that failed | longest-ignored first |
+| **Your turn** | a unit whose next task is `@you`, or `@agent` with no live session · an agent on a question or a permission dialog · a PR the reviewer handed back · a schedule that failed | `queue::order`: what cannot wait, then what you have not opened, then longest-ignored |
 | **Working** | units whose agent is mid-turn, with its activity line · PRs the reviewer is on | last-seen |
 | **Owed** | units whose next task is a person's name | last-seen |
 | **Deferred** | units put down, by return date | `until` |

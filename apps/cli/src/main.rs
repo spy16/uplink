@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use uplink_api::core::{agent, session};
-use uplink_api::{Attach, Host, Lane, Turn, units::Units};
+use uplink_api::{Attach, Host, Lane, Mark, Turn, units::Units};
 
 #[derive(Parser)]
 #[command(name = "uplink", about = "Your agents' work, and what needs you.")]
@@ -257,6 +257,17 @@ enum TaskCmd {
         slug: String,
         who: String,
         what: Vec<String>,
+        /// urgent, blocked, review, merge or deploy.
+        #[arg(long, value_parser = mark)]
+        mark: Option<Mark>,
+    },
+    /// Mark task `n` (1-based) urgent, blocked, review, merge or deploy;
+    /// with no mark, clear it.
+    Mark {
+        slug: String,
+        n: usize,
+        #[arg(value_parser = mark)]
+        mark: Option<Mark>,
     },
     /// Tick task `n` (1-based).
     Done {
@@ -374,8 +385,13 @@ fn ls(units: &Units) {
                 .map(|(d, t)| format!("{d}/{t}"))
                 .unwrap_or_default();
             let since = row.since.map(ago).unwrap_or_default();
+            let mark = row
+                .mark
+                .map(|m| format!("!{} ", m.name()))
+                .unwrap_or_default();
             println!(
-                "  {:<34} {:>5}  {:<10} {}  {}",
+                "{} {:<34} {:>5}  {:<10} {}  {mark}{}",
+                if row.fresh { "*" } else { " " },
                 cut(&row.title, 34),
                 progress,
                 cut(&row.who, 10),
@@ -745,7 +761,13 @@ fn message(words: Vec<String>) -> Result<String> {
 fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
     match cmd {
         TaskCmd::Ls { slug } => print_tasks(&units.unit(&slug)?.tasks),
-        TaskCmd::Add { slug, who, what } => units.add_task(&slug, &who, &what.join(" "))?,
+        TaskCmd::Add {
+            slug,
+            who,
+            what,
+            mark,
+        } => units.add_task(&slug, &who, mark, &what.join(" "))?,
+        TaskCmd::Mark { slug, n, mark } => units.mark_task(&slug, index(n)?, mark)?,
         TaskCmd::Done { slug, n } => units.set_done(&slug, index(n)?, true)?,
         TaskCmd::Undo { slug, n } => units.set_done(&slug, index(n)?, false)?,
     }
@@ -755,8 +777,19 @@ fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
 fn print_tasks(tasks: &[uplink_api::TaskView]) {
     for t in tasks {
         let mark = if t.done { "x" } else { " " };
-        println!("{:>2}. [{mark}] @{} {}", t.index + 1, t.who, t.what);
+        let kind = t
+            .mark
+            .map(|m| format!("!{} ", m.name()))
+            .unwrap_or_default();
+        println!("{:>2}. [{mark}] @{} {kind}{}", t.index + 1, t.who, t.what);
     }
+}
+
+fn mark(raw: &str) -> Result<Mark, String> {
+    Mark::parse(raw).ok_or_else(|| {
+        let all: Vec<&str> = Mark::ALL.iter().map(Mark::name).collect();
+        format!("not one of {}", all.join(", "))
+    })
 }
 
 fn index(n: usize) -> Result<usize> {

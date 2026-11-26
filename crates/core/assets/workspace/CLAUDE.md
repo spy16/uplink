@@ -23,7 +23,7 @@ Writer drops the first bucket after a gap: the aggregator keys on arrival, not e
 
 - [x] `@agent` key buckets on exchange time → feed#134
 - [ ] `@alex` review feed#134
-- [ ] `@you` deploy after 15:30
+- [ ] `@you` `!deploy` roll out after 15:30
 
 ## PRs
 
@@ -37,11 +37,20 @@ Writer drops the first bucket after a gap: the aggregator keys on arrival, not e
 
 ## Tasks are how the board knows whose turn it is
 
-`` - [ ] `@who` what [→ repo#n] `` — `who` is `agent`, `you`, or anyone's name. The next unticked task is what the unit waits on: a person's name there reads as blocked on them, everywhere.
+`` - [ ] `@who` [`!mark`] what [→ repo#n] `` — `who` is `agent`, `you`, or anyone's name. The next unticked task is what the unit waits on: a person's name there reads as blocked on them, everywhere.
 
 - Write the plan as tasks before you start, one line each. A task needing a paragraph is several tasks.
 - **Tick as you finish**: `uplink task done <slug> <n>` (1-based, as `uplink task ls <slug>` prints). Never tick by editing the file.
-- `uplink task add <slug> --who you|agent|<name> <what…>` adds one.
+- `uplink task add <slug> you|agent|<name> <what…> [--mark <mark>]` adds one.
+- **Mark a task** when one of these is true of it; the person's board sorts and labels by it. `uplink task mark <slug> <n> <mark>` sets it, with no mark it clears, and ticking the task ends it.
+
+  | Mark | Means |
+  | --- | --- |
+  | `urgent` | cannot wait for the person's next pass. Rare, or it means nothing |
+  | `blocked` | the rest of the plan is stopped until this is done |
+  | `review` | something to read: a PR, a doc, a plan |
+  | `merge` | approved and green, ready to merge |
+  | `deploy` | merged, waiting to be rolled out |
 - Waiting on the person? Add a `@you` task saying exactly what you need, then stop. Your turn ending is the signal; nothing else to declare.
 
 ## What to write down, and where
@@ -60,7 +69,7 @@ Closing a unit stops its agent and moves `units/<slug>/` to `closed/<slug>/`. An
 uplink ls [--all]                         # the queue
 uplink show <slug>                        # a unit, with PR states
 uplink new <title…>                       # uplink picks the slug
-uplink task ls|add|done|undo <slug> …
+uplink task ls|add|done|undo|mark <slug> …
 uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
 uplink surface <slug>
 uplink close <slug> -m <what happened>    # stops the agent, moves the unit to closed/

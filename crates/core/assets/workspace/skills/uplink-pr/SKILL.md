@@ -35,8 +35,8 @@ Then hand it off with tasks, because the next unticked task is what the board sh
 
 ```sh
 uplink task done <slug> <n>                                   # the task that produced it
-uplink task add <slug> --who <reviewer> review repo#123       # someone else's review
-uplink task add <slug> --who you merge repo#123               # or the person's
+uplink task add <slug> <reviewer> review repo#123       # someone else's review
+uplink task add <slug> you merge repo#123               # or the person's
 ```
 
 ## Don't

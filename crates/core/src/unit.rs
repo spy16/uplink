@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use uplink_md::{Actor, Doc, PrEntry, Task};
+use uplink_md::{Actor, Doc, Mark, PrEntry, Task};
 
 use crate::time;
 
@@ -194,6 +194,11 @@ impl Unit {
 
     pub fn next_task(&self) -> Option<(usize, &Task)> {
         self.doc.next_task()
+    }
+
+    /// The mark on what it waits on.
+    pub fn mark(&self) -> Option<Mark> {
+        self.next_task()?.1.mark
     }
 
     /// When a deferral is over. `None` while open, closed, or deferred with no

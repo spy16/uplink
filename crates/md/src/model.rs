@@ -24,6 +24,19 @@ pub enum Actor {
     Person(String),
 }
 
+/// What an open task is beyond its words, set by whoever wrote it. It ends
+/// when the task is ticked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Cannot wait.
+    Urgent,
+    /// Work is stopped until this is done.
+    Blocked,
+    Review,
+    Merge,
+    Deploy,
+}
+
 /// A pull request mentioned in the document. `url` is present when it was
 /// written as a link; a bare `feed#141` carries none until `expand_refs` is
 /// given something that can build one.
@@ -40,7 +53,8 @@ pub struct Ref {
 pub struct Task {
     pub done: bool,
     pub actor: Actor,
-    /// The line with the actor token removed; refs are left in place as
+    pub mark: Option<Mark>,
+    /// The line with the actor and mark tokens removed; refs are left in place as
     /// written, so re-emitting is a concatenation.
     pub text: String,
     pub refs: Vec<Ref>,
@@ -135,6 +149,50 @@ impl fmt::Display for Actor {
     }
 }
 
+impl Mark {
+    pub const ALL: [Mark; 5] = [
+        Mark::Urgent,
+        Mark::Blocked,
+        Mark::Review,
+        Mark::Merge,
+        Mark::Deploy,
+    ];
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        let name = raw.trim().trim_start_matches('!');
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    /// The token without its `!`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Mark::Urgent => "urgent",
+            Mark::Blocked => "blocked",
+            Mark::Review => "review",
+            Mark::Merge => "merge",
+            Mark::Deploy => "deploy",
+        }
+    }
+
+    /// As a person reads it.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Mark::Urgent => "Urgent",
+            Mark::Blocked => "Blocked",
+            Mark::Review => "To review",
+            Mark::Merge => "Ready to merge",
+            Mark::Deploy => "Deploy pending",
+        }
+    }
+}
+
+impl fmt::Display for Mark {
+    /// A code span after the actor's, so it reads as a second chip.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`!{}`", self.name())
+    }
+}
+
 impl Ref {
     pub fn label(&self) -> String {
         format!("{}#{}", self.repo, self.number)
@@ -153,8 +211,9 @@ impl Ref {
 impl Task {
     /// The canonical line for this task.
     pub fn render(&self) -> String {
+        let mark = self.mark.map(|m| format!("{m} ")).unwrap_or_default();
         format!(
-            "{}- [{}] {} {}",
+            "{}- [{}] {} {mark}{}",
             " ".repeat(self.indent),
             if self.done { "x" } else { " " },
             self.actor,

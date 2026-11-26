@@ -17,6 +17,7 @@
 //! ## Tasks
 //! - [x] `@agent` write the aggregation [feed#134](https://github.com/…/134)
 //! - [ ] `@alex` review [feed#141](https://github.com/…/141)
+//! - [ ] `@you` `!deploy` roll it out after 15:30
 //!
 //! ## PRs
 //! - [feed#141](…) after [feed#134](…)
@@ -42,7 +43,7 @@ mod scan;
 
 pub use config::Config;
 pub use front::Frontmatter;
-pub use model::{Actor, NoteLink, PrEntry, Ref, Section, Span, Task};
+pub use model::{Actor, Mark, NoteLink, PrEntry, Ref, Section, Span, Task};
 
 // ===== public types =====
 
@@ -172,6 +173,19 @@ impl Doc {
         }
         let span = task.marker;
         self.splice(&[(span, if done { "[x]" } else { "[ ]" }.to_string())]);
+        true
+    }
+
+    /// Sets or clears a task's mark, rewriting its line in the canonical form.
+    pub fn set_mark(&mut self, index: usize, mark: Option<Mark>) -> bool {
+        let Some(task) = self.parts.tasks.get(index) else {
+            return false;
+        };
+        let line = Task {
+            mark,
+            ..task.clone()
+        };
+        self.splice(&[(line.line, line.render())]);
         true
     }
 
