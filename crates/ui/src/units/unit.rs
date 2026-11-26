@@ -13,7 +13,7 @@ use uplink_api::{TaskView, Turn, UnitPr, UnitView};
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
 use crate::terminal::Terminal;
-use crate::{Hint, Screen, ctx, widgets};
+use crate::{Hint, Screen, ctx, fmt, widgets};
 
 actions!(
     unit,
@@ -565,7 +565,8 @@ impl Render for UnitScreen {
     }
 }
 
-/// Whose turn it is, progress and the next task, compact for the toolbar.
+/// Whose turn it is, progress, the next task and how long since the unit
+/// opened, compact for the toolbar.
 fn status(view: &UnitView, a: &Appearance) -> Div {
     let s = &a.base.status;
     let (status, label) = match &view.turn {
@@ -647,15 +648,24 @@ fn status(view: &UnitView, a: &Appearance) -> Div {
                     ),
             )
         })
-        .children(view.prs.iter().map(|pr| {
-            a.text(div(), &a.base.text_style.mono_meta)
-                .flex_shrink_0()
-                .px(px(6.))
-                .rounded(px(a.frame.radius.chip))
-                .bg(a.base.fill.raised.0)
-                .text_color(a.base.text.secondary.0)
-                .child(pr.label.clone())
-        }))
+        .when_some(view.opened, |el, opened| {
+            el.child(
+                a.text(div(), &a.base.text_style.mono_meta)
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(a.frame.radius.chip))
+                    .bg(a.base.fill.raised.0)
+                    .text_color(a.base.text.secondary.0)
+                    .child(Icon::new(IconName::Clock).size(px(a.base.icon.size_small)))
+                    .child(match fmt::ago(opened).as_str() {
+                        "now" => "started now".to_string(),
+                        t => format!("started {t} ago"),
+                    }),
+            )
+        })
 }
 
 /// Opens the PR on GitHub; says its state at the right.

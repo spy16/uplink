@@ -64,6 +64,7 @@ impl<'a> Units<'a> {
             dir: u.path.clone(),
             live,
             resumable: u.session().is_some_and(|s| !s.is_empty()),
+            opened: u.opened(),
             progress: u.progress(),
             next: u.next_task().map(|(_, t)| task_line(&t.actor, &t.text)),
             tasks: u

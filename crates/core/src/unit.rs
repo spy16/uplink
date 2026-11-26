@@ -205,6 +205,10 @@ impl Unit {
         self.doc.front().get(UNTIL).and_then(time::from_rfc3339)
     }
 
+    pub fn opened(&self) -> Option<i64> {
+        self.doc.front().get(OPENED).and_then(time::from_rfc3339)
+    }
+
     pub fn because(&self) -> Option<&str> {
         self.doc.front().get(BECAUSE)
     }

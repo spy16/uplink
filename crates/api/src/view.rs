@@ -92,6 +92,8 @@ pub struct UnitView {
     pub live: bool,
     /// Whether a conversation exists to resume.
     pub resumable: bool,
+    /// When the unit was opened, ms.
+    pub opened: Option<i64>,
     pub progress: (usize, usize),
     pub next: Option<String>,
     pub tasks: Vec<TaskView>,
