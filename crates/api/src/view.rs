@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+pub use uplink_core::{Focus, Mark};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceView {
     pub name: String,
@@ -25,6 +27,7 @@ pub struct Row {
     pub lane: Lane,
     pub title: String,
     /// The line under the title: what the agent is doing, or what is next.
+    /// On you, the next task without its `@who`, which `who` holds.
     pub context: String,
     /// One more line when it says something the context does not: what the
     /// agent last did while it is your turn, else the next task.
@@ -36,6 +39,10 @@ pub struct Row {
     pub asking: bool,
     /// On you, and changed since you last opened it.
     pub fresh: bool,
+    /// The mark on the task it waits on.
+    pub mark: Option<Mark>,
+    /// Its group in Your turn, which lists them in order.
+    pub focus: Option<Focus>,
     /// Its agent's session is up.
     pub live: bool,
     pub kind: Kind,
@@ -109,6 +116,7 @@ pub struct UnitView {
 pub struct TaskView {
     pub index: usize,
     pub who: String,
+    pub mark: Option<Mark>,
     pub what: String,
     pub done: bool,
 }

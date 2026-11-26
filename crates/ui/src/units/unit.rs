@@ -638,7 +638,7 @@ fn status(view: &UnitView, a: &Appearance) -> Div {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(owner(&t.who, a))
+                    .child(widgets::owner(&t.who, a))
                     .child(
                         div()
                             .min_w_0()
@@ -689,38 +689,6 @@ fn pr_command(pr: &UnitPr) -> crate::Command {
     .aside(pr.state.clone().unwrap_or_else(|| "unknown".into()))
 }
 
-/// `@who`, yours in the accent.
-fn owner(who: &str, a: &Appearance) -> Div {
-    let (fill, text) = match who {
-        "you" => (a.accent.soft, a.accent.accent),
-        "agent" => (
-            a.base
-                .owner_tag
-                .agent
-                .tint
-                .0
-                .alpha(a.base.owner_tag.agent.tint_alpha),
-            a.base.owner_tag.agent.color.0,
-        ),
-        _ => (
-            a.base
-                .owner_tag
-                .other
-                .tint
-                .0
-                .alpha(a.base.owner_tag.other.tint_alpha),
-            a.base.owner_tag.other.color.0,
-        ),
-    };
-    a.text(div(), &a.base.text_style.mono_meta)
-        .flex_shrink_0()
-        .px(px(6.))
-        .rounded(px(a.frame.radius.chip))
-        .bg(fill)
-        .text_color(text)
-        .child(format!("@{who}"))
-}
-
 fn task_row(t: &TaskView, mine: bool, at: bool, a: &Appearance, cx: &App) -> Div {
     div()
         .py(px(a.base.rows.task_row.padding_y))
@@ -742,7 +710,8 @@ fn task_row(t: &TaskView, mine: bool, at: bool, a: &Appearance, cx: &App) -> Div
             }])
         })
         .child(widgets::checkbox(t.done, 17., cx))
-        .child(owner(&t.who, a))
+        .child(widgets::owner(&t.who, a))
+        .children(t.mark.filter(|_| !t.done).map(|m| widgets::mark(m, cx)))
         .child(
             div()
                 .flex_1()

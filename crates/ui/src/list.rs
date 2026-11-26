@@ -14,7 +14,7 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
-use crate::appearance::{self, Surface};
+use crate::appearance::{self, Appearance, Surface};
 use crate::widgets;
 
 actions!(list, [SelectNext, SelectPrev, SelectFirst, SelectLast]);
@@ -23,8 +23,20 @@ pub trait Row: 'static {
     type Id: Clone + PartialEq + 'static;
 
     fn id(&self) -> Self::Id;
+    /// The group it belongs to; the list labels each run of rows that share
+    /// one.
+    fn group(&self, _: &App) -> Option<Group> {
+        None
+    }
     /// The row's content; the list draws hover and selection around it.
     fn render(&self, selected: bool, window: &mut Window, cx: &mut App) -> AnyElement;
+}
+
+pub struct Group {
+    pub title: SharedString,
+    pub color: Hsla,
+    /// What puts a row in it, said at the right.
+    pub aside: SharedString,
 }
 
 pub struct Section<R> {
@@ -251,15 +263,27 @@ impl<R: Row> List<R> {
                 )
             });
         let shown = if folded { &[][..] } else { &section.rows[..] };
+        let mut group = None;
         let rows: Vec<Div> = shown
             .iter()
-            .map(|row| {
+            .flat_map(|row| {
+                let label = row
+                    .group(cx)
+                    .filter(|g| group.as_ref() != Some(&g.title))
+                    .map(|g| {
+                        group = Some(g.title.clone());
+                        let rows = shown
+                            .iter()
+                            .filter(|r| r.group(cx).is_some_and(|o| o.title == g.title))
+                            .count();
+                        group_label(g, rows, &a)
+                    });
                 let id = row.id();
                 let selected = self.selected.as_ref() == Some(&id);
                 let content = row.render(selected, window, cx);
                 let reveal = self.reveal.clone();
                 let scroll = self.scroll.clone();
-                div()
+                let row = div()
                     .relative()
                     .border_1()
                     .mx(px(6.))
@@ -299,7 +323,8 @@ impl<R: Row> List<R> {
                             .absolute()
                             .inset_0(),
                         )
-                    })
+                    });
+                label.into_iter().chain([row])
             })
             .collect();
         let section = if self.plain {
@@ -361,6 +386,38 @@ pub fn bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("g", SelectFirst, keys),
         KeyBinding::new("shift-g", SelectLast, keys),
     ]
+}
+
+/// `NEW 3`, then why its rows are there.
+fn group_label(group: Group, rows: usize, a: &Appearance) -> Div {
+    let types = &a.base.text_style;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .pt(px(6.))
+        .pb(px(2.))
+        .pl(px(18.))
+        .pr(px(16.))
+        .child(
+            a.text(div(), &types.label)
+                .text_color(group.color)
+                .child(types.label.case(&group.title)),
+        )
+        .child(
+            a.text(div(), &types.mono_meta)
+                .text_size(px(11.))
+                .text_color(a.base.text.tertiary.0)
+                .child(rows.to_string()),
+        )
+        .child(div().flex_1())
+        .child(
+            a.text(div(), &types.meta)
+                .text_size(px(11.5))
+                .text_color(a.base.text.tertiary.0)
+                .truncate()
+                .child(group.aside),
+        )
 }
 
 /// Scrolls the least that shows `row` whole, with a little room.
