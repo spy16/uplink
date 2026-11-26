@@ -135,41 +135,60 @@ Row grid: `24 tile | 1fr text | 92 repo#n (mono, right) | 96 diff (mono, right; 
   "queued · by <author>" inline. Show as many as fit, then a footer row: 120×4 progress bar (working) + "N more queued".
 - Selection as Board. Hints: `↵ Open · J K Move · A Approve · R Review again · ⇧R Review all · ⌘K Commands`.
 
-## 5. PR page (4 variants)
+## 5. Review page
 
-Toolbar: PR title (truncate), subtitle `owner/repo#n · by <author> · reviewed 1h ago at <sha>` (mono for ids).
-Content: **two columns**, gap `panel_gap`: left = stacked panels (1fr), right = **verdict panel 300 wide**.
+Toolbar: the first PR's title (`+N` for the rest), subtitle `<review id> · N PRs · new commits on <pr> since the draft`
+(mono for ids). While something is on its way, the toolbar's right holds a spinner and `Approving feed#864…` in working.
+Content: **two columns**, gap `panel_gap`: left = PR strip over the tabs panel (1fr), right = **verdict panel 300 wide**.
 
-Left column panels (padding 14/18/16; header = `B.type.label` + right meta in secondary 12):
+**PR strip** (panel, padding 8): a 34px row per PR, the focused one on `accent.soft` with a 2px accent bar.
+22px state tile · `repo#n` mono · title · kind pills · `+a −d` · checks · merge verdict · state, right-aligned
+(`With the author · 3/4 kept`). A row whose PR has something under way, or whose session owes a draft, swaps the
+tile for a spinner and says it in working: `Submitting…`, `Reviewing`, `Redrafting · asked 4m ago`.
 
-1. **Summary**: "TL;DR" + small `AI` tag (accent.soft bg, accent text) for big PRs, body 14/1.6.
-   Or "Description" with a design-doc chip (mono 12.5, doc icon, `· part 19/20`). Header right: `N files · +a −d · no checks`.
-2. **Rules**:
-   - all passed → one row of 5 equal chips (34 high, ok tint .08, ok border .16, check + name).
-   - some failed → failed rules as rows (`B.rows.rule_row`, grid `20 icon | 120 name | 1fr note`, warn tint .08 + warn border .18),
-     followed by one line of passed rules as small ✓ items.
-   - pre-reviewing → 5 rows with a spinner ring, name, skeleton bar (white .07), "queued" (working) on the right.
-3. **Comments** (flex 1): list of **comment cards** (`B.fill.inset_card`, border white .07, radius `F.radius.button`, padding 12/14):
-   header = keep checkbox (18px, accent when kept) · `path/file.go:88` mono · tag right (`blocking` = danger tint, `nit` = white .07).
-   Body 13.5 indented 28px. **Code excerpt** indented 28px: `B.surface.terminal` @ .86, radius `F.radius.button`, mono 12.5/20–21,
-   44px line-number gutter; commented line = `accent.soft` fill + 2px accent bar on the left + accent line number.
-   - Focused comment (J/K): border `accent.line` + 3px `accent.glow` ring. Dropped comment: whole card at 55% opacity, stays in place.
-   - Empty: centred icon tile + message ("Nothing to comment on." / "The reviewer hasn't reached this PR yet.").
+**Tabs panel** (padding 14/18/16): segmented `Summary | Comments N | Session` (3px padding, 26 high segments; N is
+the comment count, the Session segment carries a 12px spinner while the session owes a draft) with the tab's aside
+on the right in secondary 12.
 
-**Verdict panel** (padding 18): 40px status icon tile → title (`heading`) → one-line reason (12.5/1.5 secondary) →
-stats list (34px rows, hairlines: Files, Diff, Checks, Comments, Reviewed) → action buttons (38 high, radius `F.radius.button`, keycap right).
+- **Summary**: your note in an inset, then per PR: heading (`repo#n` mono, accent when focused, + title in
+  `heading`), kind pills, the review body in an inset, the overview as markdown. Hairline between PRs.
+- **Comments**: per PR the same heading, then **comment cards** (`B.fill.inset_card`, radius `F.radius.button`,
+  padding 12/14): header = keep checkbox (18px, accent when kept) · **PR pill** (`repo#n`; accent on `accent.soft`
+  for the focused PR, secondary on raised for the others; only on a review of several PRs) · `path/file.go:88`
+  mono · tag right (`blocking` = danger tint, `nit` = raised). Body indented 28px. **Code excerpt** indented 28px:
+  `B.surface.terminal` @ .86, mono, 44px line-number gutter; commented line = `accent.soft` fill + 2px accent bar +
+  accent line number.
+  - Focused comment (J/K): border `accent.line` + 3px `accent.glow` ring. Dropped comment: whole card at 55%
+    opacity, stays in place.
+- **Session**: the review's terminal.
 
-| variant | icon / colour | title | primary (accent) button |
+**Verdict panel** (padding 18), about the focused PR: 40px state tile (a spinner while under way) →
+`Acts on` + PR pill, and `2 of 3` at the right on a review of several → title (`heading`) → one-line reason
+(12.5/1.5 secondary) → 3px indeterminate bar while under way → stats (34px rows, hairlines: Round, Open threads,
+Drafted) → the last failure, if any → buttons (38 high, radius `F.radius.button`, keycap right) → under a hairline,
+`Submit all · N PRs ⇧S` with the PRs it submits named below, when two or more drafts wait.
+
+Every button names what it acts on, and the submit button says what it will send:
+
+| state | icon / colour | title | buttons, first is primary (accent) |
 |---|---|---|---|
-| pre-reviewing | spinner, working | Pre-reviewing (+ indeterminate bar) | none; Open on GitHub first |
-| ready | check, ok | Ready to approve | Approve A |
-| needs you | ! circle, warn | Needs you | Request changes C (Approve anyway A second) |
-| always mine | lock, warn | Yours to review | Open on GitHub O |
+| reviewing | spinner, working | Reviewing | Open feed#864 on GitHub O (none primary) |
+| clean draft | check, ok | Draft: looks good | Approve feed#864 A · Submit review · feed#864 S · Amend feed#864 M · Review feed#864 again R · Open… O |
+| blocking draft | ! circle, warn | Draft: needs changes | Request changes · feed#864 S · Approve… A · Amend… M · Review… again R · Open… O |
+| redrafting | spinner, working | Redrafting | as a blocking draft, none primary; the label follows the old draft |
+| with the author | clock, owed | With the author | Open… O · Review… again R · Approve… A (none primary) |
 
-**Always mine** also shows a full-width banner panel above Summary: `B.always_mine` background/border, 38px lock tile,
-"Always mine · auth or permissions" (15/600) + one explanatory line.
+**Under way.** S, ⇧S and A go to GitHub; M and R go to the session. From the key press until it ends:
+the acting button becomes a busy button (working tint and border, label `Approving feed#864…`, a spinner where the
+keycap was), every other acting button is at 40% and dead, the PR's strip row and the verdict tile spin, the
+title reads the same as the button, and the toolbar says it. Keep/drop, edit and stop watching wait too.
+It ends in a toast (`Approved feed#864`) or, on failure, in a danger-tinted inset over the buttons
+(`Approve failed · feed#864` + GitHub's words) that stays until the next action. After M or R the PR is
+**redrafting** until the session hands over a new draft.
 
-Hints: `A Approve · C Request changes · J K Comments · Space Keep/drop · O Open on GitHub · ⌘[ Back · ⌘K Commands`.
+Hints: `S Submit feed#864 · ⇧S Submit all · 3 PRs · A Approve feed#864 · M Amend · E Edit · 1 2 3 Tabs · [ ] PRs ·
+J K Comments · Space Keep/drop · R Again · X Stop watching · O GitHub · ⌘K Commands`. ⇧S shows when two or more
+drafts wait, `[ ]` on a review of several PRs.
 
 ## 6. Notes
 

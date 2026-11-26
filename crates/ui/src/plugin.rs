@@ -48,10 +48,10 @@ pub struct Command {
 }
 
 /// A key and what it does, for the footer.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Hint {
     pub key: &'static str,
-    pub label: &'static str,
+    pub label: SharedString,
 }
 
 pub trait UiPlugin: 'static {
@@ -99,8 +99,11 @@ impl Route {
 }
 
 impl Hint {
-    pub const fn new(key: &'static str, label: &'static str) -> Self {
-        Self { key, label }
+    pub fn new(key: &'static str, label: impl Into<SharedString>) -> Self {
+        Self {
+            key,
+            label: label.into(),
+        }
     }
 }
 

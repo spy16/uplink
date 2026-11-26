@@ -23,7 +23,7 @@ already in another review is refused.
 
 | Fact | Lives in |
 | --- | --- |
-| A review: its id, your note, its PRs, each one's round and draft, and which comments you dropped | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
+| A review: its id, your note, its PRs, each one's round and draft, which comments you dropped, and when a new draft was asked for | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
 | Its conversation | the agent's own transcript, resumed when the session restarts |
 | Title, author, head, checks, open threads, size | the PR cache, `.uplink/prs.state.json` |
 | What you submitted | GitHub: the cache's `mine`, your latest review's state and commit |
@@ -76,8 +76,17 @@ One page per review. On top, a row per PR: its state, kinds, `+a −d`,
 checks, merge verdict and how many comments you kept. Under it, the Summary
 tab holds your note and every PR's review body and overview; the Comments
 tab holds every PR's comments, a heading per PR. On the right, the focused
-PR's verdict and buttons. A drop is saved on the draft until a new draft
-replaces it.
+PR's verdict and buttons, each named for the PR it acts on. On a review of
+several PRs every comment carries its PR. A drop is saved on the draft until
+a new draft replaces it.
+
+S, ⇧S and A show a spinner on their button, on the PR's row and in the
+toolbar until GitHub answers; the other buttons wait. A failure stays over
+the buttons until the next action. M, R and a re-review mark the draft
+(`redraft`, the time it was asked): the PR reads **Redrafting** until the
+session hands over a new draft or you submit the old one. The app cannot see
+the session think; a redraft that never lands stays, with how long ago it
+was asked.
 
 | Key | Does |
 | --- | --- |
