@@ -53,6 +53,19 @@ const SKEW_MS: i64 = 30_000;
 /// A PR, spelled so GitHub can find it: `owner/repo#number`.
 pub type Key = String;
 
+/// An open PR a search found.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub key: Key,
+    pub author: String,
+    pub bot: bool,
+    /// RFC 3339, GitHub's clock.
+    pub updated: String,
+    pub head: String,
+    /// The searcher's latest submitted review.
+    pub mine: Option<Mine>,
+}
+
 /// What GitHub reported, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pr {
@@ -361,6 +374,87 @@ pub fn submit(
         }
     }
     Err(Error::Github(format!("{key}: {lost}")))
+}
+
+/// Open PRs, not drafts and not `viewer`'s, in repos still in use, for each
+/// of `scopes`: search qualifiers such as `repo:o/r`. At most 100 a scope.
+pub fn search(scopes: &[String], viewer: &str, env: &Env) -> Result<Vec<Found>> {
+    let mut q = String::from("query {");
+    for (i, scope) in scopes.iter().enumerate() {
+        let terms = format!("is:pr is:open draft:false archived:false -author:{viewer} {scope}");
+        q.push_str(&format!(
+            " s{i}: search(query: {terms:?}, type: ISSUE, first: 100) {{ nodes {{ ... on PullRequest \
+             {{ number updatedAt headRefOid repository {{ nameWithOwner }} author {{ __typename login }} \
+             mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
+             {{ nodes {{ state commit {{ oid }} }} }} }} }} }}"
+        ));
+    }
+    q.push_str(" }");
+    let body = http::graphql(&q, env)?;
+    if body["data"].is_null() {
+        return Err(Error::Github(
+            body["errors"][0]["message"]
+                .as_str()
+                .unwrap_or("search: no data")
+                .into(),
+        ));
+    }
+    let mut found = Vec::new();
+    for i in 0..scopes.len() {
+        for n in body["data"][format!("s{i}")]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let (Some(repo), Some(number)) = (
+                n["repository"]["nameWithOwner"].as_str(),
+                n["number"].as_u64(),
+            ) else {
+                continue;
+            };
+            let author = str_of(&n["author"]["login"]);
+            found.push(Found {
+                key: format!("{repo}#{number}"),
+                bot: n["author"]["__typename"].as_str() == Some("Bot") || author.ends_with("[bot]"),
+                author,
+                updated: str_of(&n["updatedAt"]),
+                head: str_of(&n["headRefOid"]),
+                mine: n["mine"]["nodes"][0]["state"].as_str().map(|state| Mine {
+                    state: state.into(),
+                    commit: str_of(&n["mine"]["nodes"][0]["commit"]["oid"]),
+                }),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// The files each PR changes, the first 100, [`CHUNK`] PRs a call.
+pub fn files(keys: &[Key], env: &Env) -> Result<BTreeMap<Key, Vec<String>>> {
+    let mut out = BTreeMap::new();
+    for chunk in keys.chunks(CHUNK) {
+        let mut q = String::from("query {");
+        for (i, k) in chunk.iter().enumerate() {
+            if let Some((owner, name, number)) = split(k) {
+                q.push_str(&format!(
+                    " f{i}: repository(owner: {owner:?}, name: {name:?}) {{ pullRequest(number: {number}) \
+                     {{ files(first: 100) {{ nodes {{ path }} }} }} }}"
+                ));
+            }
+        }
+        q.push_str(" }");
+        let body = http::graphql(&q, env)?;
+        for (i, k) in chunk.iter().enumerate() {
+            let paths = body["data"][format!("f{i}")]["pullRequest"]["files"]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| str_of(&f["path"]))
+                .collect();
+            out.insert(k.clone(), paths);
+        }
+    }
+    Ok(out)
 }
 
 // ===== private =====
