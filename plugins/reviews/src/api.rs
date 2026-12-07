@@ -450,7 +450,13 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
     let Some(draft) = &p.draft else {
         anyhow::bail!("{} has no draft yet", short(key));
     };
-    if draft.submitted.is_some() {
+    // An approval may follow a review GitHub shows as not one; nothing else
+    // posts twice from one draft.
+    let approvable = p
+        .mine
+        .as_ref()
+        .is_some_and(|m| m.commit == draft.head && m.state != "APPROVED");
+    if draft.submitted.is_some() && !(event == "APPROVE" && approvable) {
         anyhow::bail!(
             "{} was already submitted at {}",
             short(key),
