@@ -1,4 +1,7 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
@@ -8,8 +11,23 @@ use uplink_api::{Attach, Focus, Host, Kind, Lane, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
+/// The least time between two searches for PRs the review loop picks up.
+const INTAKE: Duration = Duration::from_secs(300);
 
-pub struct Reviews;
+#[derive(Default)]
+pub struct Reviews {
+    /// When each workspace last searched for PRs to pick up.
+    searched: Mutex<HashMap<PathBuf, Instant>>,
+}
+
+/// What became of a draft handed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// It waits for you.
+    Held,
+    /// An auto review posted it, as this event.
+    Posted(&'static str),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -104,7 +122,8 @@ impl Plugin for Reviews {
     }
 
     fn tick(&self, ws: &Workspace) -> bool {
-        ws.review_rounds()
+        let rounds = ws.review_rounds();
+        rounds | self.intake(ws)
     }
 
     /// One row for every review, so they do not crowd the board, and one
@@ -185,6 +204,33 @@ impl Plugin for Reviews {
     }
 }
 
+impl Reviews {
+    /// Runs the review loop's intake when [`INTAKE`] has passed since the
+    /// last; whether it picked up a PR.
+    fn intake(&self, ws: &Workspace) -> bool {
+        if ws.auto().is_none() {
+            return false;
+        }
+        {
+            let Ok(mut searched) = self.searched.lock() else {
+                return false;
+            };
+            let last = searched.get(ws.root());
+            if last.is_some_and(|at| at.elapsed() < INTAKE) {
+                return false;
+            }
+            searched.insert(ws.root().to_path_buf(), Instant::now());
+        }
+        match ws.intake() {
+            Ok(keys) => !keys.is_empty(),
+            Err(e) => {
+                eprintln!("uplink: review loop: {e}");
+                false
+            }
+        }
+    }
+}
+
 pub fn list(host: &Host, ws: &str) -> Result<Vec<ReviewView>> {
     Ok(views(host.core(ws)?))
 }
@@ -222,7 +268,7 @@ pub fn link(raw: &str) -> Option<String> {
 /// Hands `prs` to one reviewer session with your `note`, and starts it. PRs
 /// already in one review find it. Returns the review and whether it is new.
 pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Review, bool)> {
-    Ok(host.core(ws)?.review(prs, note)?)
+    Ok(host.core(ws)?.review(prs, note, false)?)
 }
 
 /// Asks for `key`'s review again now: on new commits as a re-review, else
@@ -248,10 +294,29 @@ pub fn tell(host: &Host, ws: &str, id: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Takes the draft review `id`'s agent hands over for `pr`; returns the
-/// PR's key.
-pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<String> {
-    Ok(host.core(ws)?.draft_review(id, pr, text)?)
+/// Takes the draft review `id`'s agent hands over for `pr`. While the loop
+/// is on, an auto review posts it as S or A would, unless it is raised.
+/// Returns the PR's key and what became of the draft.
+pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<(String, Taken)> {
+    let w = host.core(ws)?;
+    let key = w.draft_review(id, pr, text)?;
+    let event = w.auto().and_then(|auto| {
+        let r = w.review_of(&key).filter(|r| r.auto)?;
+        r.pr(&key)?.auto_event(auto.approve)
+    });
+    let Some(event) = event else {
+        return Ok((key, Taken::Held));
+    };
+    publish(host, ws, &key, event, true).context(
+        "the draft is taken but did not post; it waits for the person, so do not hand it over again",
+    )?;
+    Ok((key, Taken::Posted(event)))
+}
+
+/// Stops review `id`'s session; asking it anything starts it again.
+pub fn stop(host: &Host, ws: &str, id: &str) -> Result<()> {
+    review::kill(host.core(ws)?.space(), id);
+    Ok(())
 }
 
 /// Review `id`'s session, started if it is down.
@@ -275,7 +340,14 @@ pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
 /// PR fails or a kept comment blocks, else a comment. Returns whether it
 /// requested changes.
 pub fn submit(host: &Host, ws: &str, key: &str) -> Result<bool> {
-    publish(host, ws, key, None)
+    let blocking = pr(host, ws, key)?.draft.is_some_and(|d| d.blocking());
+    let event = if blocking {
+        "REQUEST_CHANGES"
+    } else {
+        "COMMENT"
+    };
+    publish(host, ws, key, event, true)?;
+    Ok(blocking)
 }
 
 /// Submits every PR of review `id` with a draft you have not submitted, as
@@ -296,7 +368,7 @@ pub fn submit_all(host: &Host, ws: &str, id: &str) -> Result<Vec<(String, bool)>
 /// Approves with the kept comments; the summary is the draft's verdict, so
 /// it stays out.
 pub fn approve(host: &Host, ws: &str, key: &str) -> Result<()> {
-    publish(host, ws, key, Some("APPROVE")).map(|_| ())
+    publish(host, ws, key, "APPROVE", false)
 }
 
 /// Keeps or drops the draft's comment `ix`.
@@ -370,9 +442,9 @@ fn ask(host: &Host, ws: &str, p: &PrView, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// `event` is `APPROVE`, else the draft's own verdict with its summary.
-/// Returns whether it requested changes.
-fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool> {
+/// Posts `key`'s draft as `event` with the kept comments, and its summary as
+/// the body when `summary`.
+fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Result<()> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
@@ -385,11 +457,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
             &draft.head[..draft.head.len().min(7)]
         );
     }
-    let (event, body) = match event {
-        Some(e) => (e, ""),
-        None if draft.blocking() => ("REQUEST_CHANGES", draft.summary.as_str()),
-        None => ("COMMENT", draft.summary.as_str()),
-    };
+    let body = if summary { draft.summary.as_str() } else { "" };
     let lines: Vec<LineComment> = draft
         .kept()
         .map(|c| LineComment {
@@ -409,7 +477,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
         Ok(())
     })?;
     let _ = w.refresh_prs(true);
-    Ok(event == "REQUEST_CHANGES")
+    Ok(())
 }
 
 fn views(ws: &Workspace) -> Vec<ReviewView> {

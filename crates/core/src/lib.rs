@@ -16,6 +16,7 @@
 //! each one a splice, so an agent's paragraphs survive untouched.
 
 pub mod agent;
+pub mod auto;
 pub mod checkout;
 pub mod config;
 pub mod control;

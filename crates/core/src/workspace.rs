@@ -4,18 +4,20 @@
 //! read from the environment behind your back, and a test is a temp
 //! directory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use uplink_md::{Actor, Config, Doc, Mark};
 
 use crate::agent::{self, Agent};
+use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
 use crate::config::Github;
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
+use crate::http;
 use crate::note::{self, Note};
 use crate::queue::Queue;
 use crate::review;
@@ -80,6 +82,8 @@ pub struct Workspace {
     agent: Arc<dyn Agent>,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
+    /// The review loop, when it is on.
+    auto: Option<Auto>,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -99,6 +103,7 @@ impl Workspace {
             config: Config::default(),
             agent: agent::from_config("claude", None, &[]),
             github: Github::default(),
+            auto: None,
             space: Space::default(),
             clones: BTreeMap::new(),
         })
@@ -150,6 +155,15 @@ impl Workspace {
     pub fn with_github(mut self, github: Github) -> Self {
         self.github = github;
         self
+    }
+
+    pub fn with_auto(mut self, auto: Option<Auto>) -> Self {
+        self.auto = auto;
+        self
+    }
+
+    pub fn auto(&self) -> Option<&Auto> {
+        self.auto.as_ref()
     }
 
     pub fn with_space(mut self, space: Space) -> Self {
@@ -263,9 +277,10 @@ impl Workspace {
     // ----- reviews -----
 
     /// Hands `prs` — links, `owner/repo#n`, or `repo#n` under the org — to one
-    /// reviewer session with your `note`, and starts it. PRs that are all in
-    /// one review already find it. Returns the review and whether it is new.
-    pub fn review(&self, prs: &[String], note: &str) -> Result<(review::Review, bool)> {
+    /// reviewer session with your `note`, and starts it; `auto` when the
+    /// review loop picked them. PRs that are all in one review already find
+    /// it. Returns the review and whether it is new.
+    pub fn review(&self, prs: &[String], note: &str, auto: bool) -> Result<(review::Review, bool)> {
         let mut keys: Vec<github::Key> = Vec::new();
         for pr in prs {
             let key = self.review_key(pr)?;
@@ -303,12 +318,77 @@ impl Workspace {
                     ..review::PrReview::default()
                 })
                 .collect(),
-            auto: false,
+            auto,
         };
         review::write(&internal, &review)?;
         let _ = self.refresh_prs(true);
         review::start(&self.root, &self.space, &*self.agent, &review, None)?;
         Ok((review, true))
+    }
+
+    /// Picks up the open PRs the review loop's rules match, each as an auto
+    /// review, oldest-updated first, while fewer than `max_live` auto reviews
+    /// wait on a draft. Returns the PRs it picked up.
+    pub fn intake(&self) -> Result<Vec<github::Key>> {
+        let Some(auto) = &self.auto else {
+            return Ok(Vec::new());
+        };
+        let reviews = self.reviews();
+        let live = reviews
+            .iter()
+            .filter(|r| r.auto)
+            .flat_map(|r| &r.prs)
+            .filter(|p| p.draft.as_ref().is_none_or(|d| d.redraft.is_some()))
+            .count();
+        let room = auto.max_live.saturating_sub(live);
+        let org = self.github.org.as_deref();
+        let scopes = auto.scopes(org);
+        if room == 0 || scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let env = &self.space.env;
+        let viewer = http::viewer(env)?;
+        let reviewing: BTreeSet<&str> = reviews
+            .iter()
+            .flat_map(|r| r.prs.iter().map(|p| p.key.as_str()))
+            .collect();
+        let found: BTreeMap<github::Key, github::Found> = github::search(&scopes, &viewer, env)?
+            .into_iter()
+            .filter(|f| !f.bot && !reviewing.contains(f.key.as_str()))
+            .filter(|f| {
+                !f.mine
+                    .as_ref()
+                    .is_some_and(|m| m.state == "APPROVED" || m.commit == f.head)
+            })
+            .map(|f| (f.key.clone(), f))
+            .collect();
+        let want: Vec<github::Key> = found
+            .values()
+            .filter(|f| auto.rule_for(&f.key, &f.author, None, org).is_none())
+            .filter(|f| auto.wants_files(&f.key, &f.author, org))
+            .map(|f| f.key.clone())
+            .collect();
+        let files = if want.is_empty() {
+            BTreeMap::new()
+        } else {
+            github::files(&want, env)?
+        };
+        let mut picked: Vec<(github::Found, usize)> = found
+            .into_values()
+            .filter_map(|f| {
+                let files = files.get(&f.key).map(Vec::as_slice);
+                let rule = auto.rule_for(&f.key, &f.author, files, org)?;
+                Some((f, rule))
+            })
+            .collect();
+        picked.sort_by(|(a, _), (b, _)| a.updated.cmp(&b.updated));
+        let mut keys = Vec::new();
+        for (f, rule) in picked.into_iter().take(room) {
+            let note = format!("Picked up by the review loop: rule {rule} in [reviews.auto].");
+            self.review(std::slice::from_ref(&f.key), &note, true)?;
+            keys.push(f.key);
+        }
+        Ok(keys)
     }
 
     /// Every review.

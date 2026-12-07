@@ -572,19 +572,26 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             }
         }
         Some(ReviewCmd::Draft { id, pr }) => {
-            let key = api::draft(
+            let (key, taken) = api::draft(
                 host,
                 ws,
                 &id,
                 &pr,
                 &std::io::read_to_string(std::io::stdin())?,
             )?;
+            if let api::Taken::Posted(event) = taken {
+                println!("{}: posted, {}", api::short(&key), said(event));
+            }
             if host.config().plugins.get(uplink_slack::ID) == Some(&true) {
                 let sent = api::find(host, ws, &key)
-                    .and_then(|p| uplink_slack::notify(host, &slack_summary(&p), None));
+                    .and_then(|p| uplink_slack::notify(host, &slack_summary(&p, taken), None));
                 if let Err(e) = sent {
                     eprintln!("uplink: draft taken; the Slack summary failed: {e:#}");
                 }
+            }
+            // Last: this runs inside the session it stops.
+            if matches!(taken, api::Taken::Posted(_)) {
+                api::stop(host, ws, &id)?;
             }
         }
         Some(ReviewCmd::Attach { id }) => attach(api::attach(host, ws, &id)?)?,
@@ -685,7 +692,7 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
 
 /// The DM a draft sends: what the PR is, whether it can merge unread, and
 /// the key a reply in its thread is about.
-fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
+fn slack_summary(p: &uplink_reviews::api::PrView, taken: uplink_reviews::api::Taken) -> String {
     let Some(d) = &p.draft else {
         return String::new();
     };
@@ -711,11 +718,14 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
         .iter()
         .filter(|c| c.severity == "blocking")
         .count();
-    let verdict = if d.fails {
+    let mut verdict = if d.fails {
         "fails as it is".to_string()
     } else {
         format!("{blocking} blocking")
     };
+    if let uplink_reviews::api::Taken::Posted(event) = taken {
+        verdict = format!("posted, {} · {verdict}", said(event));
+    }
     let needs = p
         .raised
         .as_ref()
@@ -732,6 +742,15 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
         p.key,
         p.review
     )
+}
+
+/// What posting a review as `event` did.
+fn said(event: &str) -> &'static str {
+    match event {
+        "APPROVE" => "approved",
+        "REQUEST_CHANGES" => "changes requested",
+        _ => "commented",
+    }
 }
 
 /// `--drop 2,5` as the draft's indexes.

@@ -28,6 +28,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::agent::{self, Agent};
+use crate::auto::Auto;
 use crate::session::Space;
 use crate::{Result, Workspace};
 
@@ -62,6 +63,7 @@ pub struct Config {
     pub workspaces: BTreeMap<String, Entry>,
     pub agent: AgentConfig,
     pub github: Github,
+    pub reviews: Reviews,
     pub slack: Option<Slack>,
     pub paths: BTreeMap<String, String>,
     /// The heading vocabulary this workspace's files are read with.
@@ -111,6 +113,13 @@ pub struct Github {
     /// Whether review comments, failing checks and merges on a unit's PRs are
     /// handed to its agent. On unless set to false.
     pub feedback: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Reviews {
+    /// The review loop; off while absent.
+    pub auto: Option<Auto>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -196,6 +205,7 @@ impl Config {
             .with_config(self.md())
             .with_agent(self.agent.agent())
             .with_github(self.github.clone())
+            .with_auto(self.reviews.auto.clone())
             .with_space(self.space(root))
             .with_clones(
                 self.paths
