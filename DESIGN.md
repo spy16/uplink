@@ -48,7 +48,7 @@ Decisions below are taken, not proposed — veto anything you disagree with. `UN
 | Terminal | Uplink's own GPUI element over `alacritty_terminal`, running `tmux attach` | the centre of the app; a GPUI view like any other, so no overlay and no focus hand-off |
 | Agents | Claude Code's TUI in tmux, `uplink-core`'s `session.rs` and hooks | sessions outlive the app; `uplink attach` from any terminal is the same session; remote mode works |
 | State | files are truth; one `Workspace` actor per workspace owns writes | the core's rule |
-| GitHub | `gh` for auth, GraphQL through `gh api graphql` | agents post as that account; one credential per workspace |
+| GitHub | `gh` for the token, unless `GH_TOKEN` is set; GraphQL and REST over HTTPS | agents post as that account; one credential per workspace |
 | Process | one resident app, engine in-process behind an RPC-shaped boundary | a daemon is a later split, not a rewrite |
 | Platform | macOS, Apple silicon | the one machine this runs on |
 
