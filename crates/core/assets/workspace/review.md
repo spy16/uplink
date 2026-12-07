@@ -13,9 +13,9 @@ How the reviewer reviews, and what it holds every PR to. Edit any of it.
 
 ## Re-review
 
-"Re-review <pr>: new commits since <old> …". The person submitted your last draft; the author pushed and resolved every thread.
+"Re-review <pr>: …". The person submitted your last draft. Since then the author pushed new commits, or resolved threads without a push, and no thread is open.
 
-1. Read only what changed: `gh api repos/<o>/<r>/compare/<old>...<new>`, and the replies on the threads (`gh api graphql` on `pullRequest.reviewThreads { comments { body author { login } } }`).
+1. Read only what changed: `gh api repos/<o>/<r>/compare/<old>...<new>` when there are new commits, and the replies on the threads (`gh api graphql` on `pullRequest.reviewThreads { isResolved comments { body author { login } } }`). A thread resolved with no fix and no reason you accept is still open: say so again.
 2. For each earlier comment: is it fixed, or answered with a reason you accept? Read the new code for new findings. Read the full diff again only when the new commits change more than half of the PR's files.
 3. Hand over a new draft. Its `summary` starts with `Since <old, 7 chars>:`. Its comments are the new findings and the earlier ones still open. Keep `kinds` and `overview` unless the new commits change what the PR does.
 

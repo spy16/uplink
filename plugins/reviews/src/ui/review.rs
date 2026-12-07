@@ -993,7 +993,7 @@ impl ReviewScreen {
                 "That was the last round. Press R for one more.".into()
             }
             (None, Verdict::Submitted) => format!(
-                "Round {} starts when the author pushes and resolves every thread.",
+                "Round {} starts when the author pushes or resolves threads, and none is open.",
                 pr.round + 1
             ),
         };

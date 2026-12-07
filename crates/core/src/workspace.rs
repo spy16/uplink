@@ -349,14 +349,29 @@ impl Workspace {
 
     /// Applies your edit to `key`'s draft.
     pub fn edit_draft(&self, key: &str, edit: impl FnOnce(&mut review::Draft)) -> Result<()> {
+        self.edit_pr_review(key, |p| match p.draft.as_mut() {
+            Some(d) => {
+                edit(d);
+                Ok(())
+            }
+            None => Err(Error::NoDraft(key.to_string())),
+        })
+    }
+
+    /// Applies `edit` to `key` in its review, and writes it when `edit` is
+    /// fine with it.
+    pub fn edit_pr_review(
+        &self,
+        key: &str,
+        edit: impl FnOnce(&mut review::PrReview) -> Result<()>,
+    ) -> Result<()> {
         let mut r = self
             .review_of(key)
             .ok_or_else(|| Error::NoDraft(key.to_string()))?;
-        let draft = r
-            .pr_mut(key)
-            .and_then(|p| p.draft.as_mut())
-            .ok_or_else(|| Error::NoDraft(key.to_string()))?;
-        edit(draft);
+        edit(
+            r.pr_mut(key)
+                .ok_or_else(|| Error::NoDraft(key.to_string()))?,
+        )?;
         review::write(&self.root.join(INTERNAL), &r)
     }
 
@@ -406,8 +421,8 @@ impl Workspace {
                 };
                 if review::needs_round(p, Some(pr)) {
                     let since = pr.mine.as_ref().map_or("", |m| m.commit.as_str());
-                    asks.push(review::again(&p.key, since));
-                    p.asked = Some(pr.head.clone());
+                    asks.push(review::again(&p.key, since, &pr.head));
+                    p.asked = Some(review::state(pr));
                     p.round += 1;
                     if let Some(d) = &mut p.draft {
                         d.redraft = Some(time::to_rfc3339(time::now_ms()));
