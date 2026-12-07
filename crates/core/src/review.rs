@@ -96,6 +96,8 @@ pub struct Draft {
     /// When a draft to replace this one was asked for, RFC 3339; the agent
     /// never sets it.
     pub redraft: Option<String>,
+    /// When GitHub took it, RFC 3339; the agent never sets it.
+    pub submitted: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -317,6 +319,7 @@ pub fn parse(text: &str) -> Result<Draft> {
         c.dropped = false;
     }
     draft.redraft = None;
+    draft.submitted = None;
     draft.at = time::to_rfc3339(time::now_ms());
     Ok(draft)
 }
@@ -456,6 +459,8 @@ mod tests {
             !parse(&set).unwrap().comments[0].dropped,
             "the agent cannot drop"
         );
+        let set = ok.replace(r#""head":"abc""#, r#""head":"abc","submitted":"x""#);
+        assert!(parse(&set).unwrap().submitted.is_none(), "nor submit");
     }
 
     #[test]

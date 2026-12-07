@@ -65,7 +65,12 @@ impl ReviewView {
 impl PrView {
     pub fn section(&self) -> Section {
         match &self.draft {
-            Some(d) if self.mine.as_ref().is_some_and(|m| m.commit == d.head) => Section::Submitted,
+            Some(d)
+                if d.submitted.is_some()
+                    || self.mine.as_ref().is_some_and(|m| m.commit == d.head) =>
+            {
+                Section::Submitted
+            }
             Some(_) => Section::Draft,
             None => Section::Reviewing,
         }
@@ -341,6 +346,13 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
     let Some(draft) = &p.draft else {
         anyhow::bail!("{} has no draft yet", short(key));
     };
+    if draft.submitted.is_some() {
+        anyhow::bail!(
+            "{} was already submitted at {}",
+            short(key),
+            &draft.head[..draft.head.len().min(7)]
+        );
+    }
     let (event, body) = match event {
         Some(e) => (e, ""),
         None if draft.blocking() => ("REQUEST_CHANGES", draft.summary.as_str()),
@@ -355,8 +367,11 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
         })
         .collect();
     github::submit(key, &draft.head, event, body, &lines, &w.space().env)?;
-    w.edit_draft(key, |d| d.redraft = None)?;
-    w.refresh_prs(true)?;
+    w.edit_draft(key, |d| {
+        d.redraft = None;
+        d.submitted = Some(time::to_rfc3339(time::now_ms()));
+    })?;
+    let _ = w.refresh_prs(true);
     Ok(event == "REQUEST_CHANGES")
 }
 
