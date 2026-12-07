@@ -653,6 +653,9 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     } else {
         ""
     };
+    if let Some(why) = &p.raised {
+        out.push_str(&format!("needs you: {why}\n"));
+    }
     out.push_str(&format!(
         "{} · {}{stale}\nmerge: {} · {}\n\n{}\n\nSummary:\n{}\n",
         d.kinds.join(", "),
@@ -713,8 +716,12 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
     } else {
         format!("{blocking} blocking")
     };
+    let needs = p
+        .raised
+        .as_ref()
+        .map_or(String::new(), |why| format!("**needs you:** {why}\n"));
     format!(
-        "[{}]({}) · {} · {}{checks}\n{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
+        "[{}]({}) · {} · {}{checks}\n{needs}{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
         uplink_reviews::api::short(&p.key),
         p.url,
         d.kinds.join(", "),

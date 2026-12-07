@@ -44,6 +44,8 @@ const KINDS: &[&str] = &[
 ];
 const SEVERITIES: &[&str] = &["blocking", "nit"];
 const MERGES: &[&str] = &["blind", "skim", "careful"];
+/// Why an auto review's last round waits for you.
+const LAST_ROUND: &str = "the last round: re-reviews stop here";
 
 // ===== public types =====
 
@@ -60,6 +62,9 @@ pub struct Review {
     pub session: String,
     /// In the order you gave them.
     pub prs: Vec<PrReview>,
+    /// Picked up by the review loop: its drafts post on their own unless
+    /// they are raised to you.
+    pub auto: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -96,6 +101,8 @@ pub struct Draft {
     /// Why, in one line.
     pub merge_why: String,
     pub comments: Vec<Comment>,
+    /// What the person must decide, in one line, when the agent cannot.
+    pub ask: Option<String>,
     /// When a draft to replace this one was asked for, RFC 3339; the agent
     /// never sets it.
     pub redraft: Option<String>,
@@ -334,6 +341,10 @@ pub fn parse(text: &str) -> Result<Draft> {
     for c in &mut draft.comments {
         c.dropped = false;
     }
+    draft.ask = draft
+        .ask
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty());
     draft.redraft = None;
     draft.submitted = None;
     draft.at = time::to_rfc3339(time::now_ms());
@@ -347,6 +358,34 @@ impl Review {
 
     pub fn pr_mut(&mut self, key: &str) -> Option<&mut PrReview> {
         self.prs.iter_mut().find(|p| p.key == key)
+    }
+}
+
+impl PrReview {
+    /// Why its draft waits for you: the agent's ask, or an auto review's last
+    /// round.
+    pub fn raised(&self, auto: bool) -> Option<&str> {
+        match self.draft.as_ref()?.ask.as_deref() {
+            Some(ask) => Some(ask),
+            None if auto && self.round >= MAX_ROUNDS => Some(LAST_ROUND),
+            None => None,
+        }
+    }
+
+    /// What an auto review posts its draft as, or nothing when it is raised:
+    /// `APPROVE` only when `approve` and nothing blocks.
+    pub fn auto_event(&self, approve: bool) -> Option<&'static str> {
+        let draft = self.draft.as_ref()?;
+        if self.raised(true).is_some() {
+            return None;
+        }
+        Some(if draft.blocking() {
+            "REQUEST_CHANGES"
+        } else if approve {
+            "APPROVE"
+        } else {
+            "COMMENT"
+        })
     }
 }
 
@@ -504,6 +543,11 @@ mod tests {
         );
         let set = ok.replace(r#""head":"abc""#, r#""head":"abc","submitted":"x""#);
         assert!(parse(&set).unwrap().submitted.is_none(), "nor submit");
+        let blank = ok.replace(r#""head":"abc""#, r#""head":"abc","ask":"  ""#);
+        assert!(
+            parse(&blank).unwrap().ask.is_none(),
+            "a blank ask raises nothing"
+        );
     }
 
     #[test]
@@ -520,5 +564,33 @@ mod tests {
         assert!(!d.blocking());
         d.comments.push(comment(false));
         assert!(d.blocking());
+    }
+
+    #[test]
+    fn an_auto_review_posts_only_what_nothing_raises_and_approves_only_what_nothing_blocks() {
+        let comment = |severity: &str, dropped| Comment {
+            severity: severity.into(),
+            dropped,
+            ..Comment::default()
+        };
+        let mut p = drafted(1, Some("a"));
+        assert_eq!(p.auto_event(true), Some("APPROVE"));
+        assert_eq!(p.auto_event(false), Some("COMMENT"));
+        let d = p.draft.as_mut().unwrap();
+        d.comments = vec![comment("nit", false), comment("blocking", true)];
+        assert_eq!(p.auto_event(true), Some("APPROVE"), "a dropped block");
+        p.draft.as_mut().unwrap().comments[1].dropped = false;
+        assert_eq!(p.auto_event(true), Some("REQUEST_CHANGES"));
+        let mut fails = drafted(1, Some("a"));
+        fails.draft.as_mut().unwrap().fails = true;
+        assert_eq!(fails.auto_event(true), Some("REQUEST_CHANGES"));
+        let mut asks = drafted(1, Some("a"));
+        asks.draft.as_mut().unwrap().ask = Some("new wire format".into());
+        assert_eq!(asks.auto_event(true), None);
+        assert_eq!(asks.raised(false), Some("new wire format"));
+        let last = drafted(MAX_ROUNDS, Some("a"));
+        assert_eq!(last.auto_event(true), None, "the last round");
+        assert_eq!(last.raised(false), None, "yours to submit anyway");
+        assert_eq!(drafted(1, None).auto_event(true), None, "no draft");
     }
 }

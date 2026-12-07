@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Review};
 use uplink_api::core::{Workspace, spawn, time};
-use uplink_api::{Attach, Focus, Host, Kind, Lane, Plugin, Row, Target};
+use uplink_api::{Attach, Focus, Host, Kind, Lane, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
@@ -28,6 +28,8 @@ pub struct ReviewView {
     pub note: String,
     /// Its session is up.
     pub live: bool,
+    /// Picked up by the review loop.
+    pub auto: bool,
     pub prs: Vec<PrView>,
 }
 
@@ -49,6 +51,8 @@ pub struct PrView {
     pub draft: Option<Draft>,
     /// Your latest submitted review, as GitHub reports it.
     pub mine: Option<Mine>,
+    /// Why its draft waits for you: see [`review::PrReview::raised`].
+    pub raised: Option<String>,
 }
 
 impl ReviewView {
@@ -103,7 +107,8 @@ impl Plugin for Reviews {
         ws.review_rounds()
     }
 
-    /// One row for every review, so they do not crowd the board.
+    /// One row for every review, so they do not crowd the board, and one
+    /// for each draft raised to you.
     fn rows(&self, ws: &Workspace) -> Vec<Row> {
         let reviews = views(ws);
         if reviews.is_empty() {
@@ -123,7 +128,32 @@ impl Plugin for Reviews {
         } else {
             Lane::Owed
         };
-        vec![Row {
+        let raised = prs
+            .iter()
+            .filter(|p| p.section() == Section::Draft && p.redraft().is_none());
+        let raised = raised.filter_map(|p| {
+            Some(Row {
+                id: format!("{ID}:{}", p.key),
+                lane: Lane::YourTurn,
+                title: format!("{} · {}", short(&p.key), p.title),
+                context: format!("needs you: {}", p.raised.as_deref()?),
+                detail: None,
+                who: "you".into(),
+                progress: None,
+                since: p.draft.as_ref().and_then(|d| time::from_rfc3339(&d.at)),
+                asking: false,
+                fresh: false,
+                mark: Some(Mark::Urgent),
+                focus: Some(Focus::Now),
+                live: false,
+                kind: Kind::Pr,
+                target: Target::Plugin {
+                    plugin: ID,
+                    key: format!("review/{}/{}", p.review, p.key),
+                },
+            })
+        });
+        let mut rows = vec![Row {
             id: format!("{ID}:summary"),
             lane,
             title: format!("{} {}", reviews.len(), plural(reviews.len())),
@@ -145,7 +175,9 @@ impl Plugin for Reviews {
                 plugin: ID,
                 key: "list".into(),
             },
-        }]
+        }];
+        rows.extend(raised);
+        rows
     }
 
     fn watches(&self) -> &[&'static str] {
@@ -387,12 +419,14 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
         .into_iter()
         .map(|r| ReviewView {
             live: review::live(space, &r.id),
+            auto: r.auto,
             prs: r
                 .prs
                 .into_iter()
                 .map(|p| {
                     let pr = cache.prs.get(&p.key);
                     PrView {
+                        raised: p.raised(r.auto).map(str::to_string),
                         review: r.id.clone(),
                         title: pr.map_or_else(|| p.key.clone(), |p| p.title.clone()),
                         author: pr.map(|p| p.author.clone()).unwrap_or_default(),

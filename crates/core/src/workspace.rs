@@ -303,6 +303,7 @@ impl Workspace {
                     ..review::PrReview::default()
                 })
                 .collect(),
+            auto: false,
         };
         review::write(&internal, &review)?;
         let _ = self.refresh_prs(true);
