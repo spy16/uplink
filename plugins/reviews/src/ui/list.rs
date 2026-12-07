@@ -285,7 +285,7 @@ fn facts(p: &PrView) -> String {
             p.unresolved,
             if p.unresolved == 1 { "" } else { "s" }
         ),
-        (Section::Submitted, _) => "waiting for new commits".into(),
+        (Section::Submitted, _) => "waiting on the author".into(),
         (Section::Draft, None) => String::new(),
     });
     parts.retain(|s| !s.is_empty());

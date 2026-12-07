@@ -86,6 +86,8 @@ pub struct Pr {
     /// Review threads not yet resolved.
     #[serde(default)]
     pub unresolved: u32,
+    #[serde(default)]
+    pub resolved: u32,
     /// Your latest submitted review.
     #[serde(default)]
     pub mine: Option<Mine>,
@@ -442,12 +444,8 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
         failed_head: old.and_then(|o| o.failed_head.clone()),
         additions: node["additions"].as_u64().unwrap_or_default() as u32,
         deletions: node["deletions"].as_u64().unwrap_or_default() as u32,
-        unresolved: node["reviewThreads"]["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|t| t["isResolved"].as_bool() == Some(false))
-            .count() as u32,
+        unresolved: threads(node, false),
+        resolved: threads(node, true),
         mine: node["mine"]["nodes"][0]["state"]
             .as_str()
             .map(|state| Mine {
@@ -520,6 +518,15 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
         }
     }
     (pr, events)
+}
+
+fn threads(node: &Value, resolved: bool) -> u32 {
+    node["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["isResolved"].as_bool() == Some(resolved))
+        .count() as u32
 }
 
 fn str_of(v: &Value) -> String {

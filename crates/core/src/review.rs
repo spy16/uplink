@@ -69,8 +69,11 @@ pub struct PrReview {
     /// 1 for the first review, one more per re-review.
     pub round: u32,
     pub draft: Option<Draft>,
-    /// The head a re-review was asked at, so it is asked once.
+    /// The head and resolved threads a re-review was asked at, so it is asked
+    /// once per state.
     pub asked: Option<String>,
+    /// Threads resolved when you last submitted.
+    pub resolved: Option<u32>,
 }
 
 /// The agent's draft, pinned to the head it read.
@@ -193,27 +196,40 @@ pub fn live(space: &Space, id: &str) -> bool {
     session::alive_at(&session(space, id))
 }
 
-/// Whether a re-review is due: once the author has pushed past your last
-/// review and resolved every thread. Never after you approved, never past
-/// [`MAX_ROUNDS`], never twice at one head.
+/// Whether a re-review is due: once no thread is open and, since your last
+/// review, the author pushed or resolved more threads. Never after you
+/// approved, never past [`MAX_ROUNDS`], never twice in one state.
 pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>) -> bool {
     let Some(draft) = &pr_review.draft else {
         return false;
     };
     let Some(pr) = pr else { return false };
     let Some(mine) = &pr.mine else { return false };
+    let pushed = mine.commit != pr.head && draft.head != pr.head;
+    let resolved = pr_review.resolved.is_some_and(|n| pr.resolved > n);
     mine.state != "APPROVED"
         && !pr.head.is_empty()
-        && mine.commit != pr.head
-        && draft.head != pr.head
-        && pr_review.asked.as_deref() != Some(pr.head.as_str())
+        && (pushed || resolved)
+        && pr_review.asked.as_deref() != Some(state(pr).as_str())
         && pr.unresolved == 0
         && pr_review.round < MAX_ROUNDS
 }
 
-/// What a re-review of `key` is asked with.
-pub fn again(key: &str, since: &str) -> String {
-    format!("Re-review {key}: new commits since {since}, and every thread is resolved.")
+/// What a round asked of `pr` is recorded as in [`PrReview::asked`].
+pub fn state(pr: &Pr) -> String {
+    format!("{}:{}", pr.head, pr.resolved)
+}
+
+/// What a re-review of `key` is asked with: the author pushed past `since`
+/// to `head`, or resolved threads at it.
+pub fn again(key: &str, since: &str, head: &str) -> String {
+    if since == head {
+        format!(
+            "Re-review {key}: no new commits since {since}, but the author resolved threads, and none is open."
+        )
+    } else {
+        format!("Re-review {key}: new commits since {since}, and no thread is open.")
+    }
 }
 
 /// Starts the review's session if it is down, resuming its conversation.
@@ -385,6 +401,7 @@ mod tests {
             additions: 0,
             deletions: 0,
             unresolved,
+            resolved: 0,
             mine: mine.map(|(state, commit)| Mine {
                 state: state.into(),
                 commit: commit.into(),
@@ -401,6 +418,7 @@ mod tests {
                 ..Draft::default()
             }),
             asked: None,
+            resolved: Some(0),
         }
     }
 
@@ -429,6 +447,31 @@ mod tests {
     }
 
     #[test]
+    fn resolving_threads_asks_a_round_without_a_push() {
+        let mut resolved = pr("a", Some(("CHANGES_REQUESTED", "a")), 0);
+        resolved.resolved = 2;
+        let r = drafted(1, Some("a"));
+        assert!(needs_round(&r, Some(&resolved)));
+        let mut one_open = resolved.clone();
+        one_open.unresolved = 1;
+        assert!(!needs_round(&r, Some(&one_open)), "a thread is still open");
+        let mut same = drafted(1, Some("a"));
+        same.resolved = Some(2);
+        assert!(!needs_round(&same, Some(&resolved)), "none resolved since");
+        let mut before = drafted(1, Some("a"));
+        before.resolved = None;
+        assert!(
+            !needs_round(&before, Some(&resolved)),
+            "a submit that kept no count"
+        );
+        let mut asked = drafted(1, Some("a"));
+        asked.asked = Some(state(&resolved));
+        assert!(!needs_round(&asked, Some(&resolved)), "asked in this state");
+        resolved.resolved = 3;
+        assert!(needs_round(&asked, Some(&resolved)), "a new state");
+    }
+
+    #[test]
     fn a_re_review_stops_at_the_cap_at_a_drafted_head_and_once_asked() {
         let pushed = pr("b", Some(("COMMENTED", "a")), 0);
         assert!(!needs_round(&drafted(MAX_ROUNDS, Some("a")), Some(&pushed)));
@@ -437,7 +480,7 @@ mod tests {
             "already drafted at this head"
         );
         let mut asked = drafted(1, Some("a"));
-        asked.asked = Some("b".into());
+        asked.asked = Some(state(&pushed));
         assert!(!needs_round(&asked, Some(&pushed)));
     }
 

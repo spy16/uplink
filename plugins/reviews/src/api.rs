@@ -198,7 +198,7 @@ pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Revi
 pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
     let p = pr(host, ws, key)?;
     let text = match &p.draft {
-        Some(d) if p.stale() => review::again(key, &d.head),
+        Some(d) if p.stale() => review::again(key, &d.head, &p.head),
         _ => format!("Review {key} again from the start, and hand over a new draft."),
     };
     ask(host, ws, &p, &text)
@@ -367,9 +367,14 @@ fn publish(host: &Host, ws: &str, key: &str, event: Option<&str>) -> Result<bool
         })
         .collect();
     github::submit(key, &draft.head, event, body, &lines, &w.space().env)?;
-    w.edit_draft(key, |d| {
-        d.redraft = None;
-        d.submitted = Some(time::to_rfc3339(time::now_ms()));
+    let resolved = w.prs().prs.get(key).map(|pr| pr.resolved);
+    w.edit_pr_review(key, |p| {
+        p.resolved = resolved;
+        if let Some(d) = &mut p.draft {
+            d.redraft = None;
+            d.submitted = Some(time::to_rfc3339(time::now_ms()));
+        }
+        Ok(())
     })?;
     let _ = w.refresh_prs(true);
     Ok(event == "REQUEST_CHANGES")
