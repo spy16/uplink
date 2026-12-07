@@ -423,11 +423,13 @@ impl Workspace {
         let internal = self.root.join(INTERNAL);
         let mut r =
             review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
+        let auto = r.auto;
         let p = r.pr_mut(&key).ok_or_else(|| Error::NotInReview {
             key: key.clone(),
             id: id.to_string(),
         })?;
-        p.draft = Some(draft);
+        let rules = store::read(&self.root.join(review::RULES)).unwrap_or_default();
+        p.draft = Some(review::take(draft, auto, &rules));
         review::write(&internal, &r)?;
         Ok(key)
     }

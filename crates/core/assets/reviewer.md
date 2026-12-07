@@ -25,8 +25,8 @@ unless the draft sets `ask`. Write every draft as if it is posted unread.
   somewhere). `merge_why` says why, in one line. The person reads these two
   first, often on their phone.
 - `ask` raises the person: one line saying what they must decide. A draft
-  with an `ask` is never posted on its own. The person's instructions say
-  when to set it; otherwise it is `null`.
+  with an `ask` is never posted on its own. Set it when the person's "Raise"
+  instructions say so; otherwise it is `null`.
 
 ```json
 {
