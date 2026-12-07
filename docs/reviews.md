@@ -50,11 +50,8 @@ uplink review draft <id> <owner/repo#n> < draft.json
 `merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
 or a comment without a path, line, body and severity, and says why.
 
-A draft's `ask` raises you: one line saying what you must decide. The fixed
-contract tells the agent to set it when the call is ambiguous, when the
-change is architectural or sets long-term direction, when an API or wire
-contract changes (protobuf, REST or GraphQL, events, a DB schema, config keys
-others read), or when the PR touches "Always mine" in `review.md`. A raised
+A draft's `ask` raises you: one line saying what you must decide. When the
+agent sets it is `review.md`'s "Raise" section. A raised
 draft is never posted on its own. It is a row of its own in Your turn, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
@@ -138,7 +135,7 @@ else `gh auth token`.
   goes, and its session stops.
 - **`review::needs_round`:** a re-review is asked when you have a review on
   GitHub that is not an approval, no thread is unresolved, the round is
-  below 4 (the first review and 3 re-reviews), and since your submit either
+  below `[reviews] max_rounds` (default 4: the first review and 3 re-reviews), and since your submit either
   the head moved past your review and the draft, or more threads were
   resolved with no push. It is asked once per head and resolved count. The
   ask is typed into the session, which starts if it is down.
@@ -153,6 +150,8 @@ Off until the workspace's `.uplink/config.toml` has the section:
 [reviews.auto]
 approve = true     # may approve a clean PR on its own; false = approvals wait for A
 max_live = 3       # auto reviews waiting on a first draft or a redraft at once (default 3)
+search_secs = 300  # the least time between two searches (default 300)
+bots = false       # pick up PRs bots open (default false)
 [[reviews.auto.rule]]
 repos = ["feed", "web", "api"]
 [[reviews.auto.rule]]
@@ -165,10 +164,10 @@ A rule matches a PR when every field it sets matches. A bare repo is under
 `[github] org`; `owner/repo` also works. A rule with no `repos` covers the
 org's repos only.
 
-**Intake**, from the reviews plugin's tick, at most every 5 minutes, while
+**Intake**, from the reviews plugin's tick, at most every `search_secs`, while
 the app is open: a GitHub search for open PRs that are not drafts and not
 yours, a repo at a time (an author at a time in the org for a rule with no
-repos). It skips bots, PRs already in a review, and PRs where your latest
+repos). It skips bots unless `bots = true`, PRs already in a review, and PRs where your latest
 review is at the head or is an approval. For a rule with `paths` it reads
 the candidates' files. Each PR it takes becomes its own review, marked auto,
 with a note naming the rule; oldest-updated first, while fewer than
@@ -179,8 +178,8 @@ searches again.
 the S and A keys would: `APPROVE` with the summary and kept comments when
 `approve = true`, nothing fails and no comment blocks; else
 `REQUEST_CHANGES` when the PR fails or a comment blocks, else `COMMENT`. It
-never posts a raised draft, nor one at round 4: that one is raised as the
-last round. A posted review stops its session; a re-review or anything you
+never posts a raised draft, nor one at `max_rounds`: that one is raised as
+the last round. A posted review stops its session; a re-review or anything you
 type starts it again, resuming the conversation. Re-reviews of auto reviews
 post by the same rules. A post that fails leaves the draft for you.
 

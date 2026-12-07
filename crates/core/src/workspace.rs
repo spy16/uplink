@@ -13,7 +13,7 @@ use uplink_md::{Actor, Config, Doc, Mark};
 use crate::agent::{self, Agent};
 use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
-use crate::config::Github;
+use crate::config::{Github, Reviews};
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
@@ -82,8 +82,8 @@ pub struct Workspace {
     agent: Arc<dyn Agent>,
     /// Where bare `repo#n` refs live, and how often to ask GitHub about them.
     github: Github,
-    /// The review loop, when it is on.
-    auto: Option<Auto>,
+    /// `[reviews]`: the round limit and the review loop.
+    reviews: Reviews,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -103,7 +103,7 @@ impl Workspace {
             config: Config::default(),
             agent: agent::from_config("claude", None, &[]),
             github: Github::default(),
-            auto: None,
+            reviews: Reviews::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
         })
@@ -157,13 +157,17 @@ impl Workspace {
         self
     }
 
-    pub fn with_auto(mut self, auto: Option<Auto>) -> Self {
-        self.auto = auto;
+    pub fn with_reviews(mut self, reviews: Reviews) -> Self {
+        self.reviews = reviews;
         self
     }
 
     pub fn auto(&self) -> Option<&Auto> {
-        self.auto.as_ref()
+        self.reviews.auto.as_ref()
+    }
+
+    pub fn max_rounds(&self) -> u32 {
+        self.reviews.max_rounds
     }
 
     pub fn with_space(mut self, space: Space) -> Self {
@@ -330,7 +334,7 @@ impl Workspace {
     /// review, oldest-updated first, while fewer than `max_live` auto reviews
     /// wait on a draft. Returns the PRs it picked up.
     pub fn intake(&self) -> Result<Vec<github::Key>> {
-        let Some(auto) = &self.auto else {
+        let Some(auto) = &self.reviews.auto else {
             return Ok(Vec::new());
         };
         let reviews = self.reviews();
@@ -354,7 +358,7 @@ impl Workspace {
             .collect();
         let found: BTreeMap<github::Key, github::Found> = github::search(&scopes, &viewer, env)?
             .into_iter()
-            .filter(|f| !f.bot && !reviewing.contains(f.key.as_str()))
+            .filter(|f| (auto.bots || !f.bot) && !reviewing.contains(f.key.as_str()))
             .filter(|f| {
                 !f.mine
                     .as_ref()
@@ -500,7 +504,7 @@ impl Workspace {
                 let Some(pr) = cache.prs.get(&p.key) else {
                     continue;
                 };
-                if review::needs_round(p, Some(pr)) {
+                if review::needs_round(p, Some(pr), self.reviews.max_rounds) {
                     let since = pr.mine.as_ref().map_or("", |m| m.commit.as_str());
                     asks.push(review::again(&p.key, since, &pr.head));
                     p.asked = Some(review::state(pr));

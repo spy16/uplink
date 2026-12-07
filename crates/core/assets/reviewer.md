@@ -25,15 +25,8 @@ unless the draft sets `ask`. Write every draft as if it is posted unread.
   somewhere). `merge_why` says why, in one line. The person reads these two
   first, often on their phone.
 - `ask` raises the person: one line saying what they must decide. A draft
-  with an `ask` is never posted on its own. Set it when:
-  - the right call is ambiguous;
-  - the change is architectural, or sets direction the systems will live with;
-  - an API or wire contract changes: protobuf, REST or GraphQL, events, a DB
-    schema, config keys that others read;
-  - the PR touches anything the person's instructions list under "Always
-    mine".
-
-  Otherwise it is `null`.
+  with an `ask` is never posted on its own. The person's instructions say
+  when to set it; otherwise it is `null`.
 
 ```json
 {

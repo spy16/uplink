@@ -12,7 +12,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
 use uplink_api::Host;
-use uplink_api::core::review::{Comment, MAX_ROUNDS};
+use uplink_api::core::review::Comment;
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::terminal::Terminal;
@@ -992,7 +992,7 @@ impl ReviewScreen {
                 "The PR fails as it is.".into()
             }
             (None, Verdict::Blocking) => "A comment blocks.".into(),
-            (None, Verdict::Submitted) if pr.round >= MAX_ROUNDS => {
+            (None, Verdict::Submitted) if pr.round >= pr.max_rounds => {
                 "That was the last round. Press R for one more.".into()
             }
             (None, Verdict::Submitted) => format!(
@@ -1009,7 +1009,7 @@ impl ReviewScreen {
             )
         });
         let stats = [
-            ("Round", format!("{} of {MAX_ROUNDS}", pr.round)),
+            ("Round", format!("{} of {}", pr.round, pr.max_rounds)),
             ("Open threads", pr.unresolved.to_string()),
             ("Drafted", drafted.unwrap_or("not yet".into())),
         ];
