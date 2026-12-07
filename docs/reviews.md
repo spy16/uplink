@@ -5,7 +5,9 @@ often one feature split into several, are one review: one Claude session,
 which reads them all and drafts a review of each: the review body, line
 comments, and a summary of what the PR changes, with type badges (feature,
 fix, performance…). You read the drafts in the app, keep, drop or edit
-comments, talk to the session, and submit. The agent never writes to GitHub.
+comments, talk to the session, and submit. The agent never writes to
+GitHub; the app posts. The review loop can also pick up PRs by rule and post
+its drafts on its own, unless a draft raises you.
 
 ## Handing over PRs
 
@@ -15,6 +17,7 @@ comments, talk to the session, and submit. The agent never writes to GitHub.
 | ⌘K | paste one PR link or several → *Review N PRs together* |
 | CLI, control | `uplink review <pr>… [-m <note>]` |
 | Slack | DM the bot "review api#1253"; control runs the line above |
+| The review loop | picks up PRs by rule: [The review loop](#the-review-loop) |
 
 The session starts at once. PRs that are all in one review find it; a PR
 already in another review is refused.
@@ -23,16 +26,17 @@ already in another review is refused.
 
 | Fact | Lives in |
 | --- | --- |
-| A review: its id, your note, its PRs, each one's round and draft, which comments you dropped, and when a new draft was asked for | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
+| A review: its id, your note, whether the loop picked it up, its PRs, each one's round and draft, which comments you dropped, when a new draft was asked for, when the draft was submitted and how many threads were resolved then | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
 | Its conversation | the agent's own transcript, resumed when the session restarts |
-| Title, author, head, checks, open threads, size | the PR cache, `.uplink/prs.state.json` |
+| Title, author, head, checks, open and resolved threads, size | the PR cache, `.uplink/prs.state.json` |
 | What you submitted | GitHub: the cache's `mine`, your latest review's state and commit |
 
 ## The session
 
 A tmux session, `uplink~<workspace>~review~<id>`, in the workspace root,
 with no unit behind it, like control's. Its instructions are the app's fixed
-contract (publish nothing; drafts GitHub accepts; how to hand one over)
+contract (publish nothing; drafts GitHub accepts; how to hand one over;
+when to raise you)
 followed by `review.md`, which holds everything else and is yours to edit.
 It opens with the PRs and your note.
 
@@ -46,8 +50,20 @@ uplink review draft <id> <owner/repo#n> < draft.json
 `merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
 or a comment without a path, line, body and severity, and says why.
 
+A draft's `ask` raises you: one line saying what you must decide. The fixed
+contract tells the agent to set it when the call is ambiguous, when the
+change is architectural or sets long-term direction, when an API or wire
+contract changes (protobuf, REST or GraphQL, events, a DB schema, config keys
+others read), or when the PR touches "Always mine" in `review.md`. A raised
+draft is never posted on its own. It is a row of its own in Your turn, in
+Now, reading `needs you: <ask>`, and the review page says the same over the
+buttons.
+
 With `[plugins] slack = true`, each draft also DMs you a summary. The last
 line names the PR, so control knows what a reply in that thread is about:
+
+A raised draft adds `needs you: <ask>` under the first line; a draft the
+loop posted says how on the verdict line.
 
 ```
 api#1253 · fix, config · +120 −30 · checks passing
@@ -82,7 +98,11 @@ a new draft replaces it.
 
 S, ⇧S and A show a spinner on their button, on the PR's row and in the
 toolbar until GitHub answers; the other buttons wait. A failure stays over
-the buttons until the next action. M, R and a re-review mark the draft
+the buttons until the next action. A submit whose answer is lost (a timeout,
+a 5xx) is looked for on the PR before it is sent again, and sent again only
+when it is not there. The draft records when it was submitted, and is not
+posted twice: only an approval may follow a review GitHub shows as not one.
+A new draft clears the record. M, R and a re-review mark the draft
 (`redraft`, the time it was asked): the PR reads **Redrafting** until the
 session hands over a new draft or you submit the old one. The app cannot see
 the session think; a redraft that never lands stays, with how long ago it
@@ -109,14 +129,58 @@ Each tick (30 s), `Workspace::review_rounds` reads what the GitHub loop last
 fetched. That loop is one thread for every workspace: it polls at most every
 `[github] poll_secs` (15 s), widened so polls spend at most a fifth of the
 account's hourly GraphQL points, waits for the reset under a fifth left, and
-backs off while GitHub fails.
+backs off while GitHub fails. It asks over HTTPS, 15 PRs a call, retrying a
+timeout or a 502–504 twice; a call that still fails keeps its PRs as they
+were. The token is the `GH_TOKEN` or `GITHUB_TOKEN` that `gh` would see,
+else `gh auth token`.
 
 - **Merged or closed:** the PR leaves its review. A review with no PR left
   goes, and its session stops.
 - **`review::needs_round`:** a re-review is asked when you have a review on
-  GitHub that is not an approval, the head has moved past it and past the
-  draft, no thread is unresolved, it was not asked at this head before, and
-  the round is below 4 (the first review and 3 re-reviews). The ask is typed
-  into the session, which starts if it is down.
+  GitHub that is not an approval, no thread is unresolved, the round is
+  below 4 (the first review and 3 re-reviews), and since your submit either
+  the head moved past your review and the draft, or more threads were
+  resolved with no push. It is asked once per head and resolved count. The
+  ask is typed into the session, which starts if it is down.
 
 Nothing is asked while the app is closed.
+
+## The review loop
+
+Off until the workspace's `.uplink/config.toml` has the section:
+
+```toml
+[reviews.auto]
+approve = true     # may approve a clean PR on its own; false = approvals wait for A
+max_live = 3       # auto reviews waiting on a first draft or a redraft at once (default 3)
+[[reviews.auto.rule]]
+repos = ["feed", "web", "api"]
+[[reviews.auto.rule]]
+repos = ["feed", "web", "protobuf"]
+authors = ["alex", "bob"]
+paths = ["proto/**", "migrations/*.sql"]   # globs over the PR's changed files
+```
+
+A rule matches a PR when every field it sets matches. A bare repo is under
+`[github] org`; `owner/repo` also works. A rule with no `repos` covers the
+org's repos only.
+
+**Intake**, from the reviews plugin's tick, at most every 5 minutes, while
+the app is open: a GitHub search for open PRs that are not drafts and not
+yours, a repo at a time (an author at a time in the org for a rule with no
+repos). It skips bots, PRs already in a review, and PRs where your latest
+review is at the head or is an approval. For a rule with `paths` it reads
+the candidates' files. Each PR it takes becomes its own review, marked auto,
+with a note naming the rule; oldest-updated first, while fewer than
+`max_live` auto reviews wait on a draft. Nothing queues: the next pass
+searches again.
+
+**Posting.** When an auto review's draft is handed over, the app posts it as
+the S and A keys would: `APPROVE` with the summary and kept comments when
+`approve = true`, nothing fails and no comment blocks; else
+`REQUEST_CHANGES` when the PR fails or a comment blocks, else `COMMENT`. It
+never posts a raised draft, nor one at round 4: that one is raised as the
+last round. A posted review stops its session; a re-review or anything you
+type starts it again, resuming the conversation. Re-reviews of auto reviews
+post by the same rules. A post that fails leaves the draft for you.
+
