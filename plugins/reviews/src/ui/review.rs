@@ -984,6 +984,9 @@ impl ReviewScreen {
                 "A new draft was {}. This one stays until it lands. The session is on the Session tab.",
                 asked(pr)
             ),
+            (None, Verdict::Clean | Verdict::Blocking) if pr.raised.is_some() => {
+                format!("Needs you: {}", pr.raised.as_deref().unwrap_or_default())
+            }
             (None, Verdict::Clean) => "Nothing blocks.".into(),
             (None, Verdict::Blocking) if draft.is_some_and(|d| d.fails) => {
                 "The PR fails as it is.".into()
