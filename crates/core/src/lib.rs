@@ -1,8 +1,8 @@
 //! uplink — the domain and the store.
 //!
 //! Two spaces live in a workspace: **units**, which are committed work, and
-//! **notes**, which are thinking. Nothing here knows about a terminal, a
-//! webview or a network.
+//! **notes**, which are thinking. Nothing here knows about a terminal or a
+//! webview.
 //!
 //! ```text
 //! <root>/
@@ -21,6 +21,7 @@ pub mod config;
 pub mod control;
 pub mod feedback;
 pub mod github;
+pub mod http;
 pub mod keymap;
 pub mod note;
 pub mod queue;
@@ -93,6 +94,9 @@ pub enum Error {
 
     #[error("cannot read {what} from {value:?}")]
     Invalid { what: String, value: String },
+
+    #[error("GitHub: {0}")]
+    Github(String),
 
     #[error("{0} has no live session")]
     NoSession(String),
