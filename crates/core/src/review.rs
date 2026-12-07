@@ -26,8 +26,6 @@ pub const RULES: &str = "review.md";
 const RULES_BODY: &str = include_str!("../assets/workspace/review.md");
 /// Under the workspace's `.uplink/`.
 pub const DIR: &str = "reviews";
-/// The first review and at most 3 re-reviews.
-pub const MAX_ROUNDS: u32 = 4;
 /// What holds whatever `review.md` says: the agent publishes nothing, and its
 /// drafts are ones GitHub accepts.
 const CONTRACT: &str = include_str!("../assets/reviewer.md");
@@ -205,8 +203,8 @@ pub fn live(space: &Space, id: &str) -> bool {
 
 /// Whether a re-review is due: once no thread is open and, since your last
 /// review, the author pushed or resolved more threads. Never after you
-/// approved, never past [`MAX_ROUNDS`], never twice in one state.
-pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>) -> bool {
+/// approved, never past `max_rounds`, never twice in one state.
+pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>, max_rounds: u32) -> bool {
     let Some(draft) = &pr_review.draft else {
         return false;
     };
@@ -219,7 +217,7 @@ pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>) -> bool {
         && (pushed || resolved)
         && pr_review.asked.as_deref() != Some(state(pr).as_str())
         && pr.unresolved == 0
-        && pr_review.round < MAX_ROUNDS
+        && pr_review.round < max_rounds
 }
 
 /// What a round asked of `pr` is recorded as in [`PrReview::asked`].
@@ -364,19 +362,19 @@ impl Review {
 impl PrReview {
     /// Why its draft waits for you: the agent's ask, or an auto review's last
     /// round.
-    pub fn raised(&self, auto: bool) -> Option<&str> {
+    pub fn raised(&self, auto: bool, max_rounds: u32) -> Option<&str> {
         match self.draft.as_ref()?.ask.as_deref() {
             Some(ask) => Some(ask),
-            None if auto && self.round >= MAX_ROUNDS => Some(LAST_ROUND),
+            None if auto && self.round >= max_rounds => Some(LAST_ROUND),
             None => None,
         }
     }
 
     /// What an auto review posts its draft as, or nothing when it is raised:
     /// `APPROVE` only when `approve` and nothing blocks.
-    pub fn auto_event(&self, approve: bool) -> Option<&'static str> {
+    pub fn auto_event(&self, approve: bool, max_rounds: u32) -> Option<&'static str> {
         let draft = self.draft.as_ref()?;
-        if self.raised(true).is_some() {
+        if self.raised(true, max_rounds).is_some() {
             return None;
         }
         Some(if draft.blocking() {
@@ -424,6 +422,8 @@ fn opening(review: &Review) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAX_ROUNDS: u32 = 4;
     use crate::github::Mine;
 
     fn pr(head: &str, mine: Option<(&str, &str)>, unresolved: u32) -> Pr {
@@ -464,23 +464,30 @@ mod tests {
     #[test]
     fn a_re_review_waits_for_a_draft_your_review_a_push_and_resolved_threads() {
         let pushed = pr("b", Some(("COMMENTED", "a")), 0);
-        assert!(!needs_round(&drafted(1, None), Some(&pushed)), "no draft");
-        let r = drafted(1, Some("a"));
-        assert!(!needs_round(&r, Some(&pr("a", None, 0))), "not submitted");
         assert!(
-            !needs_round(&r, Some(&pr("a", Some(("COMMENTED", "a")), 0))),
+            !needs_round(&drafted(1, None), Some(&pushed), MAX_ROUNDS),
+            "no draft"
+        );
+        let r = drafted(1, Some("a"));
+        assert!(
+            !needs_round(&r, Some(&pr("a", None, 0)), MAX_ROUNDS),
+            "not submitted"
+        );
+        assert!(
+            !needs_round(&r, Some(&pr("a", Some(("COMMENTED", "a")), 0)), MAX_ROUNDS),
             "no push"
         );
         assert!(
-            !needs_round(&r, Some(&pr("b", Some(("COMMENTED", "a")), 1))),
+            !needs_round(&r, Some(&pr("b", Some(("COMMENTED", "a")), 1)), MAX_ROUNDS),
             "a thread is open"
         );
         assert!(needs_round(
             &r,
-            Some(&pr("b", Some(("CHANGES_REQUESTED", "a")), 0))
+            Some(&pr("b", Some(("CHANGES_REQUESTED", "a")), 0)),
+            MAX_ROUNDS
         ));
         assert!(
-            !needs_round(&r, Some(&pr("b", Some(("APPROVED", "a")), 0))),
+            !needs_round(&r, Some(&pr("b", Some(("APPROVED", "a")), 0)), MAX_ROUNDS),
             "you approved"
         );
     }
@@ -490,37 +497,53 @@ mod tests {
         let mut resolved = pr("a", Some(("CHANGES_REQUESTED", "a")), 0);
         resolved.resolved = 2;
         let r = drafted(1, Some("a"));
-        assert!(needs_round(&r, Some(&resolved)));
+        assert!(needs_round(&r, Some(&resolved), MAX_ROUNDS));
         let mut one_open = resolved.clone();
         one_open.unresolved = 1;
-        assert!(!needs_round(&r, Some(&one_open)), "a thread is still open");
+        assert!(
+            !needs_round(&r, Some(&one_open), MAX_ROUNDS),
+            "a thread is still open"
+        );
         let mut same = drafted(1, Some("a"));
         same.resolved = Some(2);
-        assert!(!needs_round(&same, Some(&resolved)), "none resolved since");
+        assert!(
+            !needs_round(&same, Some(&resolved), MAX_ROUNDS),
+            "none resolved since"
+        );
         let mut before = drafted(1, Some("a"));
         before.resolved = None;
         assert!(
-            !needs_round(&before, Some(&resolved)),
+            !needs_round(&before, Some(&resolved), MAX_ROUNDS),
             "a submit that kept no count"
         );
         let mut asked = drafted(1, Some("a"));
         asked.asked = Some(state(&resolved));
-        assert!(!needs_round(&asked, Some(&resolved)), "asked in this state");
+        assert!(
+            !needs_round(&asked, Some(&resolved), MAX_ROUNDS),
+            "asked in this state"
+        );
         resolved.resolved = 3;
-        assert!(needs_round(&asked, Some(&resolved)), "a new state");
+        assert!(
+            needs_round(&asked, Some(&resolved), MAX_ROUNDS),
+            "a new state"
+        );
     }
 
     #[test]
     fn a_re_review_stops_at_the_cap_at_a_drafted_head_and_once_asked() {
         let pushed = pr("b", Some(("COMMENTED", "a")), 0);
-        assert!(!needs_round(&drafted(MAX_ROUNDS, Some("a")), Some(&pushed)));
+        assert!(!needs_round(
+            &drafted(MAX_ROUNDS, Some("a")),
+            Some(&pushed),
+            MAX_ROUNDS
+        ));
         assert!(
-            !needs_round(&drafted(2, Some("b")), Some(&pushed)),
+            !needs_round(&drafted(2, Some("b")), Some(&pushed), MAX_ROUNDS),
             "already drafted at this head"
         );
         let mut asked = drafted(1, Some("a"));
         asked.asked = Some(state(&pushed));
-        assert!(!needs_round(&asked, Some(&pushed)));
+        assert!(!needs_round(&asked, Some(&pushed), MAX_ROUNDS));
     }
 
     #[test]
@@ -574,23 +597,35 @@ mod tests {
             ..Comment::default()
         };
         let mut p = drafted(1, Some("a"));
-        assert_eq!(p.auto_event(true), Some("APPROVE"));
-        assert_eq!(p.auto_event(false), Some("COMMENT"));
+        assert_eq!(p.auto_event(true, MAX_ROUNDS), Some("APPROVE"));
+        assert_eq!(p.auto_event(false, MAX_ROUNDS), Some("COMMENT"));
         let d = p.draft.as_mut().unwrap();
         d.comments = vec![comment("nit", false), comment("blocking", true)];
-        assert_eq!(p.auto_event(true), Some("APPROVE"), "a dropped block");
+        assert_eq!(
+            p.auto_event(true, MAX_ROUNDS),
+            Some("APPROVE"),
+            "a dropped block"
+        );
         p.draft.as_mut().unwrap().comments[1].dropped = false;
-        assert_eq!(p.auto_event(true), Some("REQUEST_CHANGES"));
+        assert_eq!(p.auto_event(true, MAX_ROUNDS), Some("REQUEST_CHANGES"));
         let mut fails = drafted(1, Some("a"));
         fails.draft.as_mut().unwrap().fails = true;
-        assert_eq!(fails.auto_event(true), Some("REQUEST_CHANGES"));
+        assert_eq!(fails.auto_event(true, MAX_ROUNDS), Some("REQUEST_CHANGES"));
         let mut asks = drafted(1, Some("a"));
         asks.draft.as_mut().unwrap().ask = Some("new wire format".into());
-        assert_eq!(asks.auto_event(true), None);
-        assert_eq!(asks.raised(false), Some("new wire format"));
+        assert_eq!(asks.auto_event(true, MAX_ROUNDS), None);
+        assert_eq!(asks.raised(false, MAX_ROUNDS), Some("new wire format"));
         let last = drafted(MAX_ROUNDS, Some("a"));
-        assert_eq!(last.auto_event(true), None, "the last round");
-        assert_eq!(last.raised(false), None, "yours to submit anyway");
-        assert_eq!(drafted(1, None).auto_event(true), None, "no draft");
+        assert_eq!(last.auto_event(true, MAX_ROUNDS), None, "the last round");
+        assert_eq!(
+            last.raised(false, MAX_ROUNDS),
+            None,
+            "yours to submit anyway"
+        );
+        assert_eq!(
+            drafted(1, None).auto_event(true, MAX_ROUNDS),
+            None,
+            "no draft"
+        );
     }
 }

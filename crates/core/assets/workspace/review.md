@@ -50,6 +50,15 @@ Terse. A one-line comment is complete ("why is this needed?", "this exists in `p
 - Tested — a behaviour change comes with a test that fails without it.
 - Comments — say what the code can't show; none narrate the code.
 
+## Raise
+
+Set `ask` when:
+
+- the right call is ambiguous;
+- the change is architectural, or sets direction the systems will live with;
+- an API or wire contract changes: protobuf, REST or GraphQL, events, a DB schema, config keys that others read;
+- the PR touches anything under "Always mine".
+
 ## Always mine
 
 The reviewer says so first when a PR touches these: migrations, auth or

@@ -115,9 +115,11 @@ pub struct Github {
     pub feedback: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Reviews {
+    /// The first review and its re-reviews: no round starts past it.
+    pub max_rounds: u32,
     /// The review loop; off while absent.
     pub auto: Option<Auto>,
 }
@@ -153,6 +155,15 @@ pub struct Headings {
 impl Default for Sched {
     fn default() -> Self {
         Self { tick: "30s".into() }
+    }
+}
+
+impl Default for Reviews {
+    fn default() -> Self {
+        Self {
+            max_rounds: 4,
+            auto: None,
+        }
     }
 }
 
@@ -205,7 +216,7 @@ impl Config {
             .with_config(self.md())
             .with_agent(self.agent.agent())
             .with_github(self.github.clone())
-            .with_auto(self.reviews.auto.clone())
+            .with_reviews(self.reviews.clone())
             .with_space(self.space(root))
             .with_clones(
                 self.paths

@@ -11,7 +11,6 @@ use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
 
 use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, review_route};
 use crate::api::{self, PrView, ReviewView, Section};
-use uplink_api::core::review::MAX_ROUNDS;
 
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
@@ -279,7 +278,7 @@ fn facts(p: &PrView) -> String {
             &d.head[..d.head.len().min(7)]
         ),
         (Section::Draft, Some(d)) => comments(d.comments.len()),
-        (Section::Submitted, _) if p.round >= MAX_ROUNDS => "3 re-reviews used".into(),
+        (Section::Submitted, _) if p.round >= p.max_rounds => "last round".into(),
         (Section::Submitted, _) if p.unresolved > 0 => format!(
             "{} open thread{}",
             p.unresolved,

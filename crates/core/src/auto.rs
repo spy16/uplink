@@ -5,6 +5,8 @@
 //! [reviews.auto]
 //! approve = true
 //! max_live = 3
+//! search_secs = 300
+//! bots = false
 //! [[reviews.auto.rule]]
 //! repos = ["feed", "web"]
 //! authors = ["alex"]
@@ -19,6 +21,7 @@ use serde::Deserialize;
 // ===== constants =====
 
 const MAX_LIVE: usize = 3;
+const SEARCH_SECS: u64 = 300;
 
 // ===== public types =====
 
@@ -29,6 +32,10 @@ pub struct Auto {
     pub approve: bool,
     /// Auto reviews waiting on a first draft or a redraft at once.
     pub max_live: usize,
+    /// The least time between two searches for PRs to pick up.
+    pub search_secs: u64,
+    /// Whether PRs that bots open are picked up.
+    pub bots: bool,
     pub rule: Vec<Rule>,
 }
 
@@ -133,6 +140,8 @@ impl Default for Auto {
         Self {
             approve: false,
             max_live: MAX_LIVE,
+            search_secs: SEARCH_SECS,
+            bots: false,
             rule: Vec::new(),
         }
     }

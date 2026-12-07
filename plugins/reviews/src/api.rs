@@ -11,8 +11,6 @@ use uplink_api::{Attach, Focus, Host, Kind, Lane, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
-/// The least time between two searches for PRs the review loop picks up.
-const INTAKE: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub struct Reviews {
@@ -66,6 +64,8 @@ pub struct PrView {
     pub checks: Option<String>,
     pub unresolved: u32,
     pub round: u32,
+    /// `[reviews] max_rounds`.
+    pub max_rounds: u32,
     pub draft: Option<Draft>,
     /// Your latest submitted review, as GitHub reports it.
     pub mine: Option<Mine>,
@@ -205,18 +205,18 @@ impl Plugin for Reviews {
 }
 
 impl Reviews {
-    /// Runs the review loop's intake when [`INTAKE`] has passed since the
+    /// Runs the review loop's intake when `search_secs` has passed since the
     /// last; whether it picked up a PR.
     fn intake(&self, ws: &Workspace) -> bool {
-        if ws.auto().is_none() {
+        let Some(auto) = ws.auto() else {
             return false;
-        }
+        };
         {
             let Ok(mut searched) = self.searched.lock() else {
                 return false;
             };
             let last = searched.get(ws.root());
-            if last.is_some_and(|at| at.elapsed() < INTAKE) {
+            if last.is_some_and(|at| at.elapsed() < Duration::from_secs(auto.search_secs)) {
                 return false;
             }
             searched.insert(ws.root().to_path_buf(), Instant::now());
@@ -302,7 +302,7 @@ pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<(S
     let key = w.draft_review(id, pr, text)?;
     let event = w.auto().and_then(|auto| {
         let r = w.review_of(&key).filter(|r| r.auto)?;
-        r.pr(&key)?.auto_event(auto.approve)
+        r.pr(&key)?.auto_event(auto.approve, w.max_rounds())
     });
     let Some(event) = event else {
         return Ok((key, Taken::Held));
@@ -489,6 +489,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
 fn views(ws: &Workspace) -> Vec<ReviewView> {
     let cache = ws.prs();
     let space = ws.space();
+    let max_rounds = ws.max_rounds();
     ws.reviews()
         .into_iter()
         .map(|r| ReviewView {
@@ -500,7 +501,7 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
                 .map(|p| {
                     let pr = cache.prs.get(&p.key);
                     PrView {
-                        raised: p.raised(r.auto).map(str::to_string),
+                        raised: p.raised(r.auto, max_rounds).map(str::to_string),
                         review: r.id.clone(),
                         title: pr.map_or_else(|| p.key.clone(), |p| p.title.clone()),
                         author: pr.map(|p| p.author.clone()).unwrap_or_default(),
@@ -511,7 +512,8 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
                         checks: pr.and_then(|p| p.checks.clone()),
                         unresolved: pr.map_or(0, |p| p.unresolved),
                         mine: pr.and_then(|p| p.mine.clone()),
-                        round: p.round.clamp(1, review::MAX_ROUNDS),
+                        round: p.round.clamp(1, max_rounds),
+                        max_rounds,
                         draft: p.draft,
                         key: p.key,
                     }
