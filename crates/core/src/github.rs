@@ -1,29 +1,28 @@
 //! What GitHub says about the PRs units point at, and what changed on them.
 //!
 //! A unit names its PRs in its README; whether one is open, merged, green or
-//! waiting on review is GitHub's to say. This asks — through `gh`, so as
-//! whoever is logged in — and keeps the answer in a machine-local cache,
-//! since the state is fetched rather than written and has no business in the
-//! file.
+//! waiting on review is GitHub's to say. This asks — over [`crate::http`], so
+//! as whoever the token belongs to — and keeps the answer in a machine-local
+//! cache, since the state is fetched rather than written and has no business
+//! in the file.
 //!
-//! One GraphQL call covers every PR in the workspace. Each PR keeps a cursor — the newest GitHub timestamp seen on
-//! it — and the next call asks only for the timeline after it, which is both
-//! what keeps the call cheap and what turns a refresh into [`Event`]s.
+//! One GraphQL call covers up to [`CHUNK`] PRs. Each PR keeps a cursor — the
+//! newest GitHub timestamp seen on it — and the next call asks only for the
+//! timeline after it, which is both what keeps the call cheap and what turns a
+//! refresh into [`Event`]s.
 //!
-//! "You" is the logged-in `gh` account. The agents post as that account too,
-//! so a review or comment by anyone else is feedback, and one by you is the
+//! "You" is the token's account. The agents post as that account too, so a
+//! review or comment by anyone else is feedback, and one by you is the
 //! agent's own reply.
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::spawn::{self, Env};
-
-use crate::{Error, Result, store, time};
+use crate::spawn::Env;
+use crate::{Error, Result, http, store, time};
 
 // ===== constants =====
 
@@ -43,6 +42,11 @@ const VERSION: u32 = 4;
 const TIMELINE: u32 = 50;
 /// Review threads read per PR; a PR with more counts only these.
 const THREADS: u32 = 100;
+/// PRs per GraphQL call, so one slow group cannot fail the rest.
+const CHUNK: usize = 15;
+/// How far this machine's clock may run ahead of GitHub's when a lost submit
+/// is looked for.
+const SKEW_MS: i64 = 30_000;
 
 // ===== public types =====
 
@@ -227,67 +231,91 @@ impl Kind {
     }
 }
 
-/// Asks GitHub about every key in one call. Returns the new cache and what changed against `previous`. Keys
-/// GitHub does not know are left out rather than failing the rest.
+/// Asks GitHub about every key, [`CHUNK`] at a time. Returns the new cache
+/// and what changed against `previous`. Keys GitHub does not know are left
+/// out; a chunk that fails keeps its PRs as `previous` had them. Fails only
+/// when every chunk does.
 pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Event>)> {
-    if keys.is_empty() {
-        let empty = Cache {
-            version: VERSION,
-            fetched_ms: time::now_ms(),
-            viewer: previous.viewer.clone(),
-            prs: BTreeMap::new(),
-            budget: previous.budget,
-        };
-        return Ok((empty, Vec::new()));
-    }
-    let viewer = login(env)?;
-    let base = previous.baseline(&viewer);
-    let body = graphql(&query(keys, base, &viewer), env)?;
-    // GitHub answers a rejected query, a rate limit or a bad token with only
-    // `errors`. Taking that as "no PRs" would forget every cursor.
-    if body["data"].is_null() {
-        return Err(Error::Invalid {
-            what: "gh api graphql".into(),
-            value: body["errors"][0]["message"]
-                .as_str()
-                .unwrap_or("no data")
-                .into(),
-        });
-    }
-
-    let limit = &body["data"]["rateLimit"];
     let mut next = Cache {
         version: VERSION,
         fetched_ms: time::now_ms(),
-        viewer: viewer.clone(),
+        viewer: previous.viewer.clone(),
         prs: BTreeMap::new(),
-        budget: Some(Budget {
-            cost: limit["cost"].as_u64().unwrap_or(0) as u32,
+        budget: previous.budget,
+    };
+    if keys.is_empty() {
+        return Ok((next, Vec::new()));
+    }
+    let viewer = http::viewer(env)?;
+    let base = previous.baseline(&viewer);
+    next.viewer = viewer.clone();
+    let mut events = Vec::new();
+    let mut cost = 0;
+    let mut answered = false;
+    let mut failed = None;
+    for chunk in keys.chunks(CHUNK) {
+        let data = match http::graphql(&query(chunk, base, &viewer), env) {
+            // GitHub answers a rejected query, a rate limit or a bad token
+            // with only `errors`. Taking that as "no PRs" would forget every
+            // cursor.
+            Ok(body) if body["data"].is_null() => Err(Error::Github(
+                body["errors"][0]["message"]
+                    .as_str()
+                    .unwrap_or("no data")
+                    .into(),
+            )),
+            Ok(mut body) => Ok(body["data"].take()),
+            Err(e) => Err(e),
+        };
+        let data = match data {
+            Ok(d) => d,
+            Err(e) => {
+                for k in chunk {
+                    if let Some(pr) = base.and_then(|b| b.prs.get(k)) {
+                        next.prs.insert(k.clone(), pr.clone());
+                    }
+                }
+                failed = Some(e);
+                continue;
+            }
+        };
+        answered = true;
+        let limit = &data["rateLimit"];
+        cost += limit["cost"].as_u64().unwrap_or(0) as u32;
+        next.budget = Some(Budget {
+            cost,
             remaining: limit["remaining"].as_u64().unwrap_or(0) as u32,
             limit: limit["limit"].as_u64().unwrap_or(0) as u32,
             reset_ms: limit["resetAt"]
                 .as_str()
                 .and_then(time::from_rfc3339)
                 .unwrap_or(0),
-        }),
-    };
-    let mut events = Vec::new();
-    for (i, k) in keys.iter().enumerate() {
-        let node = &body["data"][format!("p{i}")]["pullRequest"];
-        if node.is_null() {
-            continue;
+        });
+        for (i, k) in chunk.iter().enumerate() {
+            let node = &data[format!("p{i}")]["pullRequest"];
+            if node.is_null() {
+                continue;
+            }
+            let old = base.and_then(|b| b.prs.get(k));
+            let (pr, mut found) = read_pr(k, node, old, &viewer);
+            events.append(&mut found);
+            next.prs.insert(k.clone(), pr);
         }
-        let old = base.and_then(|b| b.prs.get(k));
-        let (pr, mut found) = read_pr(k, node, old, &viewer);
-        events.append(&mut found);
-        next.prs.insert(k.clone(), pr);
     }
-    Ok((next, events))
+    match failed {
+        Some(e) if !answered => Err(e),
+        Some(e) => {
+            eprintln!("uplink: some PRs kept their last state: {e}");
+            Ok((next, events))
+        }
+        None => Ok((next, events)),
+    }
 }
 
-/// Submits a review on `key` as the logged-in account, pinned to `head`:
+/// Submits a review on `key` as the token's account, pinned to `head`:
 /// `event` is `APPROVE`, `REQUEST_CHANGES` or `COMMENT`, with `body` and
-/// `comments` on lines.
+/// `comments` on lines. A submit whose answer is lost is looked for on the
+/// PR before it is sent again, and sent again only when it is not there.
 pub fn submit(
     key: &str,
     head: &str,
@@ -300,7 +328,7 @@ pub fn submit(
         what: "a PR".into(),
         value: key.to_string(),
     })?;
-    let comments: Vec<serde_json::Value> = comments
+    let comments: Vec<Value> = comments
         .iter()
         .map(|c| serde_json::json!({"path": c.path, "line": c.line, "side": "RIGHT", "body": c.body}))
         .collect();
@@ -310,79 +338,47 @@ pub fn submit(
         "body": body,
         "comments": comments,
     });
-    let mut child = spawn::command("gh", env)
-        .args(["api", "-X", "POST", "--input", "-"])
-        .arg(format!("repos/{owner}/{name}/pulls/{number}/reviews"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Invalid {
-            what: "gh".into(),
-            value: e.to_string(),
-        })?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(review.to_string().as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|e| Error::Invalid {
-        what: "gh".into(),
-        value: e.to_string(),
-    })?;
-    if !out.status.success() {
-        // gh says only the status on stderr; GitHub's reason is in the body.
-        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-        let reasons: Vec<&str> = body["errors"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.as_str().or(e["message"].as_str()))
-            .collect();
-        let value = match (body["message"].as_str(), reasons.is_empty()) {
-            (Some(m), true) => m.to_string(),
-            (Some(m), false) => format!("{m}: {}", reasons.join("; ")),
-            (None, _) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+    let path = format!("/repos/{owner}/{name}/pulls/{number}/reviews");
+    let viewer = http::viewer(env)?;
+    let since = time::now_ms() - SKEW_MS;
+    let mut lost = String::new();
+    for _ in 0..2 {
+        lost = match http::send(&path, Some(&review), env) {
+            Ok(r) if r.ok() => return Ok(()),
+            Ok(r) if r.status < 500 => return Err(r.error(&path)),
+            Ok(r) => r.reason(),
+            Err(e) => e,
         };
-        return Err(Error::Invalid {
-            what: "gh api reviews".into(),
-            value,
-        });
+        let reviews = http::read(&format!("{path}?per_page=100"), None, env).map_err(|e| {
+            Error::Github(format!(
+                "{key}: {lost}, and whether the review posted is unknown ({e}): look on GitHub before submitting again"
+            ))
+        })?;
+        if landed(&reviews, &viewer, head, event, since) {
+            return Ok(());
+        }
     }
-    Ok(())
+    Err(Error::Github(format!("{key}: {lost}")))
 }
 
 // ===== private =====
 
-fn login(env: &Env) -> Result<String> {
-    let out = spawn::command("gh", env)
-        .args(["api", "user", "--jq", ".login"])
-        .output()
-        .map_err(|e| Error::Invalid {
-            what: "gh".into(),
-            value: e.to_string(),
-        })?;
-    let login = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if !out.status.success() || login.is_empty() {
-        return Err(Error::Invalid {
-            what: "gh api user".into(),
-            value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        });
-    }
-    Ok(login)
-}
-
-fn graphql(query: &str, env: &Env) -> Result<serde_json::Value> {
-    let out = spawn::command("gh", env)
-        .args(["api", "graphql", "-f", &format!("query={query}")])
-        .output()
-        .map_err(|e| Error::Invalid {
-            what: "gh".into(),
-            value: e.to_string(),
-        })?;
-    // A missing PR makes GitHub report an error *and* return the rest, so the
-    // body is read whatever the exit status says.
-    serde_json::from_slice(&out.stdout).map_err(|_| Error::Invalid {
-        what: "gh api graphql".into(),
-        value: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+/// Whether `reviews`, a PR's reviews as REST lists them, hold one `viewer`
+/// submitted as `event` at `head` since `since_ms`.
+fn landed(reviews: &Value, viewer: &str, head: &str, event: &str, since_ms: i64) -> bool {
+    let state = match event {
+        "APPROVE" => "APPROVED",
+        "REQUEST_CHANGES" => "CHANGES_REQUESTED",
+        _ => "COMMENTED",
+    };
+    reviews.as_array().into_iter().flatten().any(|r| {
+        r["user"]["login"].as_str() == Some(viewer)
+            && r["commit_id"].as_str() == Some(head)
+            && r["state"].as_str() == Some(state)
+            && r["submitted_at"]
+                .as_str()
+                .and_then(time::from_rfc3339)
+                .is_some_and(|at| at >= since_ms)
     })
 }
 
@@ -418,12 +414,7 @@ fn query(keys: &[Key], base: Option<&Cache>, viewer: &str) -> String {
 
 /// One PR from the response, and the events its timeline and state changes
 /// amount to against what was cached for it.
-fn read_pr(
-    key: &str,
-    node: &serde_json::Value,
-    old: Option<&Pr>,
-    viewer: &str,
-) -> (Pr, Vec<Event>) {
+fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<Event>) {
     let state = match (node["state"].as_str(), node["isDraft"].as_bool()) {
         (Some("OPEN"), Some(true)) => "draft",
         (Some("OPEN"), _) => "open",
@@ -531,7 +522,7 @@ fn read_pr(
     (pr, events)
 }
 
-fn str_of(v: &serde_json::Value) -> String {
+fn str_of(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
@@ -566,7 +557,7 @@ mod tests {
     const ME: &str = "spy16";
     const KEY: &str = "acme/feed#1";
 
-    fn node(author: &str, timeline: serde_json::Value) -> serde_json::Value {
+    fn node(author: &str, timeline: Value) -> Value {
         json!({
             "state": "OPEN", "isDraft": false, "title": "t", "reviewDecision": null,
             "url": "u", "updatedAt": "2026-10-01T00:00:00Z", "headRefOid": "aaa",
@@ -714,5 +705,27 @@ mod tests {
         assert_eq!(at(1, 4000).next_ms(15), 1_015_000);
         assert_eq!(at(10, 4000).next_ms(15), 1_036_000);
         assert_eq!(at(1, 999).next_ms(15), 9_000_000);
+    }
+
+    #[test]
+    fn a_lost_submit_counts_as_posted_only_when_github_holds_it() {
+        let at = time::from_rfc3339("2026-12-07T10:00:00Z").unwrap();
+        let review = |login: &str, commit: &str, state: &str, when: &str| json!({"user": {"login": login}, "commit_id": commit, "state": state, "submitted_at": when});
+        let posted = review(ME, "aaa", "APPROVED", "2026-12-07T10:00:05Z");
+        assert!(landed(&json!([posted]), ME, "aaa", "APPROVE", at));
+        for other in [
+            review("alex", "aaa", "APPROVED", "2026-12-07T10:00:05Z"),
+            review(ME, "bbb", "APPROVED", "2026-12-07T10:00:05Z"),
+            review(ME, "aaa", "COMMENTED", "2026-12-07T10:00:05Z"),
+            review(ME, "aaa", "APPROVED", "2026-12-07T09:59:00Z"),
+        ] {
+            assert!(
+                !landed(&json!([other]), ME, "aaa", "APPROVE", at),
+                "{other}"
+            );
+        }
+        let changes = review(ME, "aaa", "CHANGES_REQUESTED", "2026-12-07T10:00:05Z");
+        assert!(landed(&json!([changes]), ME, "aaa", "REQUEST_CHANGES", at));
+        assert!(!landed(&json!([]), ME, "aaa", "COMMENT", at));
     }
 }
