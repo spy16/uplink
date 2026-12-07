@@ -44,6 +44,8 @@ const SEVERITIES: &[&str] = &["blocking", "nit"];
 const MERGES: &[&str] = &["blind", "skim", "careful"];
 /// Why an auto review's last round waits for you.
 const LAST_ROUND: &str = "the last round: re-reviews stop here";
+/// Why every auto review waits for you while `review.md` names no case to post.
+const NO_RAISE: &str = "review.md has no Raise section, so every draft waits for you";
 
 // ===== public types =====
 
@@ -218,6 +220,15 @@ pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>, max_rounds: u32) -> bo
         && pr_review.asked.as_deref() != Some(state(pr).as_str())
         && pr.unresolved == 0
         && pr_review.round < max_rounds
+}
+
+/// An auto review's draft is raised unless `rules` (`review.md`) has a
+/// heading starting `Raise`.
+pub fn take(mut draft: Draft, auto: bool, rules: &str) -> Draft {
+    if auto && draft.ask.is_none() && !has_raise(rules) {
+        draft.ask = Some(NO_RAISE.to_string());
+    }
+    draft
 }
 
 /// What a round asked of `pr` is recorded as in [`PrReview::asked`].
@@ -400,6 +411,13 @@ impl Draft {
 
 // ===== private =====
 
+fn has_raise(rules: &str) -> bool {
+    rules.lines().any(|l| {
+        let h = l.trim_start_matches('#');
+        h.len() < l.len() && h.trim_start().to_lowercase().starts_with("raise")
+    })
+}
+
 fn path(internal: &Path, id: &str) -> PathBuf {
     internal.join(DIR).join(format!("{id}.json"))
 }
@@ -490,6 +508,23 @@ mod tests {
             !needs_round(&r, Some(&pr("b", Some(("APPROVED", "a")), 0)), MAX_ROUNDS),
             "you approved"
         );
+    }
+
+    #[test]
+    fn an_auto_draft_is_raised_unless_review_md_says_when() {
+        let draft = Draft::default();
+        let raised = |rules: &str, auto| take(draft.clone(), auto, rules).ask;
+        assert_eq!(
+            raised("# Review\n\nRaise me often.", true).as_deref(),
+            Some(NO_RAISE)
+        );
+        assert_eq!(raised("## Raise me only when\n- x", true), None);
+        assert_eq!(raised("", false), None, "yours to submit anyway");
+        let asked = Draft {
+            ask: Some("x".into()),
+            ..Draft::default()
+        };
+        assert_eq!(take(asked, true, "").ask.as_deref(), Some("x"));
     }
 
     #[test]

@@ -50,8 +50,9 @@ uplink review draft <id> <owner/repo#n> < draft.json
 `merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
 or a comment without a path, line, body and severity, and says why.
 
-A draft's `ask` raises you: one line saying what you must decide. When the
-agent sets it is `review.md`'s "Raise" section. A raised
+A draft's `ask` raises you: one line saying what you must decide. The agent
+sets it as `review.md`'s `Raise` section says. With no heading starting
+"Raise" in `review.md`, every auto draft is raised. A raised
 draft is never posted on its own. It is a row of its own in Your turn, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.

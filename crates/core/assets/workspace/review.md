@@ -50,9 +50,9 @@ Terse. A one-line comment is complete ("why is this needed?", "this exists in `p
 - Tested — a behaviour change comes with a test that fails without it.
 - Comments — say what the code can't show; none narrate the code.
 
-## Raise
+## Raise me only when
 
-Set `ask` when:
+Without this section, every automatic draft waits for the person. With it, set `ask` when one of these is true, and the draft posts on its own otherwise:
 
 - the right call is ambiguous;
 - the change is architectural, or sets direction the systems will live with;
