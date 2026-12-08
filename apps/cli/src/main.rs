@@ -583,8 +583,10 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
                 println!("{}: posted, {}", api::short(&key), said(event));
             }
             if host.config().plugins.get(uplink_slack::ID) == Some(&true) {
-                let sent = api::find(host, ws, &key)
-                    .and_then(|p| uplink_slack::notify(host, &slack_summary(&p, taken), None));
+                let sent = api::find(host, ws, &key).and_then(|p| match p.raised {
+                    Some(_) => uplink_slack::notify(host, &slack_summary(&p), None),
+                    None => Ok(()),
+                });
                 if let Err(e) = sent {
                     eprintln!("uplink: draft taken; the Slack summary failed: {e:#}");
                 }
@@ -690,9 +692,9 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     out
 }
 
-/// The DM a draft sends: what the PR is, whether it can merge unread, and
+/// The DM a raised draft sends: what the PR is, what you must decide, and
 /// the key a reply in its thread is about.
-fn slack_summary(p: &uplink_reviews::api::PrView, taken: uplink_reviews::api::Taken) -> String {
+fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
     let Some(d) = &p.draft else {
         return String::new();
     };
@@ -718,24 +720,18 @@ fn slack_summary(p: &uplink_reviews::api::PrView, taken: uplink_reviews::api::Ta
         .iter()
         .filter(|c| c.severity == "blocking")
         .count();
-    let mut verdict = if d.fails {
+    let verdict = if d.fails {
         "fails as it is".to_string()
     } else {
         format!("{blocking} blocking")
     };
-    if let uplink_reviews::api::Taken::Posted(event) = taken {
-        verdict = format!("posted, {} · {verdict}", said(event));
-    }
-    let needs = p
-        .raised
-        .as_ref()
-        .map_or(String::new(), |why| format!("**needs you:** {why}\n"));
     format!(
-        "[{}]({}) · {} · {}{checks}\n{needs}{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
+        "[{}]({}) · {} · {}{checks}\n**needs you:** {}\n{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
         uplink_reviews::api::short(&p.key),
         p.url,
         d.kinds.join(", "),
         p.size(),
+        p.raised.as_deref().unwrap_or_default(),
         d.merge_why.trim(),
         d.comments.len() - blocking,
         p.round,
