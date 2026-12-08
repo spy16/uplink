@@ -13,6 +13,10 @@ use serde_json::json;
 use uplink_api::core::{agent, session};
 use uplink_api::{Attach, Host, Lane, Mark, Turn, units::Units};
 
+/// The side bar of a PR card in Slack: something blocks, or only a decision.
+const RED: &str = "#E01E5A";
+const AMBER: &str = "#ECB22E";
+
 #[derive(Parser)]
 #[command(name = "uplink", about = "Your agents' work, and what needs you.")]
 struct Cli {
@@ -228,7 +232,8 @@ enum SchedCmd {
 }
 
 /// Text comes from the arguments, else stdin, and is Markdown. With
-/// `--blocks` (a JSON array of Block Kit blocks) it is only the notification.
+/// `--blocks` (a JSON array of Block Kit blocks, or a message object with
+/// `blocks` and `attachments`) it is only the notification.
 #[derive(Subcommand)]
 enum SlackCmd {
     /// Answer a `[slack · …]` message.
@@ -246,6 +251,8 @@ enum SlackCmd {
         blocks: Option<String>,
         text: Vec<String>,
     },
+    /// DM the person why a PR under review needs them.
+    Pr { pr: String },
 }
 
 #[derive(Subcommand)]
@@ -337,7 +344,7 @@ fn exec(cli: Cli) -> Result<()> {
         }
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
         Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
-        Cmd::Slack { cmd } => slack(&host, cmd)?,
+        Cmd::Slack { cmd } => slack(&host, &name, cmd)?,
         Cmd::Turn { slug, phase } => {
             if let Some(id) = hook_session() {
                 host.core(&name)?.keep_session(Some(&slug), &id)?;
@@ -519,7 +526,7 @@ fn local(ms: i64) -> String {
     format!("{y}-{m:02}-{d:02} {h:02}:{min:02}")
 }
 
-fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {
+fn slack(host: &Host, ws: &str, cmd: SlackCmd) -> Result<()> {
     match cmd {
         SlackCmd::Reply {
             channel,
@@ -536,6 +543,7 @@ fn slack(host: &Host, cmd: SlackCmd) -> Result<()> {
         SlackCmd::Notify { blocks, text } => {
             uplink_slack::notify(host, &message(text)?, blocks.as_deref())
         }
+        SlackCmd::Pr { pr } => notify_pr(host, &uplink_reviews::api::find(host, ws, &pr)?),
     }
 }
 
@@ -585,10 +593,7 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             }
             if host.config().plugins.get(uplink_slack::ID) == Some(&true) {
                 let sent = api::find(host, ws, &key).and_then(|p| match p.raised {
-                    Some(_) => {
-                        let (text, blocks) = slack_summary(&p);
-                        uplink_slack::notify(host, &text, Some(&blocks))
-                    }
+                    Some(_) => notify_pr(host, &p),
                     None => Ok(()),
                 });
                 if let Err(e) = sent {
@@ -696,34 +701,49 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     out
 }
 
-/// The DM a raised draft sends, as its text and its Block Kit blocks: enough
-/// to open the PR. The text's last line names the PR, so control knows what a
-/// reply in the thread is about.
-fn slack_summary(p: &uplink_reviews::api::PrView) -> (String, String) {
-    let Some(d) = &p.draft else {
-        return (String::new(), "[]".into());
-    };
+/// DMs the person a card for a PR under review: why it needs them, and enough
+/// to open it. The fallback text names the PR in full, so control knows what
+/// a reply in the thread is about.
+fn notify_pr(host: &Host, p: &uplink_reviews::api::PrView) -> Result<()> {
     let short = uplink_reviews::api::short(&p.key);
-    let ask = p.raised.as_deref().unwrap_or_default();
-    let (blocking, nits): (Vec<_>, Vec<_>) = d.kept().partition(|c| c.severity == "blocking");
-    let head = format!(
-        "*<{}|{short}>* · {} · by {}\n🛑 {} blocking · 💬 {} nits\n🙋 {ask}",
-        p.url,
-        d.kinds.join(", "),
-        p.author,
-        blocking.len(),
-        nits.len()
-    );
-    let blocks = json!([
-        {"type": "section", "text": {"type": "mrkdwn", "text": head}},
-        {"type": "context", "elements": [{"type": "mrkdwn",
-            "text": format!("`{}` · review `{}`", p.key, p.review)}]},
-    ]);
+    let why = p
+        .raised
+        .as_deref()
+        .unwrap_or("its draft waits for you to submit");
+    let (blocking, nits) = p.draft.as_ref().map_or((0, 0), |d| {
+        let blocking = d.kept().filter(|c| c.severity == "blocking").count();
+        (blocking, d.kept().count() - blocking)
+    });
+    let failing = blocking > 0 || p.draft.as_ref().is_some_and(|d| d.fails);
+    let kinds = p
+        .draft
+        .as_ref()
+        .map_or(String::new(), |d| d.kinds.join(", "));
+    let repo = p.key.split('#').next().unwrap_or_default();
+    let field =
+        |name: &str, value: &str| json!({"type": "mrkdwn", "text": format!("*{name}*\n{value}")});
+    let message = json!({
+        "blocks": [{"type": "header", "text": {"type": "plain_text", "text": format!("🙋 {short} needs you")}}],
+        "attachments": [{
+            "color": if failing { RED } else { AMBER },
+            "blocks": [
+                {"type": "section", "text": {"type": "mrkdwn", "text": why}},
+                {"type": "section", "fields": [
+                    field("Repo", repo),
+                    field("Author", &p.author),
+                    field("Type", &kinds),
+                    field("Findings", &format!("🛑 {blocking} blocking · 💬 {nits} nits")),
+                ]},
+                {"type": "context", "elements": [{"type": "mrkdwn",
+                    "text": format!("<{}|Open on GitHub> · round {} · review `{}`", p.url, p.round, p.review)}]},
+            ],
+        }],
+    });
     let text = format!(
-        "{short} needs you: {ask}\n`{}` · review `{}`",
+        "{short} needs you: {why}\n`{}` · review `{}`",
         p.key, p.review
     );
-    (text, blocks.to_string())
+    uplink_slack::notify(host, &text, Some(&message.to_string()))
 }
 
 /// What posting a review as `event` did.

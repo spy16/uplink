@@ -26,8 +26,9 @@ pub struct Slack;
 // ===== public API =====
 
 /// Posts `text` to `channel`, in `thread` if given. With `blocks` (a JSON
-/// array of Block Kit blocks) `text` is only the notification fallback;
-/// without, `text` is Markdown.
+/// array of Block Kit blocks, or a message object with `blocks` and
+/// `attachments`) `text` is only the notification fallback; without, `text`
+/// is Markdown.
 pub fn reply(
     host: &Host,
     channel: &str,
@@ -123,13 +124,16 @@ fn block_on<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 fn content(text: &str, blocks: Option<&str>) -> Result<SlackMessageContent> {
-    let blocks: Vec<SlackBlock> = match blocks {
-        Some(json) => serde_json::from_str(json).context("--blocks: not a JSON array of blocks")?,
-        None => vec![SlackMarkdownBlock::new(text.to_string()).into()],
+    let content = match blocks {
+        Some(json) if json.trim_start().starts_with('{') => serde_json::from_str(json)
+            .context("--blocks: not a message object with blocks and attachments")?,
+        Some(json) => SlackMessageContent::new().with_blocks(
+            serde_json::from_str(json).context("--blocks: not a JSON array of blocks")?,
+        ),
+        None => SlackMessageContent::new()
+            .with_blocks(vec![SlackMarkdownBlock::new(text.to_string()).into()]),
     };
-    Ok(SlackMessageContent::new()
-        .with_text(text.to_string())
-        .with_blocks(blocks))
+    Ok(content.with_text(text.to_string()))
 }
 
 async fn post(
