@@ -151,6 +151,7 @@ Off until the workspace's `.uplink/config.toml` has the section:
 approve = true     # may approve a clean PR on its own; false = approvals wait for A
 max_live = 3       # auto reviews waiting on a first draft or a redraft at once (default 3)
 search_secs = 300  # the least time between two searches (default 300)
+since = "2026-12-07"  # a PR last updated before this day is never picked up (default: none)
 bots = false       # pick up PRs bots open (default false)
 [[reviews.auto.rule]]
 repos = ["feed", "web", "api"]
@@ -165,8 +166,8 @@ A rule matches a PR when every field it sets matches. A bare repo is under
 org's repos only.
 
 **Intake**, from the reviews plugin's tick, at most every `search_secs`, while
-the app is open: a GitHub search for open PRs that are not drafts and not
-yours, a repo at a time (an author at a time in the org for a rule with no
+the app is open: a GitHub search for open PRs that are not drafts, not
+yours and updated since `since`, a repo at a time (an author at a time in the org for a rule with no
 repos). It skips bots unless `bots = true`, PRs already in a review, and PRs where your latest
 review is at the head or is an approval. For a rule with `paths` it reads
 the candidates' files. Each PR it takes becomes its own review, marked auto,

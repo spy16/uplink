@@ -6,6 +6,7 @@
 //! approve = true
 //! max_live = 3
 //! search_secs = 300
+//! since = "2026-12-07"
 //! bots = false
 //! [[reviews.auto.rule]]
 //! repos = ["feed", "web"]
@@ -34,6 +35,8 @@ pub struct Auto {
     pub max_live: usize,
     /// The least time between two searches for PRs to pick up.
     pub search_secs: u64,
+    /// `YYYY-MM-DD`: a PR last updated before it is never picked up.
+    pub since: Option<String>,
     /// Whether PRs that bots open are picked up.
     pub bots: bool,
     pub rule: Vec<Rule>,
@@ -141,6 +144,7 @@ impl Default for Auto {
             approve: false,
             max_live: MAX_LIVE,
             search_secs: SEARCH_SECS,
+            since: None,
             bots: false,
             rule: Vec::new(),
         }

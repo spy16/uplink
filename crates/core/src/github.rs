@@ -376,12 +376,21 @@ pub fn submit(
     Err(Error::Github(format!("{key}: {lost}")))
 }
 
-/// Open PRs, not drafts and not `viewer`'s, in repos still in use, for each
-/// of `scopes`: search qualifiers such as `repo:o/r`. At most 100 a scope.
-pub fn search(scopes: &[String], viewer: &str, env: &Env) -> Result<Vec<Found>> {
+/// Open PRs, not drafts and not `viewer`'s, in repos still in use, updated
+/// on or after `since` (`YYYY-MM-DD`) when set, for each of `scopes`: search
+/// qualifiers such as `repo:o/r`. At most 100 a scope, the latest updated.
+pub fn search(
+    scopes: &[String],
+    viewer: &str,
+    since: Option<&str>,
+    env: &Env,
+) -> Result<Vec<Found>> {
+    let updated = since.map_or(String::new(), |d| format!(" updated:>={d}"));
     let mut q = String::from("query {");
     for (i, scope) in scopes.iter().enumerate() {
-        let terms = format!("is:pr is:open draft:false archived:false -author:{viewer} {scope}");
+        let terms = format!(
+            "is:pr is:open draft:false archived:false -author:{viewer}{updated} sort:updated-desc {scope}"
+        );
         q.push_str(&format!(
             " s{i}: search(query: {terms:?}, type: ISSUE, first: 100) {{ nodes {{ ... on PullRequest \
              {{ number updatedAt headRefOid repository {{ nameWithOwner }} author {{ __typename login }} \
