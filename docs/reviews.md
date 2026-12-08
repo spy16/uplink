@@ -57,21 +57,11 @@ draft is never posted on its own. It is a row of its own in Your turn, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
 
-With `[plugins] slack = true`, a raised draft also DMs you a summary. The
-last line names the PR, so control knows what a reply in that thread is
-about:
-
-```
-api#1253 Move token refresh into the gateway
-fix, config · +120 −30 · checks passing · round 1
-
-Needs you: a new event on the orders topic
-
-needs changes | blocking: 1 | nits: 3
-• gateway/refresh.go:88 the retry has no attempt limit
-
-acme/api#1253 · review api-1253
-```
+With `[plugins] slack = true`, a raised draft also DMs you a summary in
+Block Kit: the PR and its title, kinds, size, checks and round, the ask, the
+verdict with blocking and nit counts, and a line for each blocking comment.
+Its fallback text ends with the PR's key, so control knows what a reply in
+that thread is about.
 
 ## From the CLI or Slack
 
