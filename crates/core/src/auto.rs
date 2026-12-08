@@ -12,6 +12,7 @@
 //! repos = ["feed", "web"]
 //! authors = ["alex"]
 //! paths = ["proto/**"]
+//! requested = false
 //! ```
 
 use std::collections::BTreeSet;
@@ -52,6 +53,8 @@ pub struct Rule {
     pub authors: Vec<String>,
     /// Globs over the PR's changed files; one file matching is enough.
     pub paths: Vec<String>,
+    /// Only PRs that ask you for a review by name.
+    pub requested: bool,
 }
 
 // ===== public API =====
@@ -62,49 +65,64 @@ impl Auto {
     pub fn scopes(&self, org: Option<&str>) -> Vec<String> {
         let mut out = BTreeSet::new();
         for r in &self.rule {
+            let asked = if r.requested {
+                " user-review-requested:@me"
+            } else {
+                ""
+            };
             if !r.repos.is_empty() {
                 out.extend(
                     r.repos
                         .iter()
                         .filter_map(|repo| full(repo, org))
-                        .map(|f| format!("repo:{f}")),
+                        .map(|f| format!("repo:{f}{asked}")),
                 );
             } else if let Some(org) = org {
                 if r.authors.is_empty() {
-                    out.insert(format!("org:{org}"));
+                    out.insert(format!("org:{org}{asked}"));
                 }
-                out.extend(r.authors.iter().map(|a| format!("org:{org} author:{a}")));
+                out.extend(
+                    r.authors
+                        .iter()
+                        .map(|a| format!("org:{org} author:{a}{asked}")),
+                );
             }
         }
         out.into_iter().collect()
     }
 
-    /// The first rule that matches `key` by `author` changing `files`,
-    /// numbered from 1. `files` is `None` when they were not fetched.
+    /// The first rule that matches `key` by `author`, `requested` of you,
+    /// changing `files`, numbered from 1. `files` is `None` when they were
+    /// not fetched.
     pub fn rule_for(
         &self,
         key: &str,
         author: &str,
+        requested: bool,
         files: Option<&[String]>,
         org: Option<&str>,
     ) -> Option<usize> {
         self.rule
             .iter()
-            .position(|r| r.covers(key, author, org) && r.touches(files))
+            .position(|r| r.covers(key, author, requested, org) && r.touches(files))
             .map(|i| i + 1)
     }
 
     /// Whether only `key`'s files can tell if a rule matches it.
-    pub fn wants_files(&self, key: &str, author: &str, org: Option<&str>) -> bool {
+    pub fn wants_files(&self, key: &str, author: &str, requested: bool, org: Option<&str>) -> bool {
         self.rule
             .iter()
-            .any(|r| !r.paths.is_empty() && r.covers(key, author, org))
+            .any(|r| !r.paths.is_empty() && r.covers(key, author, requested, org))
     }
 }
 
 impl Rule {
-    /// Whether the PR's repo and author match.
-    pub fn covers(&self, key: &str, author: &str, org: Option<&str>) -> bool {
+    /// Whether the PR's repo and author match, and it asks you for a review
+    /// when the rule needs that.
+    pub fn covers(&self, key: &str, author: &str, requested: bool, org: Option<&str>) -> bool {
+        if self.requested && !requested {
+            return false;
+        }
         let Some((repo, _)) = key.rsplit_once('#') else {
             return false;
         };
@@ -174,33 +192,56 @@ mod tests {
             repos: own(repos),
             authors: own(authors),
             paths: own(paths),
+            requested: false,
         }
     }
 
     #[test]
     fn a_rule_matches_when_every_field_it_sets_matches() {
         let repos = rule(&["feed", "other/web"], &[], &[]);
-        assert!(repos.covers("acme/feed#1", "anyone", ORG));
-        assert!(repos.covers("other/web#1", "anyone", ORG), "owner/repo");
-        assert!(repos.covers("Acme/MDP#1", "anyone", ORG), "any case");
-        assert!(!repos.covers("acme/web#1", "anyone", ORG));
+        assert!(repos.covers("acme/feed#1", "anyone", false, ORG));
         assert!(
-            !repos.covers("acme/feed#1", "anyone", None),
+            repos.covers("other/web#1", "anyone", false, ORG),
+            "owner/repo"
+        );
+        assert!(repos.covers("Acme/MDP#1", "anyone", false, ORG), "any case");
+        assert!(!repos.covers("acme/web#1", "anyone", false, ORG));
+        assert!(
+            !repos.covers("acme/feed#1", "anyone", false, None),
             "a bare repo needs the org"
         );
 
         let both = rule(&["feed"], &["alex"], &[]);
-        assert!(both.covers("acme/feed#1", "Alex", ORG));
-        assert!(!both.covers("acme/feed#1", "bob", ORG));
-        assert!(!both.covers("acme/web#1", "alex", ORG));
+        assert!(both.covers("acme/feed#1", "Alex", false, ORG));
+        assert!(!both.covers("acme/feed#1", "bob", false, ORG));
+        assert!(!both.covers("acme/web#1", "alex", false, ORG));
 
         let authors = rule(&[], &["alex"], &[]);
-        assert!(authors.covers("acme/anything#1", "alex", ORG));
+        assert!(authors.covers("acme/anything#1", "alex", false, ORG));
         assert!(
-            !authors.covers("elsewhere/x#1", "alex", ORG),
+            !authors.covers("elsewhere/x#1", "alex", false, ORG),
             "the org's repos only"
         );
-        assert!(!authors.covers("acme/x#1", "alex", None));
+        assert!(!authors.covers("acme/x#1", "alex", false, None));
+    }
+
+    #[test]
+    fn a_requested_rule_needs_a_review_request() {
+        let asked = Rule {
+            requested: true,
+            ..rule(&["api"], &[], &[])
+        };
+        assert!(asked.covers("acme/api#1", "bob", true, ORG));
+        assert!(!asked.covers("acme/api#1", "bob", false, ORG));
+        assert!(rule(&["api"], &[], &[]).covers("acme/api#1", "bob", false, ORG));
+        let auto = Auto {
+            rule: vec![asked],
+            ..Auto::default()
+        };
+        assert_eq!(
+            auto.scopes(ORG),
+            ["repo:acme/api user-review-requested:@me"]
+        );
     }
 
     #[test]
@@ -221,14 +262,17 @@ mod tests {
             rule: vec![paths, rule(&[], &["alex"], &[])],
             ..Auto::default()
         };
-        assert!(auto.wants_files("acme/feed#1", "bob", ORG));
-        assert_eq!(auto.rule_for("acme/feed#1", "bob", None, ORG), None);
+        assert!(auto.wants_files("acme/feed#1", "bob", false, ORG));
+        assert_eq!(auto.rule_for("acme/feed#1", "bob", false, None, ORG), None);
         let proto = files(&["proto/x.proto"]);
         assert_eq!(
-            auto.rule_for("acme/feed#1", "bob", Some(&proto), ORG),
+            auto.rule_for("acme/feed#1", "bob", false, Some(&proto), ORG),
             Some(1)
         );
-        assert_eq!(auto.rule_for("acme/feed#1", "alex", None, ORG), Some(2));
+        assert_eq!(
+            auto.rule_for("acme/feed#1", "alex", false, None, ORG),
+            Some(2)
+        );
     }
 
     #[test]
