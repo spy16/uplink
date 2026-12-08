@@ -64,6 +64,8 @@ pub struct Found {
     pub head: String,
     /// The searcher's latest submitted review.
     pub mine: Option<Mine>,
+    /// It asks the searcher for a review by name.
+    pub requested: bool,
 }
 
 /// What GitHub reported, and when.
@@ -395,7 +397,8 @@ pub fn search(
             " s{i}: search(query: {terms:?}, type: ISSUE, first: 100) {{ nodes {{ ... on PullRequest \
              {{ number updatedAt headRefOid repository {{ nameWithOwner }} author {{ __typename login }} \
              mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
-             {{ nodes {{ state commit {{ oid }} }} }} }} }} }}"
+             {{ nodes {{ state commit {{ oid }} }} }} \
+             reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} }} }} }} }} }} }}"
         ));
     }
     q.push_str(" }");
@@ -432,6 +435,15 @@ pub fn search(
                     state: state.into(),
                     commit: str_of(&n["mine"]["nodes"][0]["commit"]["oid"]),
                 }),
+                requested: n["reviewRequests"]["nodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|r| {
+                        r["requestedReviewer"]["login"]
+                            .as_str()
+                            .is_some_and(|l| l.eq_ignore_ascii_case(viewer))
+                    }),
             });
         }
     }

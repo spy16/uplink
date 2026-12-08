@@ -153,6 +153,9 @@ repos = ["feed", "web", "api"]
 repos = ["feed", "web", "protobuf"]
 authors = ["alex", "bob"]
 paths = ["proto/**", "migrations/*.sql"]   # globs over the PR's changed files
+[[reviews.auto.rule]]
+repos = ["api"]
+requested = true   # only PRs that ask you for a review by name
 ```
 
 A rule matches a PR when every field it sets matches. A bare repo is under

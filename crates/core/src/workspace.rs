@@ -369,8 +369,11 @@ impl Workspace {
                 .collect();
         let want: Vec<github::Key> = found
             .values()
-            .filter(|f| auto.rule_for(&f.key, &f.author, None, org).is_none())
-            .filter(|f| auto.wants_files(&f.key, &f.author, org))
+            .filter(|f| {
+                auto.rule_for(&f.key, &f.author, f.requested, None, org)
+                    .is_none()
+            })
+            .filter(|f| auto.wants_files(&f.key, &f.author, f.requested, org))
             .map(|f| f.key.clone())
             .collect();
         let files = if want.is_empty() {
@@ -382,7 +385,7 @@ impl Workspace {
             .into_values()
             .filter_map(|f| {
                 let files = files.get(&f.key).map(Vec::as_slice);
-                let rule = auto.rule_for(&f.key, &f.author, files, org)?;
+                let rule = auto.rule_for(&f.key, &f.author, f.requested, files, org)?;
                 Some((f, rule))
             })
             .collect();
