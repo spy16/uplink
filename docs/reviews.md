@@ -57,9 +57,10 @@ draft is never posted on its own. It is a row of its own in Your turn, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
 
-With `[plugins] slack = true`, a raised draft also DMs you a summary in
-Block Kit: the PR, its kinds and author, the blocking and nit counts, and
-the ask.
+With `[plugins] slack = true`, a raised draft also DMs you a card: a header
+naming the PR, the ask, then repo, author, kinds and the blocking and nit
+counts, with a red side bar when something blocks, else amber.
+`uplink slack pr <pr>` sends the same card for any PR under review.
 Its fallback text ends with the PR's key, so control knows what a reply in
 that thread is about.
 
