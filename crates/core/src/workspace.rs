@@ -330,8 +330,8 @@ impl Workspace {
         Ok((review, true))
     }
 
-    /// Picks up the open PRs the review loop's rules match, each as an auto
-    /// review, oldest-updated first, while fewer than `max_live` auto reviews
+    /// Picks up the open PRs the review loop's rules match and updated since
+    /// `since`, each as an auto review, oldest-updated first, while fewer than `max_live` auto reviews
     /// wait on a draft. Returns the PRs it picked up.
     pub fn intake(&self) -> Result<Vec<github::Key>> {
         let Some(auto) = &self.reviews.auto else {
@@ -356,16 +356,17 @@ impl Workspace {
             .iter()
             .flat_map(|r| r.prs.iter().map(|p| p.key.as_str()))
             .collect();
-        let found: BTreeMap<github::Key, github::Found> = github::search(&scopes, &viewer, env)?
-            .into_iter()
-            .filter(|f| (auto.bots || !f.bot) && !reviewing.contains(f.key.as_str()))
-            .filter(|f| {
-                !f.mine
-                    .as_ref()
-                    .is_some_and(|m| m.state == "APPROVED" || m.commit == f.head)
-            })
-            .map(|f| (f.key.clone(), f))
-            .collect();
+        let found: BTreeMap<github::Key, github::Found> =
+            github::search(&scopes, &viewer, auto.since.as_deref(), env)?
+                .into_iter()
+                .filter(|f| (auto.bots || !f.bot) && !reviewing.contains(f.key.as_str()))
+                .filter(|f| {
+                    !f.mine
+                        .as_ref()
+                        .is_some_and(|m| m.state == "APPROVED" || m.commit == f.head)
+                })
+                .map(|f| (f.key.clone(), f))
+                .collect();
         let want: Vec<github::Key> = found
             .values()
             .filter(|f| auto.rule_for(&f.key, &f.author, None, org).is_none())
