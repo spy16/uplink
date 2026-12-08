@@ -79,13 +79,15 @@ impl Agent for Claude {
         if let Some(text) = l.instructions {
             argv.extend(["--append-system-prompt".into(), text.to_string()]);
         }
-        argv.extend([
-            "--remote-control".into(),
-            l.session
-                .trim_start_matches("uplink")
-                .trim_start_matches(['-', '~'])
-                .to_string(),
-        ]);
+        if !matches!(l.hooks, Hooks::Review(_)) {
+            argv.extend([
+                "--remote-control".into(),
+                l.session
+                    .trim_start_matches("uplink")
+                    .trim_start_matches(['-', '~'])
+                    .to_string(),
+            ]);
+        }
         if let Some(id) = l.id {
             let flag = if l.resume { "--resume" } else { "--session-id" };
             argv.extend([flag.into(), id.to_string()]);

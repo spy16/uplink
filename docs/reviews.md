@@ -36,9 +36,9 @@ already in another review is refused.
 A tmux session, `uplink~<workspace>~review~<id>`, in the workspace root,
 with no unit behind it, like control's. Its instructions are the app's fixed
 contract (publish nothing; drafts GitHub accepts; how to hand one over;
-when to raise you)
-followed by `review.md`, which holds everything else and is yours to edit.
-It opens with the PRs and your note.
+what `ask` does) followed by `review.md`, which holds everything else and is
+yours to edit. It opens with the PRs and your note. It starts without Remote
+Control; `/remote-control` in the session turns it on.
 
 The agent hands over each draft, and again whenever it changes:
 
@@ -57,14 +57,13 @@ draft is never posted on its own. It is a row of its own in Your turn, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
 
-With `[plugins] slack = true`, each draft also DMs you a summary. The last
-line names the PR, so control knows what a reply in that thread is about:
-
-A raised draft adds `needs you: <ask>` under the first line; a draft the
-loop posted says how on the verdict line.
+With `[plugins] slack = true`, a raised draft also DMs you a summary. The
+last line names the PR, so control knows what a reply in that thread is
+about:
 
 ```
 api#1253 · fix, config · +120 −30 · checks passing
+needs you: a new event on the orders topic
 Merge blindly: no, a skim will do. Touches the retry path only.
 Moves token refresh into the gateway.
 1 blocking · 3 nits · round 1
