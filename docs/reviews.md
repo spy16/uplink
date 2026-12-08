@@ -58,8 +58,8 @@ Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
 
 With `[plugins] slack = true`, a raised draft also DMs you a summary in
-Block Kit: the PR and its title, kinds, size, checks and round, the ask, the
-verdict with blocking and nit counts, and a line for each blocking comment.
+Block Kit: the PR, its kinds and author, the blocking and nit counts, and
+the ask.
 Its fallback text ends with the PR's key, so control knows what a reply in
 that thread is about.
 
