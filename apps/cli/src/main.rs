@@ -692,8 +692,8 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     out
 }
 
-/// The DM a raised draft sends: what the PR is, what you must decide, and
-/// the key a reply in its thread is about.
+/// The DM a raised draft sends: the PR, what you must decide, what blocks
+/// it, and the key a reply in its thread is about.
 fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
     let Some(d) = &p.draft else {
         return String::new();
@@ -702,42 +702,37 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> String {
         .checks
         .as_ref()
         .map_or(String::new(), |c| format!(" · checks {c}"));
-    let merge = match d.merge.as_str() {
-        "blind" => "**Merge blindly: yes.**",
-        "skim" => "**Merge blindly: no**, a skim will do.",
-        _ => "**Merge blindly: no**, read it.",
+    let (blocking, nits): (Vec<_>, Vec<_>) = d.kept().partition(|c| c.severity == "blocking");
+    let verdict = match (d.fails, blocking.len()) {
+        (true, _) => "fails",
+        (false, 0) => "clean",
+        _ => "needs changes",
     };
-    let gist: String = d
-        .overview
-        .lines()
-        .next()
-        .unwrap_or("")
-        .chars()
-        .take(140)
-        .collect();
-    let blocking = d
-        .comments
-        .iter()
-        .filter(|c| c.severity == "blocking")
-        .count();
-    let verdict = if d.fails {
-        "fails as it is".to_string()
-    } else {
-        format!("{blocking} blocking")
-    };
-    format!(
-        "[{}]({}) · {} · {}{checks}\n**needs you:** {}\n{merge} {}\n{gist}\n{verdict} · {} nits · round {}\n`{}` · review `{}`",
+    let mut out = format!(
+        "[{}]({}) {}\n{} · {}{checks} · round {}\n\n**Needs you:** {}\n\n**{verdict}** | blocking: {} | nits: {}\n",
         uplink_reviews::api::short(&p.key),
         p.url,
+        p.title,
         d.kinds.join(", "),
         p.size(),
-        p.raised.as_deref().unwrap_or_default(),
-        d.merge_why.trim(),
-        d.comments.len() - blocking,
         p.round,
-        p.key,
-        p.review
-    )
+        p.raised.as_deref().unwrap_or_default(),
+        blocking.len(),
+        nits.len(),
+    );
+    for c in blocking {
+        let body: String = c
+            .body
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(160)
+            .collect();
+        out.push_str(&format!("• `{}:{}` {body}\n", c.path, c.line));
+    }
+    out.push_str(&format!("\n`{}` · review `{}`", p.key, p.review));
+    out
 }
 
 /// What posting a review as `event` did.

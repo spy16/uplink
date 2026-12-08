@@ -62,11 +62,14 @@ last line names the PR, so control knows what a reply in that thread is
 about:
 
 ```
-api#1253 · fix, config · +120 −30 · checks passing
-needs you: a new event on the orders topic
-Merge blindly: no, a skim will do. Touches the retry path only.
-Moves token refresh into the gateway.
-1 blocking · 3 nits · round 1
+api#1253 Move token refresh into the gateway
+fix, config · +120 −30 · checks passing · round 1
+
+Needs you: a new event on the orders topic
+
+needs changes | blocking: 1 | nits: 3
+• gateway/refresh.go:88 the retry has no attempt limit
+
 acme/api#1253 · review api-1253
 ```
 
