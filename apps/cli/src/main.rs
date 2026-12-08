@@ -696,9 +696,9 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
     out
 }
 
-/// The DM a raised draft sends, as its text and its Block Kit blocks: the
-/// PR, what you must decide, what blocks it. The text's last line names the
-/// PR, so control knows what a reply in the thread is about.
+/// The DM a raised draft sends, as its text and its Block Kit blocks: enough
+/// to open the PR. The text's last line names the PR, so control knows what a
+/// reply in the thread is about.
 fn slack_summary(p: &uplink_reviews::api::PrView) -> (String, String) {
     let Some(d) = &p.draft else {
         return (String::new(), "[]".into());
@@ -706,52 +706,24 @@ fn slack_summary(p: &uplink_reviews::api::PrView) -> (String, String) {
     let short = uplink_reviews::api::short(&p.key);
     let ask = p.raised.as_deref().unwrap_or_default();
     let (blocking, nits): (Vec<_>, Vec<_>) = d.kept().partition(|c| c.severity == "blocking");
-    let verdict = match (d.fails, blocking.len()) {
-        (true, _) => "❌ *Fails*",
-        (false, 0) => "✅ *Clean*",
-        _ => "⚠️ *Needs changes*",
-    };
-    let checks = match p.checks.as_deref() {
-        Some("passing") => " · ✅ checks",
-        Some("failing") => " · ❌ checks",
-        Some(_) => " · ⏳ checks",
-        None => "",
-    };
-    let mut blocks = vec![
-        json!({"type": "section", "text": {"type": "mrkdwn",
-            "text": format!("*<{}|{short}>*  {}", p.url, p.title)}}),
-        json!({"type": "context", "elements": [{"type": "mrkdwn",
-            "text": format!("{} · `{}`{checks} · round {}", d.kinds.join(", "), p.size(), p.round)}]}),
-        json!({"type": "section", "text": {"type": "mrkdwn",
-            "text": format!("🙋 *Needs you*\n>{ask}")}}),
-        json!({"type": "section", "text": {"type": "mrkdwn",
-            "text": format!("{verdict}   ·   🛑 {} blocking   ·   💬 {} nits", blocking.len(), nits.len())}}),
-    ];
-    if !blocking.is_empty() {
-        let lines: Vec<String> = blocking
-            .iter()
-            .map(|c| {
-                let body: String = c
-                    .body
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(160)
-                    .collect();
-                format!("• `{}:{}` {body}", c.path, c.line)
-            })
-            .collect();
-        blocks
-            .push(json!({"type": "section", "text": {"type": "mrkdwn", "text": lines.join("\n")}}));
-    }
-    blocks.push(json!({"type": "context", "elements": [{"type": "mrkdwn",
-        "text": format!("`{}` · review `{}`", p.key, p.review)}]}));
+    let head = format!(
+        "*<{}|{short}>* · {} · by {}\n🛑 {} blocking · 💬 {} nits\n🙋 {ask}",
+        p.url,
+        d.kinds.join(", "),
+        p.author,
+        blocking.len(),
+        nits.len()
+    );
+    let blocks = json!([
+        {"type": "section", "text": {"type": "mrkdwn", "text": head}},
+        {"type": "context", "elements": [{"type": "mrkdwn",
+            "text": format!("`{}` · review `{}`", p.key, p.review)}]},
+    ]);
     let text = format!(
         "{short} needs you: {ask}\n`{}` · review `{}`",
         p.key, p.review
     );
-    (text, serde_json::Value::Array(blocks).to_string())
+    (text, blocks.to_string())
 }
 
 /// What posting a review as `event` did.
