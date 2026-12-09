@@ -2,6 +2,7 @@
 //! an overlay slot (palette, prompts). It knows plugins only through
 //! [`UiPlugin`].
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -56,6 +57,8 @@ pub struct Shell {
     screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
+    /// Where you left each workspace, by name.
+    left: HashMap<String, Route>,
     sidebar: bool,
     overlay: Option<AnyView>,
     browser: Entity<Browser>,
@@ -98,6 +101,7 @@ impl Shell {
             screen: None,
             route: None,
             history: Vec::new(),
+            left: HashMap::new(),
             sidebar: true,
             overlay: None,
             browser: cx.new(|cx| Browser::new(window, cx)),
@@ -198,16 +202,27 @@ impl Shell {
         let current = ctx::workspace(cx);
         let at = all.iter().position(|w| *w.name == *current).unwrap_or(0);
         if let Some(next) = all.get((at + 1) % all.len().max(1)) {
-            ctx::set_workspace(next.name.clone().into(), cx);
-            self.refresh_pages(cx);
-            self.reopen(window, cx);
+            self.switch_to(next.name.clone().into(), window, cx);
         }
     }
 
-    /// The current route again, for another workspace.
-    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows workspace `name` on the screen you last left it on; else the
+    /// page on show, if it has one; else its first page.
+    fn switch_to(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(route) = self.route.clone() {
-            self.history.clear();
+            self.left.insert(ctx::workspace(cx).to_string(), route);
+        }
+        ctx::set_workspace(name.clone(), cx);
+        self.refresh_pages(cx);
+        self.history.clear();
+        let page = |r: &Route| self.pages.iter().any(|p| p.route == *r);
+        let route = self
+            .left
+            .get(&*name)
+            .cloned()
+            .or_else(|| self.route.clone().filter(page))
+            .or_else(|| self.pages.first().map(|p| p.route.clone()));
+        if let Some(route) = route {
             self.open(route, false, window, cx);
         }
     }
@@ -926,12 +941,8 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
 
 /// Shows another workspace, reopening the current screen in it.
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
-    ctx::set_workspace(name, cx);
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| {
-            shell.refresh_pages(cx);
-            shell.reopen(window, cx)
-        });
+        shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
     }
 }
 
