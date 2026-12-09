@@ -1,7 +1,7 @@
 use anyhow::Result;
 use uplink_api::core::schedule::Schedule;
 use uplink_api::core::{Workspace, time};
-use uplink_api::{Focus, Host, Kind, Lane, Plugin, Row, Target};
+use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "schedules";
 
@@ -49,7 +49,6 @@ impl Plugin for Schedules {
                 asking: false,
                 fresh: false,
                 mark: None,
-                focus: Some(Focus::Now),
                 live: false,
                 kind: Kind::Failed,
                 target: Target::Plugin {

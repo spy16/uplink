@@ -4,18 +4,19 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString,
-    Subscription, Window, div, prelude::*, px, relative,
+    Subscription, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use uplink_api::{Board, Focus, Kind, Lane, Row as ApiRow, Target};
+use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target};
 
 use super::{
-    AddTask, Close, Defer, LeftSide, Open, RightSide, Start, Surface, commands, unit_route,
+    AddTask, Close, Defer, LeftSide, NextFilter, Open, RightSide, Start, Surface, commands,
+    unit_route,
 };
 use crate::appearance::{self, Density};
 use crate::boards::Boards;
-use crate::list::{Group, List, Row, Section};
+use crate::list::{List, Row, Section};
 use crate::{Hint, Route, Screen, Span, boards, fmt, navigate, widgets};
 
 /// The dot of a unit on you that you have not opened.
@@ -28,10 +29,15 @@ const ROTTING_MS: i64 = 5 * DAY_MS;
 const SHORT_TITLE: usize = 36;
 
 pub struct BoardScreen {
+    this: WeakEntity<Self>,
     /// Your turn.
     left: Entity<List<BoardRow>>,
-    /// Working, owed and deferred.
+    /// Reviews, working, owed and deferred.
     right: Entity<List<BoardRow>>,
+    /// Which of Your turn's rows show.
+    filter: Filter,
+    /// How many of Your turn's rows each filter keeps.
+    kept: [usize; FILTERS.len()],
     /// The keys act on the right list.
     on_right: bool,
     targets: HashMap<String, Target>,
@@ -43,6 +49,16 @@ pub struct BoardScreen {
 }
 
 struct BoardRow(ApiRow);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Unread,
+    You,
+    Agent,
+}
+
+const FILTERS: [Filter; 4] = [Filter::All, Filter::Unread, Filter::You, Filter::Agent];
 
 impl BoardScreen {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -56,7 +72,10 @@ impl BoardScreen {
             })
         });
         let mut screen = Self {
+            this: cx.entity().downgrade(),
             left,
+            filter: Filter::All,
+            kept: [0; FILTERS.len()],
             right,
             on_right: false,
             targets: HashMap::new(),
@@ -71,11 +90,7 @@ impl BoardScreen {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let board = Board::clone(&boards::get(cx));
-        self.counts = [
-            board.count(Lane::YourTurn),
-            board.count(Lane::Working),
-            board.count(Lane::Owed),
-        ];
+        self.counts = [Lane::YourTurn, Lane::Working, Lane::Owed].map(|l| count(&board, l));
         self.fresh = board
             .sections
             .iter()
@@ -88,31 +103,58 @@ impl BoardScreen {
             .flat_map(|s| &s.rows)
             .map(|r| (r.id.clone(), r.target.clone()))
             .collect();
-        let (left, right): (Vec<_>, Vec<_>) = board
+        let mut reviews = Vec::new();
+        let mut lanes: Vec<uplink_api::Section> = board
             .sections
             .into_iter()
             .filter(|s| s.lane != Lane::Pinned)
-            .partition(|s| s.lane == Lane::YourTurn);
-        let sections = |lanes: Vec<uplink_api::Section>| -> Vec<Section<BoardRow>> {
-            lanes
-                .into_iter()
-                .map(|s| {
-                    let deferred = s.lane == Lane::Deferred;
-                    Section {
-                        title: s.lane.title().into(),
-                        color: Some(lane_color(s.lane, cx)),
-                        aside: deferred.then(|| coming_back(&s.rows).into()),
-                        foldable: deferred,
-                        rows: s.rows.into_iter().map(BoardRow).collect(),
-                    }
-                })
-                .collect()
+            .collect();
+        for lane in &mut lanes {
+            let (pr, rest) = std::mem::take(&mut lane.rows).into_iter().partition(review);
+            lane.rows = rest;
+            reviews.extend::<Vec<ApiRow>>(pr);
+        }
+        if let Some(yours) = lanes.iter_mut().find(|s| s.lane == Lane::YourTurn) {
+            self.kept = FILTERS.map(|f| yours.rows.iter().filter(|r| f.keeps(r)).count());
+            let filter = self.filter;
+            yours.rows.retain(|r| filter.keeps(r));
+        }
+        let section = |s: uplink_api::Section| {
+            let deferred = s.lane == Lane::Deferred;
+            Section {
+                title: s.lane.title().into(),
+                color: Some(lane_color(s.lane, cx)),
+                aside: deferred.then(|| coming_back(&s.rows).into()),
+                foldable: deferred,
+                rows: s.rows.into_iter().map(BoardRow).collect(),
+            }
         };
-        let (left, right) = (sections(left), sections(right));
+        let (left, right): (Vec<_>, Vec<_>) =
+            lanes.into_iter().partition(|s| s.lane == Lane::YourTurn);
+        let left: Vec<_> = left.into_iter().map(section).collect();
+        let right = std::iter::once(Section {
+            title: "Reviews".into(),
+            color: Some(appearance::get(cx).base.lane.needs_you.0),
+            aside: None,
+            foldable: false,
+            rows: reviews.into_iter().map(BoardRow).collect(),
+        })
+        .chain(right.into_iter().map(section))
+        .collect();
         self.left.update(cx, |list, cx| list.set_sections(left, cx));
         self.right
             .update(cx, |list, cx| list.set_sections(right, cx));
         cx.notify();
+    }
+
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.reload(cx);
+    }
+
+    fn next_filter(&mut self, cx: &mut Context<Self>) {
+        let at = FILTERS.iter().position(|f| *f == self.filter).unwrap_or(0);
+        self.set_filter(FILTERS[(at + 1) % FILTERS.len()], cx);
     }
 
     fn list(&self) -> &Entity<List<BoardRow>> {
@@ -167,6 +209,40 @@ impl BoardScreen {
                 navigate(Route::new(plugin, key.clone()), window, cx)
             }
             None => {}
+        }
+    }
+}
+
+/// A row the reviews plugin adds: it goes to the right, under Reviews.
+fn review(r: &ApiRow) -> bool {
+    r.kind == Kind::Pr && matches!(r.target, Target::Plugin { .. })
+}
+
+/// A lane's rows, less reviews, which have their own section and badge.
+pub(super) fn count(board: &Board, lane: Lane) -> usize {
+    board
+        .sections
+        .iter()
+        .find(|s| s.lane == lane)
+        .map_or(0, |s| s.rows.iter().filter(|r| !review(r)).count())
+}
+
+impl Filter {
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Unread => "Unread",
+            Filter::You => "@you",
+            Filter::Agent => "@agent",
+        }
+    }
+
+    fn keeps(self, r: &ApiRow) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Unread => r.fresh,
+            Filter::You => r.who == "you",
+            Filter::Agent => r.who == "agent",
         }
     }
 }
@@ -228,11 +304,59 @@ impl Screen for BoardScreen {
         .collect()
     }
 
+    /// The filters on Your turn, each with how many rows it keeps.
+    fn status(&self, cx: &App) -> Option<AnyElement> {
+        let a = appearance::get(cx);
+        let chips = FILTERS.iter().zip(self.kept).map(|(&f, n)| {
+            let on = f == self.filter;
+            let this = self.this.clone();
+            a.text(div(), &a.base.text_style.meta)
+                .id(f.label())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(26.))
+                .px(px(10.))
+                .rounded(px(a.frame.radius.button))
+                .cursor_pointer()
+                .map(|el| {
+                    if on {
+                        el.bg(a.accent.soft)
+                            .border_1()
+                            .border_color(a.accent.line)
+                            .text_color(a.base.text.primary.0)
+                    } else {
+                        el.bg(a.base.fill.raised.0)
+                            .text_color(a.base.text.secondary.0)
+                            .hover(|el| el.bg(a.base.fill.hover.0))
+                    }
+                })
+                .child(f.label())
+                .child(
+                    a.text(div(), &a.base.text_style.mono_meta)
+                        .text_color(a.base.text.tertiary.0)
+                        .child(n.to_string()),
+                )
+                .on_click(move |_, _, cx| {
+                    this.update(cx, |this, cx| this.set_filter(f, cx)).ok();
+                })
+        });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(chips)
+                .into_any_element(),
+        )
+    }
+
     fn hints(&self) -> Vec<Hint> {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
             Hint::new("H L", "Side"),
+            Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
             Hint::new("T", "Add task"),
             Hint::new("S", "Start agent"),
@@ -264,6 +388,7 @@ impl Render for BoardScreen {
             .flex()
             .gap(px(gap))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &NextFilter, _, cx| this.next_filter(cx)))
             .on_action(cx.listener(|this, _: &LeftSide, w, cx| this.side(false, w, cx)))
             .on_action(cx.listener(|this, _: &RightSide, w, cx| this.side(true, w, cx)))
             .on_action(cx.listener(|this, _: &Defer, w, cx| this.on_unit(w, cx, commands::defer)))
@@ -291,40 +416,14 @@ impl Row for BoardRow {
         self.0.id.clone()
     }
 
-    fn group(&self, cx: &App) -> Option<Group> {
-        let a = appearance::get(cx);
-        let (title, color, aside) = match self.0.focus? {
-            Focus::Now => (
-                "Now",
-                a.base.status.danger.color.0,
-                "an agent asks, or it cannot wait",
-            ),
-            Focus::New => (
-                "New",
-                a.accent.accent,
-                "not opened yet · longest waiting first",
-            ),
-            Focus::Seen => (
-                "Seen",
-                a.base.text.tertiary.0,
-                "opened · longest ignored first",
-            ),
-        };
-        Some(Group {
-            title: title.into(),
-            color,
-            aside: aside.into(),
-        })
-    }
-
     fn render(&self, selected: bool, _: &mut Window, cx: &mut App) -> AnyElement {
         let a = appearance::get(cx);
         let r = &self.0;
         let types = &a.base.text_style;
         let text = &a.base.text;
         let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit;
-        let strong = r.fresh || r.focus == Some(Focus::Now);
-        let quiet = r.lane == Lane::Deferred || (on_you && !strong);
+        let unread = r.fresh;
+        let quiet = r.lane == Lane::Deferred || (on_you && !unread);
         let title = a
             .text(div(), &types.row_title)
             .min_w_0()
@@ -334,7 +433,7 @@ impl Row for BoardRow {
             } else {
                 text.primary.0
             })
-            .when(strong, |el| el.font_weight(FontWeight::SEMIBOLD))
+            .when(unread, |el| el.font_weight(FontWeight::SEMIBOLD))
             .truncate()
             .child(r.title.clone());
         let context = a
@@ -345,6 +444,8 @@ impl Row for BoardRow {
             .gap(px(6.))
             .text_color(if r.asking {
                 a.base.status.warn.color.0
+            } else if quiet {
+                text.tertiary.0
             } else {
                 text.secondary.0
             })
@@ -394,6 +495,8 @@ impl Row for BoardRow {
             .h(px(m.height))
             .py(px(m.padding_y))
             .px(px(10.))
+            .rounded(px(a.frame.radius.control))
+            .when(unread, |el| el.bg(a.base.fill.raised.0))
             .flex()
             .items_center()
             .gap(px(12.))

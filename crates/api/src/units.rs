@@ -51,7 +51,7 @@ impl<'a> Units<'a> {
             }
         }
         if let Some(yours) = sections.iter_mut().find(|s| s.lane == Lane::YourTurn) {
-            yours.rows.sort_by_key(|r| r.focus);
+            yours.rows.sort_by_key(|r| std::cmp::Reverse(r.since));
         }
         Board { sections }
     }
@@ -336,7 +336,6 @@ impl<'a> Units<'a> {
             asking: e.item.asking || turn == Turn::Asking,
             fresh: on_you && e.item.unread(),
             mark: e.item.mark,
-            focus: on_you.then(|| e.item.focus()),
             live: e.live,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
