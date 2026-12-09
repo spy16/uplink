@@ -389,7 +389,7 @@ impl Shell {
     fn render_frame(&self, content: Option<AnyView>, cx: &mut Context<Self>) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
-        let rail = l.sidebar == SidebarStyle::Rail;
+        let rail = l.sidebar != SidebarStyle::Full;
         let left = l.sidebar_side == Side::Left;
         let sidebar = self.sidebar.then(|| {
             if rail {
@@ -749,56 +749,70 @@ impl Shell {
         let main: Vec<_> = main.into_iter().map(|p| entry(p, cx)).collect();
         let pinned: Vec<_> = pinned.into_iter().map(|p| entry(p, cx)).collect();
         let workspace = ctx::workspace(cx);
-        if l.sidebar_panel {
-            widgets::panel(Surface::Sidebar, cx)
-        } else {
-            div()
-        }
-        .w(px(l.rail_width))
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(4.))
-        .py(px(8.))
-        .child(
-            div()
-                .id("rail-workspace")
-                .size(px(RAIL_BUTTON - 6.))
-                .mb(px(6.))
-                .flex()
+        let column = |el: Div| {
+            el.flex()
+                .flex_col()
                 .items_center()
-                .justify_center()
-                .rounded(px(a.frame.radius.button))
-                .bg(a.accent.accent)
-                .text_color(a.accent.ink)
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
+                .gap(px(4.))
                 .child(
-                    workspace
-                        .chars()
-                        .next()
-                        .unwrap_or('?')
-                        .to_uppercase()
-                        .to_string(),
+                    div()
+                        .id("rail-workspace")
+                        .size(px(RAIL_BUTTON - 6.))
+                        .mb(px(6.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(a.frame.radius.button))
+                        .bg(a.accent.accent)
+                        .text_color(a.accent.ink)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .child(
+                            workspace
+                                .chars()
+                                .next()
+                                .unwrap_or('?')
+                                .to_uppercase()
+                                .to_string(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.next_workspace(window, cx)),
+                        ),
                 )
-                .on_click(cx.listener(|this, _, window, cx| this.next_workspace(window, cx))),
-        )
-        .children(main)
-        .when(!pinned.is_empty(), |el| {
-            el.child(
-                div()
-                    .w(px(RAIL_BUTTON - 12.))
-                    .h(px(1.))
-                    .my(px(6.))
-                    .bg(a.frame.panel.hairline.0),
-            )
-            .children(pinned)
+                .children(main)
+                .when(!pinned.is_empty(), |el| {
+                    el.child(
+                        div().w(px(RAIL_BUTTON - 12.)).h(px(1.)).my(px(6.)).bg(a
+                            .frame
+                            .panel
+                            .hairline
+                            .0),
+                    )
+                    .children(pinned)
+                })
+        };
+        let mode = (!a.themed()).then(|| mode_button("rail-mode", &a));
+        let slot = div().w(px(l.rail_width)).h_full().flex_shrink_0();
+        if l.sidebar == SidebarStyle::Float {
+            return slot.flex().items_center().justify_center().child(
+                column(widgets::panel(Surface::Sidebar, cx))
+                    .p(px(6.))
+                    .rounded(px(RAIL_BUTTON / 2. + 6.))
+                    .children(mode),
+            );
+        }
+        column(if l.sidebar_panel {
+            widgets::panel(Surface::Sidebar, cx)
+                .w(px(l.rail_width))
+                .h_full()
+                .flex_shrink_0()
+        } else {
+            slot
         })
+        .py(px(8.))
         .child(div().flex_1())
-        .when(!a.themed(), |el| el.child(mode_button("rail-mode", &a)))
+        .children(mode)
     }
 }
 

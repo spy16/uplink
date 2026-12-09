@@ -27,7 +27,7 @@ const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
 /// Themes of your own, under the home folder.
-const FRAMES: [(&str, &str); 9] = [
+const FRAMES: [(&str, &str); 10] = [
     (
         "solid",
         include_str!("../assets/appearance/frame-solid.toml"),
@@ -55,6 +55,10 @@ const FRAMES: [(&str, &str); 9] = [
         include_str!("../assets/appearance/frame-cockpit.toml"),
     ),
     ("dock", include_str!("../assets/appearance/frame-dock.toml")),
+    (
+        "float",
+        include_str!("../assets/appearance/frame-float.toml"),
+    ),
 ];
 const IMAGES: [(&str, &[u8]); 5] = [
     (
@@ -206,6 +210,8 @@ pub enum SidebarStyle {
     #[default]
     Full,
     Rail,
+    /// A rail as a pill, centred top to bottom.
+    Float,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

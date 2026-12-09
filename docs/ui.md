@@ -17,7 +17,7 @@ hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front
 
 [appearance]
 # theme = "nord"          # below; its keys under any set here
-frame = "solid"           # solid | tight | rounded | flush | rail | zen | glass | cockpit | dock
+frame = "solid"           # solid | tight | rounded | flush | rail | float | zen | glass | cockpit | dock
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
 backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
 # accent = "#FFC86B"      # over the backdrop's; required with images of your own
@@ -50,7 +50,7 @@ card = "#2E3440"
 
 [layout]                  # any key of a frame's [layout], and:
 panel_gap = 4
-sidebar = "rail"          # full | rail (icons only)
+sidebar = "rail"          # full | rail (icons only) | float (a centred pill of icons)
 sidebar_side = "right"    # left | right
 sidebar_panel = false     # on the backdrop, no panel
 toolbar = { show = true, panel = false, items = ["title", "spacer", "status"] }

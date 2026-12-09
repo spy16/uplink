@@ -1,0 +1,57 @@
+# Uplink frame style: FLOAT
+# A floating pill of icons, centred top to bottom; flat bars around one card.
+
+[meta]
+id = "float"
+label = "Float"
+description = "A floating pill of icons, centred; flat bars around one card."
+
+[layout]
+rail_width = 60
+window_inset = 8
+panel_gap = 8
+sidebar_width = 232
+sidebar_padding = [10, 8, 10, 8]
+panel_padding_x = 16
+separator = "gap"
+nav_active = "fill"
+toolbar_mode = "floating"
+toolbar_height = 40
+toolbar_title_layout = "inline"
+toolbar_title_size = 16
+search_width = 280
+search_height = 34
+status_strip_height = 44
+tab_bar_height = 42
+tab_style = "pill"
+hint_bar_height = 30
+sidebar = "float"
+sidebar_panel = false
+status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
+
+[radius]
+panel = 12
+overlay = 16
+control = 8
+button = 9
+chip = 5
+
+[panel]
+border_width = 1
+shadow = { offset_y = 12, blur = 36, color = "#000000", alpha = 0.32 }
+
+[surface_alpha]
+sidebar = 0.97
+toolbar = 0.97
+card = 1.0
+reading = 1.0
+terminal = 1.0
+hint_bar = 0.97
+overlay = 1.0
+
+[scrim]
+base_alpha = 0.30
+bands = true
+band_top = { alpha = 0.62, length = 110 }
+band_bottom = { alpha = 0.66, length = 110 }
+band_left = { alpha = 0.52, length = 160 }
