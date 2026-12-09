@@ -40,6 +40,9 @@ const POLL: Duration = Duration::from_millis(300);
 const RELOCATE: u32 = 10;
 /// The conversation's column.
 const MEASURE: f32 = 780.;
+/// Space under a message, and under a step.
+const ENTRY_GAP: f32 = 14.;
+const STEP_GAP: f32 = 6.;
 const OUTPUT_HEIGHT: f32 = 320.;
 /// The pane's last lines shown with a permission prompt.
 const PROMPT_LINES: usize = 18;
@@ -270,11 +273,15 @@ impl Stream {
                 .map_or(&[][..], |t| &t.entries[..]);
             let run = run(entries, ix);
             let live = run.end == entries.len() && self.since.is_some();
-            let folded = (run.len() > 1 && !live).then(|| {
+            let fold = match live {
+                true => run.start..run.end - 1,
+                false => run,
+            };
+            let folded = (fold.len() > 1 && fold.contains(&ix)).then(|| {
                 (
-                    run.clone(),
-                    self.runs.contains(&run.start),
-                    (ix == run.start).then(|| entries[run.clone()].to_vec()),
+                    fold.clone(),
+                    self.runs.contains(&fold.start),
+                    (ix == fold.start).then(|| entries[fold.clone()].to_vec()),
                 )
             });
             (entries.get(ix).cloned(), folded)
@@ -288,9 +295,13 @@ impl Stream {
                 None => {}
             }
             if !opened {
-                return frame(head.expect("the run's first entry"));
+                return frame(head.expect("the run's first entry"), STEP_GAP);
             }
         }
+        let gap = match entry.as_ref().is_some_and(step) {
+            true => STEP_GAP,
+            false => ENTRY_GAP,
+        };
         let body = match entry {
             Some(Entry::You(text, pictures)) => {
                 let images = pictures.iter().map(|p| self.picture(p)).collect();
@@ -308,16 +319,19 @@ impl Stream {
             Some(Entry::Note(text)) => note(text, &a),
             None => div().into_any_element(),
         };
-        frame(match head {
-            Some(head) => div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
-                .child(head)
-                .child(body)
-                .into_any_element(),
-            None => body,
-        })
+        frame(
+            match head {
+                Some(head) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(STEP_GAP))
+                    .child(head)
+                    .child(body)
+                    .into_any_element(),
+                None => body,
+            },
+            gap,
+        )
     }
 
     /// A finished run of steps as one line: how many, of what.
@@ -472,29 +486,20 @@ impl Stream {
                 .size(px(a.base.icon.size_small))
                 .text_color(s.ok.color.0)
                 .into_any_element(),
-            Some(_) => {
-                widgets::pill("failed", s.danger.color.0, a.tint(s.danger), cx).into_any_element()
-            }
+            Some(_) => Icon::new(IconName::X)
+                .size(px(a.base.icon.size_small))
+                .text_color(s.danger.color.0)
+                .into_any_element(),
         };
         let failed = tool.result.as_ref().is_some_and(|o| !o.ok);
-        let header = div()
-            .id(SharedString::from(format!("tool-{ix}")))
-            .px(px(12.))
-            .py(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .cursor_pointer()
-            .hover(|el| el.bg(a.base.fill.hover.0))
-            .child(
-                Icon::new(icon)
-                    .size(px(a.base.icon.size_small))
-                    .text_color(a.base.text.tertiary.0),
-            )
+        let header = disclosure(SharedString::from(format!("tool-{ix}")), open, a)
+            .gap(px(8.))
+            .child(Icon::new(icon).size(px(a.base.icon.size_small)))
             .child(
                 div()
                     .flex_shrink_0()
                     .font_weight(FontWeight::MEDIUM)
+                    .when(failed, |el| el.text_color(s.danger.color.0))
                     .child(tool.name.clone()),
             )
             .child(
@@ -506,40 +511,24 @@ impl Stream {
                     .child(arg),
             )
             .child(state)
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(a.base.icon.size_small))
-                .text_color(a.base.text.tertiary.0),
-            )
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(ix, cx)));
         let todos = (tool.name == "TodoWrite").then(|| todos(&tool.input, a));
         div()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .rounded(px(a.frame.radius.control))
-            .border_1()
-            .border_color(if failed {
-                s.danger.color.0.alpha(0.35)
-            } else {
-                a.frame.panel.hairline.0
-            })
-            .bg(a.base.fill.inset_card.0)
+            .gap(px(6.))
             .child(header)
             .children(todos)
             .when(open, |el| {
                 el.child(
                     div()
-                        .px(px(12.))
-                        .py(px(10.))
+                        .ml(px(5.))
+                        .pl(px(12.))
+                        .py(px(4.))
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .border_t_1()
+                        .border_l_2()
                         .border_color(a.frame.panel.hairline.0)
                         .children(detail(ix, &tool, a)),
                 )
@@ -1156,14 +1145,14 @@ fn disclosure(id: SharedString, open: bool, a: &Appearance) -> gpui::Stateful<Di
 }
 
 /// A tool's icon and its most telling argument.
-/// An entry in the stream's column, spaced from the next.
-fn frame(body: AnyElement) -> AnyElement {
+/// An entry in the stream's column, `gap` above the next.
+fn frame(body: AnyElement, gap: f32) -> AnyElement {
     div()
         .w_full()
         .flex()
         .justify_center()
         .px(px(20.))
-        .pb(px(14.))
+        .pb(px(gap))
         .child(div().w_full().max_w(px(MEASURE)).child(body))
         .into_any_element()
 }
