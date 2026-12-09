@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, KeyBinding, SharedString, Window};
+use gpui::{App, Hsla, KeyBinding, SharedString, Window};
 use gpui_kit::component::IconName;
 use uplink_api::Lane;
 
@@ -28,6 +28,17 @@ pub struct Page {
     pub badge: Option<usize>,
     /// Whether its agent is running, for a page that is one.
     pub live: Option<bool>,
+}
+
+/// Work under way or waiting on you, at the right of the status bar.
+#[derive(Clone)]
+pub struct Status {
+    pub text: SharedString,
+    pub color: Hsla,
+    /// Under way: a spinner leads it, else a dot.
+    pub working: bool,
+    /// Where a click goes.
+    pub route: Route,
 }
 
 /// What a command does when chosen.
@@ -58,6 +69,11 @@ pub trait UiPlugin: 'static {
     fn id(&self) -> &'static str;
 
     fn pages(&self, _cx: &App) -> Vec<Page> {
+        Vec::new()
+    }
+
+    /// What it shows in the status bar, on every screen.
+    fn status(&self, _cx: &App) -> Vec<Status> {
         Vec::new()
     }
 

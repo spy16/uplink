@@ -1,12 +1,17 @@
 mod list;
 mod review;
 
-use gpui::{App, KeyBinding, Window, actions, prelude::*};
+use std::collections::HashMap;
+
+use gpui::{App, Global, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::component::IconName;
 use uplink_api::Event;
-use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt_described};
+use uplink_ui::appearance;
+use uplink_ui::{
+    AnyScreen, Command, Page, Route, Status, UiPlugin, ctx, navigate, prompt_described,
+};
 
-use crate::api::{self, ID};
+use crate::api::{self, ID, ReviewView, Section};
 use list::ReviewsScreen;
 use review::ReviewScreen;
 
@@ -35,6 +40,21 @@ actions!(
 );
 
 pub struct ReviewsUi;
+
+/// Each workspace's PRs under way and drafts waiting on you, for the sidebar
+/// and the status bar.
+#[derive(Default)]
+struct Pulse(HashMap<String, Counts>);
+
+#[derive(Default, PartialEq)]
+struct Counts {
+    /// Keys of the PRs a session is drafting for.
+    working: Vec<String>,
+    /// Drafts you have not submitted.
+    waiting: usize,
+}
+
+impl Global for Pulse {}
 
 /// Whether an event changes what the reviews screens show.
 fn shows(event: &Event, cx: &App) -> bool {
@@ -85,15 +105,54 @@ impl UiPlugin for ReviewsUi {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    fn pages(&self, cx: &App) -> Vec<Page> {
         vec![Page {
             route: list_route(),
             title: "Reviews".into(),
             icon: IconName::Github,
             pinned: false,
-            badge: None,
-            live: None,
+            badge: counts(cx).map(|c| c.waiting),
+            live: counts(cx).map(|c| !c.working.is_empty()),
         }]
+    }
+
+    fn status(&self, cx: &App) -> Vec<Status> {
+        let Some(c) = counts(cx) else {
+            return Vec::new();
+        };
+        let a = appearance::get(cx);
+        let mut out = Vec::new();
+        match c.working.as_slice() {
+            [] => {}
+            [key] => out.push(Status {
+                text: format!("Reviewing {}", api::short(key)).into(),
+                color: a.base.status.working.color.0,
+                working: true,
+                route: list_route(),
+            }),
+            keys => out.push(Status {
+                text: format!("Reviewing {} PRs", keys.len()).into(),
+                color: a.base.status.working.color.0,
+                working: true,
+                route: list_route(),
+            }),
+        }
+        if c.waiting > 0 {
+            out.push(Status {
+                text: match c.waiting {
+                    1 => "1 draft needs you".into(),
+                    n => format!("{n} drafts need you").into(),
+                },
+                color: a.base.lane.needs_you.0,
+                working: false,
+                route: list_route(),
+            });
+        }
+        out
+    }
+
+    fn install(&self, cx: &mut App) {
+        watch(cx);
     }
 
     fn open(&self, route: &Route, _: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
@@ -178,4 +237,58 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("up", PrevComment, pr),
         ]
     }
+}
+
+fn counts(cx: &App) -> Option<&Counts> {
+    cx.try_global::<Pulse>()?.0.get(&*ctx::workspace(cx))
+}
+
+/// Counts each workspace's reviews again after each burst of its events, off
+/// the main thread, and redraws the sidebar when they change.
+fn watch(cx: &mut App) {
+    cx.set_global(Pulse::default());
+    let host = ctx::host(cx);
+    let rx = host.subscribe();
+    cx.spawn(async move |cx| {
+        let mut due: Vec<String> = host.workspaces().into_iter().map(|w| w.name).collect();
+        loop {
+            for ws in std::mem::take(&mut due) {
+                let (h, name) = (host.clone(), ws.clone());
+                let counted = cx
+                    .background_executor()
+                    .spawn(async move { api::list(&h, &name).map(|r| count(&r)) })
+                    .await;
+                let Ok(counted) = counted else { continue };
+                cx.update(|cx| {
+                    let pulse = &mut cx.global_mut::<Pulse>().0;
+                    if pulse.get(&ws) != Some(&counted) {
+                        pulse.insert(ws, counted);
+                        uplink_ui::refresh_pages(cx);
+                    }
+                });
+            }
+            let Ok(event) = rx.recv().await else { break };
+            due.push(event.workspace().to_string());
+            while let Ok(event) = rx.try_recv() {
+                due.push(event.workspace().to_string());
+            }
+            due.sort();
+            due.dedup();
+        }
+    })
+    .detach();
+}
+
+fn count(reviews: &[ReviewView]) -> Counts {
+    let prs = reviews.iter().flat_map(|r| &r.prs);
+    let mut c = Counts::default();
+    for p in prs {
+        match p.section() {
+            _ if p.redraft().is_some() => c.working.push(p.key.clone()),
+            Section::Reviewing => c.working.push(p.key.clone()),
+            Section::Draft => c.waiting += 1,
+            Section::Submitted => {}
+        }
+    }
+    c
 }

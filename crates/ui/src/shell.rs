@@ -1,4 +1,4 @@
-//! The window: sidebar, toolbar, the screen on show, the footer of keys, and
+//! The window: sidebar, toolbar, the screen on show, the status bar, and
 //! an overlay slot (palette, prompts). It knows plugins only through
 //! [`UiPlugin`].
 
@@ -13,7 +13,7 @@ use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{self, Band, NavActive, Surface, TitleLayout, ToolbarMode};
 use crate::browser::Browser;
-use crate::{AnyScreen, Page, Route, UiPlugin, ctx, widgets};
+use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, widgets};
 
 actions!(
     shell,
@@ -451,18 +451,49 @@ impl Shell {
             }))
     }
 
-    /// The bar of keys, for a screen that lists some.
-    fn render_hints(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The bar at the bottom: the screen's keys, then what the plugins have
+    /// under way or waiting on you.
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let hints = self
             .screen
             .as_ref()
             .map(|s| s.hints(cx))
             .unwrap_or_default();
-        if hints.is_empty() {
-            return None;
-        }
-        let bar = widgets::panel(Surface::HintBar, cx)
+        let statuses: Vec<Status> = self.plugins.iter().flat_map(|p| p.status(cx)).collect();
+        let statuses: Vec<_> = statuses
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let route = s.route.clone();
+                a.text(div(), &a.base.text_style.meta)
+                    .id(("status", i))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(a.frame.radius.control))
+                    .text_color(a.base.text.primary.0)
+                    .cursor_pointer()
+                    .hover(|el| el.bg(a.base.fill.hover.0))
+                    .child(if s.working {
+                        widgets::spinner(("status-spin", i), s.color, 13., cx)
+                    } else {
+                        div()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(s.color)
+                            .into_any_element()
+                    })
+                    .child(s.text)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open(route.clone(), true, window, cx)
+                    }))
+            })
+            .collect();
+        widgets::panel(Surface::HintBar, cx)
             .h(px(a.frame.layout.hint_bar_height))
             .flex_shrink_0()
             .flex()
@@ -473,14 +504,22 @@ impl Shell {
             .when(a.hairline(), |el| {
                 el.border_t_1().border_color(a.frame.panel.hairline.0)
             })
-            .children(
-                hints
-                    .into_iter()
-                    .map(|h| widgets::hint(h.key, &h.label, cx)),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(20.))
+                    .overflow_hidden()
+                    .children(
+                        hints
+                            .into_iter()
+                            .map(|h| widgets::hint(h.key, &h.label, cx)),
+                    ),
             )
-            .child(div().flex_1())
-            .child(widgets::hint("⌘K", "Commands", cx));
-        Some(bar)
+            .children(statuses)
+            .child(widgets::hint("⌘K", "Commands", cx))
     }
 }
 
@@ -647,7 +686,7 @@ impl Render for Shell {
                             .gap(px(l.panel_gap))
                             .child(self.render_toolbar(cx))
                             .child(div().flex_1().min_h_0().children(content))
-                            .children(self.render_hints(cx)),
+                            .child(self.render_status_bar(cx)),
                     )
                     .when(self.browsing, |el| {
                         el.child(

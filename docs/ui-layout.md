@@ -35,13 +35,13 @@ No backdrop blur anywhere. Separation comes from opacity, hairline borders, the 
 │ │         │     │ screen content (panels, stacked with gap)        │ │
 │ │         │     │                                                  │ │
 │ │         │     ├─ gap ───────────────────────────────────────────┤ │
-│ │         │     │ hint bar                                         │ │
+│ │         │     │ status bar                                       │ │
 │ └─────────┘     └──────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - Outer padding `F.layout.window_inset`; sidebar and main column separated by `F.layout.panel_gap`.
-- Main column = vertical stack with `F.layout.panel_gap` between toolbar, content and hint bar.
+- Main column = vertical stack with `F.layout.panel_gap` between toolbar, content and status bar.
 
 ### Sidebar (`F.layout.sidebar_width`, full height, panel, surface `sidebar`)
 Padding `F.layout.sidebar_padding`. Top to bottom:
@@ -69,8 +69,8 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
 - Right: **search field** `F.layout.search_width × search_height`, radius `F.radius.button`,
   fill `#05060B` @ .70, border white .09, search icon, placeholder "Search or run…", keycap ⌘K. Focused: see `B.focus.field`.
 
-### Hint bar (panel, surface `hint_bar`, height `F.layout.hint_bar_height`)
-Left-aligned groups `[keycap(s)] Label` with 20px between groups; spacer; `⌘K Commands` right-aligned.
+### Status bar (panel, surface `hint_bar`, height `F.layout.hint_bar_height`), on every screen
+Left-aligned groups `[keycap(s)] Label` with 20px between groups; spacer; each plugin's `UiPlugin::status` (a spinner for work under way, else a dot; a click opens its route); `⌘K Commands` right-aligned.
 Hints are listed per screen below. When `separator = "hairline"` it gets a top hairline instead of a gap.
 
 ---

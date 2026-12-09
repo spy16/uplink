@@ -30,7 +30,7 @@ use gpui_kit::component::{Root, Theme, ThemeMode};
 use uplink_api::Host;
 
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
-pub use plugin::{Command, Hint, Page, Route, UiPlugin};
+pub use plugin::{Command, Hint, Page, Route, Status, UiPlugin};
 pub use prompt::{edit, prompt, prompt_described, prompt_previewed};
 pub use screen::{AnyScreen, Screen, Span};
 pub use shell::{
