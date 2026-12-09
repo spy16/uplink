@@ -524,7 +524,7 @@ impl Shell {
         let el = match name {
             "title" => drag_area(self.title(cx)).into_any_element(),
             "status" => div()
-                .min_w_0()
+                .flex_shrink_0()
                 .max_w(relative(0.62))
                 .overflow_hidden()
                 .children(self.screen.as_ref().and_then(|s| s.status(cx)))
