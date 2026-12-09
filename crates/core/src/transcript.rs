@@ -3,9 +3,10 @@
 //! grows; a line Claude adds in a shape this does not know is passed over.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
 use serde_json::Value;
@@ -18,6 +19,11 @@ use crate::time;
 const MAX_OUTPUT: usize = 20_000;
 const ASK_TOOL: &str = "AskUserQuestion";
 const INTERRUPTED: &str = "Interrupted";
+/// A subagent quiet this long is taken as dead: a session killed mid-run
+/// never marks its agents finished.
+const STALE: Duration = Duration::from_secs(600);
+/// How much of a subagent's log is read for its latest call.
+const TAIL: u64 = 64 * 1024;
 
 // ===== public types =====
 
@@ -52,6 +58,18 @@ pub struct Picture {
     /// `image/png` and the like.
     pub media: String,
     pub bytes: Arc<[u8]>,
+}
+
+/// A subagent at work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agent {
+    pub description: String,
+    /// Its `subagent_type`.
+    pub kind: String,
+    /// When it started, in ms.
+    pub since: i64,
+    /// Its latest tool call.
+    pub doing: Option<Tool>,
 }
 
 /// One question of an `AskUserQuestion` call.
@@ -143,6 +161,17 @@ impl Transcript {
                 _ => None,
             })
             .filter(|t| t.result.is_none())
+    }
+
+    /// The subagents at work, oldest first, from the `subagents` folder
+    /// Claude Code keeps beside the transcript.
+    pub fn agents(&self) -> Vec<Agent> {
+        let Ok(dir) = std::fs::read_dir(self.path.with_extension("").join("subagents")) else {
+            return Vec::new();
+        };
+        let mut agents: Vec<Agent> = dir.flatten().filter_map(|e| agent(&e.path())).collect();
+        agents.sort_by_key(|a| a.since);
+        agents
     }
 
     /// Adds one line; says the earlier entry it changed, if any.
@@ -313,6 +342,59 @@ pub fn answer_keys(questions: &[Question], picks: &[Vec<usize>]) -> Vec<String> 
 
 // ===== private =====
 
+/// The agent a `<id>.meta.json` describes, unless it is finished.
+fn agent(meta: &Path) -> Option<Agent> {
+    let id = meta.file_name()?.to_str()?.strip_suffix(".meta.json")?;
+    let m: Value = serde_json::from_slice(&std::fs::read(meta).ok()?).ok()?;
+    if m["finished"] == true {
+        return None;
+    }
+    let log = meta.with_file_name(format!("{id}.jsonl"));
+    let quiet = std::fs::metadata(&log).ok()?.modified().ok()?.elapsed();
+    if quiet.unwrap_or_default() > STALE {
+        return None;
+    }
+    let first = BufReader::new(std::fs::File::open(&log).ok()?)
+        .lines()
+        .next()?
+        .ok()?;
+    let since = serde_json::from_str::<Value>(&first).ok()?["timestamp"]
+        .as_str()
+        .and_then(time::from_rfc3339)?;
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Some(Agent {
+        description: s(&m["description"]),
+        kind: s(&m["agentType"]),
+        since,
+        doing: last_call(&log),
+    })
+}
+
+/// The latest tool call in a log.
+fn last_call(log: &Path) -> Option<Tool> {
+    let mut f = std::fs::File::open(log).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    String::from_utf8_lossy(&buf)
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let v = serde_json::from_str::<Value>(line).ok()?;
+            let b = v["message"]["content"]
+                .as_array()?
+                .iter()
+                .rfind(|b| b["type"] == "tool_use")?;
+            Some(Tool {
+                id: b["id"].as_str().unwrap_or_default().to_string(),
+                name: b["name"].as_str().unwrap_or_default().to_string(),
+                input: b["input"].clone(),
+                result: None,
+            })
+        })
+}
+
 /// What you typed, as an entry: a slash command is a note; what Claude Code
 /// adds around a message, and its `[Image #n]` marks, are dropped.
 fn said(text: &str, pictures: Vec<Picture>) -> Option<Entry> {
@@ -478,6 +560,33 @@ mod tests {
         t.read().unwrap();
         assert!(t.since.is_none());
         assert!(t.queued.is_empty());
+    }
+
+    #[test]
+    fn agents_at_work_are_the_unfinished_ones() {
+        let (t, path) = transcript("");
+        let dir = path.with_extension("").join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = r#"{"type":"user","timestamp":"2026-12-09T13:00:00.000Z","message":{"content":"go"}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"pattern":"x"}}]}}
+"#;
+        for (id, meta) in [
+            (
+                "a1",
+                r#"{"description":"Map the code","agentType":"Explore"}"#,
+            ),
+            ("a2", r#"{"description":"Done","finished":true}"#),
+        ] {
+            std::fs::write(dir.join(format!("{id}.meta.json")), meta).unwrap();
+            std::fs::write(dir.join(format!("{id}.jsonl")), log).unwrap();
+        }
+        let agents = t.agents();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].description, "Map the code");
+        assert_eq!(
+            agents[0].doing.as_ref().map(|d| d.name.as_str()),
+            Some("Grep")
+        );
     }
 
     #[test]

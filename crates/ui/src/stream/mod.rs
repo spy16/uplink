@@ -21,7 +21,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use serde_json::Value;
-use uplink_api::core::transcript::{self, Entry, Outcome, Picture, Question, Tool, Transcript};
+use uplink_api::core::transcript::{
+    self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
+};
 use uplink_api::core::{session, time};
 use uplink_api::{Attach, Locate};
 
@@ -45,6 +47,8 @@ const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 /// Where a pasted image is written, for its path to be sent.
 const PASTES: &str = "uplink-images";
 const THUMB: f32 = 56.;
+/// Polls between looking for subagents.
+const AGENTS: u32 = 3;
 /// Three lines of a queued message.
 const QUEUED_HEIGHT: f32 = 84.;
 /// A tool's input keys, most telling first, for its one-line summary.
@@ -81,6 +85,8 @@ pub struct Stream {
     /// transcript's, as last read.
     queued: Vec<String>,
     since: Option<i64>,
+    /// Subagents at work.
+    agents: Vec<Agent>,
     /// The images in your messages, decoded once, by their bytes' address.
     pictures: HashMap<usize, Arc<Image>>,
     _poll: Task<()>,
@@ -126,6 +132,7 @@ impl Stream {
             attached: Vec::new(),
             queued: Vec::new(),
             since: None,
+            agents: Vec::new(),
             pictures: HashMap::new(),
             _composer: sub,
         }
@@ -595,7 +602,6 @@ impl Stream {
                 a.frame.panel.hairline.0
             })
             .bg(a.surface(appearance::Surface::Card))
-            .shadow(a.panel_shadow())
             .capture_action(cx.listener(Self::paste))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.attach(paths.paths().iter().cloned(), cx);
@@ -648,6 +654,7 @@ impl Render for Stream {
             .iter()
             .filter(|_| self.since.is_some())
             .map(|q| queued(q.clone(), &a));
+        let agents = (!self.agents.is_empty()).then(|| agents(&self.agents, &a, cx));
         let composer = self.render_composer(window, &a, cx);
         let column = |el: Div| el.w_full().max_w(px(MEASURE));
         div()
@@ -682,6 +689,7 @@ impl Render for Stream {
                     .items_center()
                     .gap(px(10.))
                     .children(loader.map(column))
+                    .children(agents.map(column))
                     .children(queued.map(column))
                     .children(ask.map(column))
                     .child(column(composer)),
@@ -713,7 +721,7 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, screen, queued, since) = cx
+            let (first, count, screen, queued, since, agents) = cx
                 .background_executor()
                 .spawn(async move {
                     let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
@@ -743,9 +751,18 @@ fn poll(
                         .as_ref()
                         .map(|t| (t.queued.clone(), t.since))
                         .unwrap_or_default();
+                    let agents = (tick % AGENTS == 0)
+                        .then(|| guard.as_ref().map(Transcript::agents).unwrap_or_default());
                     drop(guard);
                     let screen = asking.then(|| session::screen(&name)).flatten();
-                    (first, count, screen.map(|s| tail(&s)), queued, since)
+                    (
+                        first,
+                        count,
+                        screen.map(|s| tail(&s)),
+                        queued,
+                        since,
+                        agents,
+                    )
                 })
                 .await;
             let applied = this.update(cx, |s, cx| {
@@ -761,8 +778,11 @@ fn poll(
                     s.since = since;
                     cx.notify();
                 }
-                // The turn's clock.
-                if since.is_some() {
+                if let Some(agents) = agents {
+                    s.agents = agents;
+                }
+                // The clocks.
+                if since.is_some() || !s.agents.is_empty() {
                     cx.notify();
                 }
             });
@@ -850,12 +870,6 @@ fn queued(text: String, a: &Appearance) -> Div {
 
 /// The turn under way: what it is doing, breathing, and for how long.
 fn loader(since: i64, activity: String, a: &Appearance, cx: &App) -> Div {
-    let secs = ((time::now_ms() - since) / 1000).max(0);
-    let elapsed = match secs {
-        s if s < 60 => format!("{s}s"),
-        s if s < 3600 => format!("{}m {:02}s", s / 60, s % 60),
-        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
-    };
     let label = div().min_w_0().truncate().child(activity);
     let label = if widgets::moving(cx) {
         label
@@ -881,8 +895,87 @@ fn loader(since: i64, activity: String, a: &Appearance, cx: &App) -> Div {
             a.text(div(), &a.base.text_style.mono_meta)
                 .flex_shrink_0()
                 .text_color(a.base.text.tertiary.0)
-                .child(elapsed),
+                .child(elapsed(since)),
         )
+}
+
+/// The subagents at work, a line each: what it was asked, what it is
+/// doing, how long it has run.
+fn agents(agents: &[Agent], a: &Appearance, cx: &App) -> Div {
+    let rows = agents.iter().enumerate().map(|(i, agent)| {
+        let doing = agent.doing.as_ref().map(|t| {
+            let (icon, arg) = summary(t);
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(a.base.text.tertiary.0)
+                .child(Icon::new(icon).size(px(12.)).flex_shrink_0())
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(format!("{} {arg}", t.name)),
+                )
+        });
+        div()
+            .px(px(12.))
+            .py(px(7.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .when(i > 0, |el| {
+                el.border_t_1().border_color(a.frame.panel.hairline.0)
+            })
+            .child(widgets::spinner(
+                SharedString::from(format!("agent-{i}")),
+                a.accent.accent,
+                13.,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(260.))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(agent.description.clone()),
+            )
+            .child(
+                a.text(div(), &a.base.text_style.mono_meta)
+                    .flex_shrink_0()
+                    .text_color(a.base.text.tertiary.0)
+                    .child(agent.kind.clone()),
+            )
+            .children(doing)
+            .child(
+                a.text(div(), &a.base.text_style.mono_meta)
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .text_color(a.base.text.tertiary.0)
+                    .child(elapsed(agent.since)),
+            )
+    });
+    a.text(div(), &a.base.text_style.meta)
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(a.frame.radius.control))
+        .border_1()
+        .border_color(a.frame.panel.hairline.0)
+        .bg(a.base.fill.inset_card.0)
+        .children(rows)
+}
+
+/// How long since `since`, in ms, as `42s`, `3m 07s` or `1h 05m`.
+fn elapsed(since: i64) -> String {
+    match ((time::now_ms() - since) / 1000).max(0) {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m {:02}s", s / 60, s % 60),
+        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+    }
 }
 
 /// Writes a pasted image where Claude Code can read it, named by its bytes.
@@ -1216,7 +1309,6 @@ fn dock(icon: IconName, title: &str, color: gpui::Hsla, a: &Appearance) -> Div {
         .border_1()
         .border_color(color.alpha(0.4))
         .bg(a.surface(appearance::Surface::Card))
-        .shadow(a.panel_shadow())
         .child(
             div()
                 .flex()
