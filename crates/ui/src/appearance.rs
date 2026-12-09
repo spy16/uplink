@@ -27,7 +27,7 @@ const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
 /// Themes of your own, under the home folder.
-const FRAMES: [(&str, &str); 10] = [
+const FRAMES: [(&str, &str); 11] = [
     (
         "solid",
         include_str!("../assets/appearance/frame-solid.toml"),
@@ -58,6 +58,10 @@ const FRAMES: [(&str, &str); 10] = [
     (
         "float",
         include_str!("../assets/appearance/frame-float.toml"),
+    ),
+    (
+        "float-bottom",
+        include_str!("../assets/appearance/frame-float-bottom.toml"),
     ),
 ];
 const IMAGES: [(&str, &[u8]); 5] = [
@@ -220,6 +224,8 @@ pub enum Side {
     #[default]
     Left,
     Right,
+    /// A float sidebar only: a row in the middle of the status bar.
+    Bottom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

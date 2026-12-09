@@ -405,17 +405,17 @@ impl Shell {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
         let rail = l.sidebar != SidebarStyle::Full;
-        let left = l.sidebar_side == Side::Left;
-        let sidebar = self.sidebar.then(|| {
+        let docked = l.sidebar == SidebarStyle::Float && l.sidebar_side == Side::Bottom;
+        let sidebar = (self.sidebar && !docked).then(|| {
             if rail {
-                self.render_rail(cx).into_any_element()
+                self.render_rail(false, cx).into_any_element()
             } else {
                 self.render_sidebar(cx).into_any_element()
             }
         });
-        let (side_left, side_right) = match left {
-            true => (sidebar, None),
-            false => (None, sidebar),
+        let (side_left, side_right) = match l.sidebar_side {
+            Side::Right => (None, sidebar),
+            Side::Left | Side::Bottom => (sidebar, None),
         };
         let toolbar = self.render_bar(Which::Toolbar, cx);
         let status = self.render_bar(Which::Status, cx);
@@ -521,14 +521,30 @@ impl Shell {
                 el.border_t_1().border_color(a.frame.panel.hairline.0)
             }),
         };
+        let docked = which == Which::Status
+            && self.sidebar
+            && l.sidebar == SidebarStyle::Float
+            && l.sidebar_side == Side::Bottom;
         Some(
             el.flex_shrink_0()
+                .relative()
                 .flex()
                 .items_center()
                 .px(px(l.panel_padding_x))
                 .when(lights, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
                 .overflow_hidden()
-                .children(slots),
+                .children(slots)
+                .when(docked, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .child(self.render_rail(true, cx)),
+                    )
+                }),
         )
     }
 
@@ -709,8 +725,9 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The sidebar as a column of icons.
-    fn render_rail(&self, cx: &mut Context<Self>) -> Div {
+    /// The sidebar as a column of icons, or a row of them for a pill at the
+    /// bottom.
+    fn render_rail(&self, row: bool, cx: &mut Context<Self>) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
         let current = self.route.clone();
@@ -767,14 +784,14 @@ impl Shell {
         let workspace = ctx::workspace(cx);
         let column = |el: Div| {
             el.flex()
-                .flex_col()
+                .map(|el| if row { el.flex_row() } else { el.flex_col() })
                 .items_center()
                 .gap(px(4.))
                 .child(
                     div()
                         .id("rail-workspace")
                         .size(px(RAIL_BUTTON - 6.))
-                        .mb(px(6.))
+                        .map(|el| if row { el.mr(px(6.)) } else { el.mb(px(6.)) })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -798,25 +815,25 @@ impl Shell {
                 )
                 .children(main)
                 .when(!pinned.is_empty(), |el| {
-                    el.child(
-                        div().w(px(RAIL_BUTTON - 12.)).h(px(1.)).my(px(6.)).bg(a
-                            .frame
-                            .panel
-                            .hairline
-                            .0),
-                    )
+                    let rule = div().bg(a.frame.panel.hairline.0);
+                    el.child(match row {
+                        true => rule.h(px(RAIL_BUTTON - 12.)).w(px(1.)).mx(px(6.)),
+                        false => rule.w(px(RAIL_BUTTON - 12.)).h(px(1.)).my(px(6.)),
+                    })
                     .children(pinned)
                 })
         };
         let mode = (!a.themed()).then(|| mode_button("rail-mode", &a));
         let slot = div().w(px(l.rail_width)).h_full().flex_shrink_0();
         if l.sidebar == SidebarStyle::Float {
-            return slot.flex().items_center().justify_center().child(
-                column(widgets::panel(Surface::Sidebar, cx))
-                    .p(px(6.))
-                    .rounded(px(RAIL_BUTTON / 2. + 6.))
-                    .children(mode),
-            );
+            let pill = column(widgets::panel(Surface::Sidebar, cx))
+                .p(px(6.))
+                .rounded(px(RAIL_BUTTON / 2. + 6.))
+                .children(mode);
+            return match row {
+                true => pill,
+                false => slot.flex().items_center().justify_center().child(pill),
+            };
         }
         column(if l.sidebar_panel {
             widgets::panel(Surface::Sidebar, cx)
