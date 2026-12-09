@@ -323,7 +323,7 @@ impl Render for Palette {
                                 .items_center()
                                 .text_size(px(16.))
                                 .rounded(px(a.frame.radius.chip))
-                                .bg(a.base.surface.terminal.alpha(0.8))
+                                .bg(a.base.surface.well.alpha(0.8))
                                 .border_1()
                                 .border_color(a.accent.line)
                                 .child(Input::new(&self.input).appearance(false)),

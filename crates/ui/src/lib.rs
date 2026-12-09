@@ -26,7 +26,7 @@ use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
     WindowOptions, actions, prelude::*, px, size,
 };
-use gpui_kit::component::{Root, Theme, ThemeMode};
+use gpui_kit::component::Root;
 use uplink_api::Host;
 
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
@@ -93,26 +93,7 @@ pub fn run(host: Arc<Host>, plugins: impl FnOnce() -> Vec<Rc<dyn UiPlugin>> + 's
 
 fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     gpui_kit::component::init(cx);
-    Theme::change(ThemeMode::Dark, None, cx);
     appearance::init(&host.config().appearance, cx);
-    let a = appearance::get(cx);
-    let term = &a.base.text_style.terminal;
-    cx.set_global(terminal::palette::Palette {
-        background: a.base.surface.terminal.0,
-        cursor: a.accent.accent.alpha(0.7),
-        font_family: a.mono.clone(),
-        font_size: term.size,
-        line_height: term.line_px.map_or(1.4, |l| l / term.size),
-        ..terminal::palette::Palette::dark()
-    });
-    let kit = Theme::global_mut(cx);
-    kit.font_family = a.font.clone();
-    kit.mono_font_family = a.mono.clone();
-    kit.caret = a.accent.accent;
-    kit.selection = a.accent.accent.alpha(0.3);
-    kit.ring = a.accent.line;
-    kit.foreground = a.base.text.primary.0;
-    kit.muted_foreground = a.base.text.tertiary.0;
     let workspace = host.resolve(None).unwrap_or_default();
     cx.set_global(Ctx {
         host,

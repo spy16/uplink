@@ -1,7 +1,9 @@
 //! The look: a painted backdrop under a scrim, and panels floating over it.
 //! Every number and colour a view paints with comes from here. The tokens
-//! ship in `assets/appearance/`; the `[appearance]` section of the base config
-//! picks a frame style and a backdrop.
+//! ship in `assets/appearance/`: `base.toml` and a frame style for the
+//! shapes, a palette for the colours of the light or dark mode. The
+//! `[appearance]` section of the base config picks the frame, the backdrop and
+//! the mode.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -10,8 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
-    SharedString, Styled, point, px, relative, rgb,
+    SharedString, Styled, WindowAppearance, point, px, relative, rgb,
 };
+use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
 use uplink_api::Lane;
 
@@ -19,7 +22,13 @@ use uplink_api::Lane;
 
 const BASE: &str = include_str!("../assets/appearance/base.toml");
 const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
-const FRAMES: [(&str, &str); 3] = [
+const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
+const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
+const FRAMES: [(&str, &str); 4] = [
+    (
+        "solid",
+        include_str!("../assets/appearance/frame-solid.toml"),
+    ),
     (
         "rounded",
         include_str!("../assets/appearance/frame-rounded.toml"),
@@ -55,17 +64,20 @@ const IMAGES: [(&str, &[u8]); 5] = [
         include_bytes!("../assets/appearance/backdrops/aurora.jpg"),
     ),
 ];
-const DEFAULT_FRAME: &str = "tight";
+const DEFAULT_FRAME: &str = "solid";
 const FALLBACK_UI: &str = ".SystemUIFont";
 const FALLBACK_MONO: [&str; 2] = ["SF Mono", "Menlo"];
 const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 /// How often a folder of backdrops turns over when config does not say.
 const DEFAULT_ROTATE_MINUTES: u64 = 30;
+/// The most lightness the accent keeps in light mode, so it reads on white.
+const LIGHT_ACCENT_L: f32 = 0.42;
 
 // ===== public types =====
 
 #[derive(Clone)]
 pub struct Appearance {
+    pub mode: Mode,
     pub frame: Frame,
     pub base: Base,
     pub accent: Accent,
@@ -79,6 +91,16 @@ pub struct Appearance {
     /// The token fonts, or the system's when they are not installed.
     pub font: SharedString,
     pub mono: SharedString,
+    settings: Rc<Settings>,
+    /// The backdrop's accent as given, before the mode adjusts it.
+    given: Accent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Dark,
+    Light,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -331,6 +353,8 @@ pub struct Surfaces {
     pub card: Color,
     pub reading: Color,
     pub terminal: Color,
+    /// Inset wells: code excerpts, fields.
+    pub well: Color,
     pub hint_bar: Color,
     pub overlay: Color,
     pub scrim: Color,
@@ -493,24 +517,10 @@ pub fn init(config: &toml::Table, cx: &mut App) {
             eprintln!("uplink: [appearance]: {e}");
             Settings::default()
         });
-    let mut base: Base = toml::from_str(BASE).expect("base.toml");
-    if let Some(size) = settings.terminal_font_size {
-        let term = &mut base.text_style.terminal;
-        term.line_px = term.line_px.map(|l| l * size / term.size);
-        term.size = size;
-    }
+    let mode = settings.mode.unwrap_or_else(|| system(cx));
+    let (frame, base) = shapes(&settings, mode);
     let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
-    let frame = settings.frame.as_deref().unwrap_or(DEFAULT_FRAME);
-    let frame = FRAMES
-        .iter()
-        .find(|(id, _)| *id == frame)
-        .unwrap_or_else(|| {
-            eprintln!("uplink: no frame style {frame:?}; using {DEFAULT_FRAME}");
-            &FRAMES[1]
-        })
-        .1;
-    let frame: Frame = toml::from_str(frame).expect("frame-*.toml");
-    let (images, accent) = backdrop(&settings, &backdrops, &base);
+    let (images, given) = backdrop(&settings, &backdrops, &base);
     let rotate = (images.len() > 1)
         .then(|| settings.rotate_minutes.unwrap_or(DEFAULT_ROTATE_MINUTES))
         .filter(|&m| m > 0)
@@ -534,18 +544,40 @@ pub fn init(config: &toml::Table, cx: &mut App) {
         .find(|f| installed(f))
         .unwrap_or(FALLBACK_MONO[1])
         .to_string();
-    cx.set_global(Current(Rc::new(Appearance {
-        frame,
-        base,
-        accent,
-        backdrops: Rc::new(images),
-        at,
-        rotate,
-        density: settings.density,
-        scrim_boost: settings.scrim_boost,
-        font: font.into(),
-        mono: mono.into(),
-    })));
+    set(
+        Appearance {
+            mode,
+            frame,
+            base,
+            accent: tuned(given, mode),
+            backdrops: Rc::new(images),
+            at,
+            rotate,
+            density: settings.density,
+            scrim_boost: settings.scrim_boost,
+            font: font.into(),
+            mono: mono.into(),
+            settings: Rc::new(settings),
+            given,
+        },
+        cx,
+    );
+}
+
+/// Switches between light and dark, until the next start.
+pub fn toggle_mode(cx: &mut App) {
+    let mode = match get(cx).mode {
+        Mode::Dark => Mode::Light,
+        Mode::Light => Mode::Dark,
+    };
+    switch(mode, cx);
+}
+
+/// Follows the system's light or dark, unless config names a mode.
+pub fn follow_system(cx: &mut App) {
+    if get(cx).settings.mode.is_none() {
+        switch(system(cx), cx);
+    }
 }
 
 /// Shows the next image of a backdrop folder.
@@ -694,6 +726,8 @@ impl Global for Current {}
 #[serde(default)]
 struct Settings {
     frame: Option<String>,
+    /// `light` or `dark`; the system's when absent.
+    mode: Option<Mode>,
     /// An id from backdrops.toml, a path to an image, or a folder of them.
     backdrop: Option<String>,
     /// Required with an image of your own.
@@ -781,6 +815,131 @@ fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSour
     (images, accent(default, color.unwrap_or(default.accent.0)))
 }
 
+/// The frame and the base tokens, with the mode's palette over them.
+fn shapes(settings: &Settings, mode: Mode) -> (Frame, Base) {
+    let palette: toml::Table = toml::from_str(match mode {
+        Mode::Dark => DARK,
+        Mode::Light => LIGHT,
+    })
+    .expect("palette-*.toml");
+    let mut base: toml::Table = toml::from_str(BASE).expect("base.toml");
+    merge(&mut base, &palette);
+    let mut base: Base = toml::Value::Table(base).try_into().expect("base tokens");
+    if let Some(size) = settings.terminal_font_size {
+        let term = &mut base.text_style.terminal;
+        term.line_px = term.line_px.map(|l| l * size / term.size);
+        term.size = size;
+    }
+    let frame = settings.frame.as_deref().unwrap_or(DEFAULT_FRAME);
+    let frame = FRAMES
+        .iter()
+        .find(|(id, _)| *id == frame)
+        .unwrap_or_else(|| {
+            eprintln!("uplink: no frame style {frame:?}; using {DEFAULT_FRAME}");
+            &FRAMES[0]
+        })
+        .1;
+    let mut frame: toml::Table = toml::from_str(frame).expect("frame-*.toml");
+    if let Some(panel) = palette.get("panel").and_then(|p| p.as_table()) {
+        let mut over = toml::Table::new();
+        over.insert("panel".into(), toml::Value::Table(panel.clone()));
+        merge(&mut frame, &over);
+    }
+    let frame: Frame = toml::Value::Table(frame).try_into().expect("frame tokens");
+    (frame, base)
+}
+
+/// Lays `over` onto `into`, table by table.
+fn merge(into: &mut toml::Table, over: &toml::Table) {
+    for (key, value) in over {
+        match (into.get_mut(key), value) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => merge(a, b),
+            _ => {
+                into.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// The accent as `mode` shows it: darkened on light surfaces, with white ink.
+fn tuned(given: Accent, mode: Mode) -> Accent {
+    if mode == Mode::Dark {
+        return given;
+    }
+    let accent = Hsla {
+        l: given.accent.l.min(LIGHT_ACCENT_L),
+        ..given.accent
+    };
+    Accent {
+        accent,
+        soft: accent.alpha(given.soft.a),
+        line: accent.alpha(given.line.a),
+        glow: accent.alpha(given.glow.a),
+        ink: gpui::white(),
+    }
+}
+
+fn system(cx: &App) -> Mode {
+    match cx.window_appearance() {
+        WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => Mode::Dark,
+    }
+}
+
+fn switch(mode: Mode, cx: &mut App) {
+    let current = get(cx);
+    if current.mode == mode {
+        return;
+    }
+    let (frame, base) = shapes(&current.settings, mode);
+    let next = Appearance {
+        mode,
+        frame,
+        base,
+        accent: tuned(current.given, mode),
+        ..(*current).clone()
+    };
+    set(next, cx);
+    cx.refresh_windows();
+}
+
+/// Makes `a` the look in force, and gives gpui-kit's widgets and the
+/// terminals the same colours.
+fn set(a: Appearance, cx: &mut App) {
+    let term = &a.base.text_style.terminal;
+    let dark = a.mode == Mode::Dark;
+    cx.set_global(crate::terminal::palette::Palette {
+        background: a.base.surface.terminal.0,
+        cursor: a.accent.accent.alpha(0.7),
+        font_family: a.mono.clone(),
+        font_size: term.size,
+        line_height: term.line_px.map_or(1.4, |l| l / term.size),
+        ..if dark {
+            crate::terminal::palette::Palette::dark()
+        } else {
+            crate::terminal::palette::Palette::light()
+        }
+    });
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    let kit = Theme::global_mut(cx);
+    kit.font_family = a.font.clone();
+    kit.mono_font_family = a.mono.clone();
+    kit.caret = a.accent.accent;
+    kit.selection = a.accent.accent.alpha(0.3);
+    kit.ring = a.accent.line;
+    kit.foreground = a.base.text.primary.0;
+    kit.muted_foreground = a.base.text.tertiary.0;
+    cx.set_global(Current(Rc::new(a)));
+}
+
 fn image(format: ImageFormat, bytes: Vec<u8>) -> ImageSource {
     ImageSource::Image(Arc::new(Image::from_bytes(format, bytes)))
 }
@@ -791,4 +950,22 @@ fn hex(s: &str) -> Option<Hsla> {
         .then(|| u32::from_str_radix(s, 16).ok())
         .flatten()
         .map(|n| rgb(n).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_frame_parses_in_both_modes() {
+        for (id, _) in FRAMES {
+            for mode in [Mode::Dark, Mode::Light] {
+                let settings = Settings {
+                    frame: Some(id.to_string()),
+                    ..Settings::default()
+                };
+                shapes(&settings, mode);
+            }
+        }
+    }
 }

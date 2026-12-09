@@ -458,7 +458,7 @@ impl Render for NotesScreen {
                             .p(px(3.))
                             .flex()
                             .rounded(px(a.frame.radius.button))
-                            .bg(a.base.surface.terminal.alpha(0.5))
+                            .bg(a.base.surface.well.alpha(0.5))
                             .text_color(a.base.text.secondary.0)
                             .child(segment("Preview", preview, cx))
                             .child(segment("Markdown", !preview, cx)),
@@ -519,7 +519,7 @@ impl Render for NotesScreen {
                                 .flex()
                                 .items_center()
                                 .rounded(px(a.frame.radius.chip))
-                                .bg(a.base.surface.terminal.alpha(0.5))
+                                .bg(a.base.surface.well.alpha(0.5))
                                 .child(Input::new(&self.filter).appearance(false)),
                         ),
                     )

@@ -1,0 +1,54 @@
+# Uplink frame style: SOLID  (default)
+# Opaque rounded cards on the art, which shows only in the margins and gaps.
+# Every frame-*.toml has exactly the same keys. Units are logical px (points).
+
+[meta]
+id = "solid"
+label = "Solid"
+description = "Opaque, well-rounded cards with 10px gaps."
+
+[layout]
+window_inset = 10
+panel_gap = 10
+sidebar_width = 232
+sidebar_padding = [12, 10, 12, 10]
+panel_padding_x = 18
+separator = "gap"
+nav_active = "fill"
+toolbar_mode = "panel"
+toolbar_height = 54
+toolbar_title_layout = "inline"
+toolbar_title_size = 16
+search_width = 280
+search_height = 36
+status_strip_height = 46
+tab_bar_height = 44
+tab_style = "pill"
+hint_bar_height = 40
+
+[radius]
+panel = 16
+overlay = 20
+control = 10
+button = 12
+chip = 6
+
+[panel]
+border_width = 1
+shadow = { offset_y = 12, blur = 36, color = "#000000", alpha = 0.32 }
+
+[surface_alpha]
+sidebar = 0.97
+toolbar = 0.97
+card = 1.0
+reading = 1.0
+terminal = 1.0
+hint_bar = 0.97
+overlay = 1.0
+
+[scrim]
+base_alpha = 0.0
+bands = false
+band_top = { alpha = 0.0, length = 0 }
+band_bottom = { alpha = 0.0, length = 0 }
+band_left = { alpha = 0.0, length = 0 }

@@ -1,8 +1,10 @@
 # The look
 
-A painted backdrop under a scrim, with translucent panels over it. The
-design handoff's tokens ship in `crates/ui/assets/appearance/`; every
-number and colour a view uses comes from them. `docs/ui-layout.md` is the
+A painted backdrop, with solid rounded panels over it, light or dark. The
+tokens ship in `crates/ui/assets/appearance/`: `base.toml` and a
+`frame-*.toml` for shapes, `palette-dark.toml` or `palette-light.toml` for
+every colour (its `[panel]` lands on the frame's). Every number and colour a
+view uses comes from them. `docs/ui-layout.md` is the
 screen-by-screen spec, written against those tokens.
 
 ## Config
@@ -14,7 +16,8 @@ when the app starts.
 hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front; off when unset
 
 [appearance]
-frame = "tight"           # tight | rounded | flush
+frame = "solid"           # solid | tight | rounded | flush
+# mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
 backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them
 # accent = "#FFC86B"      # with images of your own
 # rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
@@ -33,6 +36,9 @@ scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 - `list.rs`: sections as panels, labelled groups of rows in one, rows with
   the selection treatment.
 - `shell.rs`: backdrop, scrim, sidebar, toolbar, status bar.
+
+`surface.terminal` is the terminal panes' background, and follows the mode
+with them; `surface.well` is an inset well (code excerpts, fields).
 
 Frame styles differ by the enums in `[layout]` (`separator`, `nav_active`,
 `toolbar_mode`, `toolbar_title_layout`, `tab_style`); branch on those, never on
