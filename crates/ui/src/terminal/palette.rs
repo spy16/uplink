@@ -37,6 +37,22 @@ impl Palette {
         }
     }
 
+    /// For light mode: white and bright white are greys, so text a program
+    /// draws in them still reads on the light background.
+    pub fn light() -> Self {
+        Self {
+            foreground: hex(0x24292f),
+            background: hex(0xfbfbfd),
+            cursor: hex(0x24292f).opacity(0.5),
+            ansi: [
+                0x24292f, 0xcf222e, 0x116329, 0x4d2d00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781,
+                0x57606a, 0xa40e26, 0x1a7f37, 0x633c01, 0x218bff, 0xa475f9, 0x3192aa, 0x8c959f,
+            ]
+            .map(hex),
+            ..Self::dark()
+        }
+    }
+
     /// A cell colour, honouring any palette entry the program redefined (OSC 4).
     pub fn resolve(&self, color: Color, overrides: &Colors) -> Hsla {
         match color {

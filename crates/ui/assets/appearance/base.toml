@@ -39,69 +39,6 @@ size = 16                    # 1.7px stroke, round caps/joins, line icons only
 size_small = 14              # tabs, inline meta
 tile = 28                    # board row kind tile (22 in compact)
 
-# ---------------------------------------------------------------- colour
-[text]
-primary   = { color = "#F2F4F8", alpha = 1.0 }   # titles, row titles
-chrome    = { color = "#FFFFFF", alpha = 1.0 }   # toolbar title when it sits on the art (add shadow below)
-secondary = { color = "#ECEEF4", alpha = 0.64 }  # context lines, meta
-tertiary  = { color = "#ECEEF4", alpha = 0.52 }  # labels, ages; floor for any text (≈4.8:1 on card)
-disabled  = { color = "#ECEEF4", alpha = 0.36 }  # dim terminal hints only, never body text
-chrome_text_shadow = { offset_y = 1, blur = 12, color = "#000000", alpha = 0.5 }
-
-[surface]                     # RGB only; alpha comes from frame [surface_alpha]
-sidebar  = "#0A0C14"
-toolbar  = "#0A0C14"
-card     = "#0D0F18"
-reading  = "#0E1019"
-terminal = "#05060B"
-hint_bar = "#0A0C14"
-overlay  = "#11131E"
-scrim    = "#05060C"          # art scrim colour; alpha from frame [scrim]
-veil     = { color = "#030409", alpha = 0.56 }   # behind palette / prompt
-
-[fill]                        # white washes layered on surfaces
-raised = { color = "#FFFFFF", alpha = 0.07 }     # active nav, chips, keycaps, workspace switcher
-hover  = { color = "#FFFFFF", alpha = 0.045 }    # row under pointer
-inset_card = { color = "#FFFFFF", alpha = 0.03 } # comment card inside a section
-
-[status]                      # text/icon colour + tint used for pill backgrounds
-ok       = { color = "#82D9A6", tint_alpha = 0.12 }   # ready, rule passed, job OK, +added
-warn     = { color = "#F3C66E", tint_alpha = 0.14 }   # your turn, rule failed, always mine
-danger   = { color = "#F4928A", tint_alpha = 0.14 }   # blocking, failed job, −deleted, stderr
-working  = { color = "#8DB6FF", tint_alpha = 0.12 }   # agents running, pre-reviewing
-owed     = { color = "#C6A6F7", tint_alpha = 0.14 }   # waiting on someone else
-deferred = { color = "#8E93A6", tint_alpha = 0.10 }   # snoozed
-
-[lane]                        # board lane dots (dot gets a 10px glow of the same colour)
-your_turn = "#F3C66E"
-working   = "#8DB6FF"
-owed      = "#C6A6F7"
-deferred  = "#8E93A6"
-ready     = "#82D9A6"         # reviews: ready to approve
-needs_you = "#F3C66E"         # reviews: needs you
-
-[owner_tag]                   # @owner chips; @you always uses the backdrop accent
-you   = "accent"
-agent = { color = "#A8C7FF", tint = "#8DB6FF", tint_alpha = 0.12 }
-other = { color = "#D4BCFA", tint = "#C6A6F7", tint_alpha = 0.14 }
-
-[always_mine]                 # PR "always mine" banner / pill
-background = { color = "#241A0C", alpha = 0.86 }
-border     = { color = "#F3C66E", alpha = 0.30 }
-title      = "#FBE7C2"
-text       = { color = "#FBE7C2", alpha = 0.74 }
-
-[syntax]                      # code excerpts and editor
-keyword = "#C6A6F7"
-function = "#8DB6FF"
-string = "#F3C66E"
-number = "#F3C66E"
-plain = "#C9CEDA"
-line_number = { color = "#ECEEF4", alpha = 0.32 }
-md_marker = { color = "#ECEEF4", alpha = 0.38 }   # #, **, `, > in the editor
-md_heading = "accent"
-md_code = "#8EDCB0"
-
 # ---------------------------------------------------------------- accent
 # Each backdrop defines `accent` and `ink` (text on accent). Derive the rest:
 [accent_derive]
@@ -116,16 +53,12 @@ min_width = 20
 padding_x = 5
 border_width = 1
 border_bottom_width = 2       # gives the "physical key" look
-fill = { color = "#FFFFFF", alpha = 0.07 }
-border = { color = "#FFFFFF", alpha = 0.10 }
 on_accent = "accent fill, ink text, no border"   # e.g. ↵ on the selected row
 
 [selection]                   # J/K-driven selection in a focused list
 fill = "accent.soft"
 border = "accent.line, 1px"
 outer_ring = "accent.glow, 3px spread"
-inactive_fill = { color = "#FFFFFF", alpha = 0.07 }    # selected row when its pane is not focused
-inactive_border = { color = "#FFFFFF", alpha = 0.10 }
 show_enter_keycap = true       # accent ↵ keycap at the right end of the selected row
 
 [focus]                       # keyboard focus on a control (button, field)
@@ -149,10 +82,8 @@ width = 10                    # 16 in the unit status strip
 height = 4                    # 5 in the unit status strip
 gap = 3
 filled = "accent"
-empty = { color = "#FFFFFF", alpha = 0.18 }
 
 [switch]
 width = 32
 height = 18
 on = "accent track, ink knob"
-off = { track = "#FFFFFF", track_alpha = 0.14, knob = "#ECEEF4", knob_alpha = 0.7 }

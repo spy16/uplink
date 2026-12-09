@@ -1,0 +1,83 @@
+# Uplink light palette: the same keys as palette-dark.toml. Ink tints of
+# #0E1222 replace the dark palette's white washes; status colours are deeper
+# so they read on white.
+
+[text]
+primary   = "#1B1D24"
+chrome    = "#1B1D24"
+secondary = { color = "#1B1D24", alpha = 0.68 }
+tertiary  = { color = "#1B1D24", alpha = 0.52 }
+disabled  = { color = "#1B1D24", alpha = 0.36 }
+
+[surface]
+sidebar  = "#F2F3F7"
+toolbar  = "#FFFFFF"
+card     = "#FFFFFF"
+reading  = "#FFFFFF"
+terminal = "#FBFBFD"
+well     = "#F2F3F7"
+hint_bar = "#F2F3F7"
+overlay  = "#FFFFFF"
+scrim    = "#F4F5F9"
+veil     = { color = "#141826", alpha = 0.30 }
+
+[fill]
+raised = { color = "#0E1222", alpha = 0.06 }
+hover  = { color = "#0E1222", alpha = 0.04 }
+inset_card = { color = "#0E1222", alpha = 0.03 }
+
+[status]
+ok       = { color = "#1A8A54", tint_alpha = 0.12 }
+warn     = { color = "#B4720F", tint_alpha = 0.14 }
+danger   = { color = "#CC3B32", tint_alpha = 0.12 }
+working  = { color = "#2D6BD6", tint_alpha = 0.12 }
+owed     = { color = "#7A4BD6", tint_alpha = 0.12 }
+deferred = { color = "#6A6F84", tint_alpha = 0.10 }
+
+[lane]
+your_turn = "#D08A12"
+working   = "#2D6BD6"
+owed      = "#7A4BD6"
+deferred  = "#7D8296"
+ready     = "#1A8A54"
+needs_you = "#D08A12"
+
+[owner_tag]
+agent = { color = "#2A5BBF", tint = "#2D6BD6", tint_alpha = 0.12 }
+other = { color = "#6A3FC6", tint = "#7A4BD6", tint_alpha = 0.12 }
+
+[always_mine]
+background = "#FFF5DE"
+border     = { color = "#D08A12", alpha = 0.35 }
+title      = "#6B4708"
+text       = { color = "#6B4708", alpha = 0.80 }
+
+[syntax]
+keyword = "#7A4BD6"
+function = "#2D6BD6"
+string = "#9A6200"
+number = "#9A6200"
+plain = "#2A2E3A"
+line_number = { color = "#1B1D24", alpha = 0.36 }
+md_marker = { color = "#1B1D24", alpha = 0.40 }
+md_code = "#17784A"
+
+[keycap]
+fill = { color = "#0E1222", alpha = 0.04 }
+border = { color = "#0E1222", alpha = 0.14 }
+
+[selection]
+inactive_fill = { color = "#0E1222", alpha = 0.06 }
+inactive_border = { color = "#0E1222", alpha = 0.12 }
+
+[progress_pips]
+empty = { color = "#0E1222", alpha = 0.14 }
+
+[switch]
+off = { track = "#0E1222", track_alpha = 0.16, knob = "#FFFFFF", knob_alpha = 1.0 }
+
+[panel]
+border = { color = "#0E1222", alpha = 0.08 }
+top_highlight = { color = "#FFFFFF", alpha = 0.0 }
+hairline = { color = "#0E1222", alpha = 0.08 }
+shadow = { alpha = 0.10 }

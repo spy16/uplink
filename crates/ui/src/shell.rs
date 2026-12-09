@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_kit::component::{Icon, IconName};
 
-use crate::appearance::{self, Band, NavActive, Surface, TitleLayout, ToolbarMode};
+use crate::appearance::{self, Band, Mode, NavActive, Surface, TitleLayout, ToolbarMode};
 use crate::browser::Browser;
 use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, widgets};
 
@@ -24,6 +24,7 @@ actions!(
         NextWorkspace,
         Dismiss,
         ToggleBrowser,
+        ToggleMode,
         Page1,
         Page2,
         Page3,
@@ -53,6 +54,7 @@ pub struct Shell {
     browsing: bool,
     focus_handle: FocusHandle,
     _front: Subscription,
+    _system: Subscription,
 }
 
 /// The shell, for helpers called from anywhere in the app.
@@ -79,6 +81,9 @@ impl Shell {
             cx.set_global(widgets::Front(window.is_window_active()));
             window.refresh();
         });
+        let system = cx.observe_window_appearance(window, |_, _, cx| {
+            appearance::follow_system(cx);
+        });
         let mut shell = Self {
             pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
             plugins,
@@ -91,6 +96,7 @@ impl Shell {
             browsing: false,
             focus_handle: cx.focus_handle(),
             _front: front,
+            _system: system,
         };
         if let Some(first) = shell.pages.first().cloned() {
             shell.open(first.route, false, window, cx);
@@ -106,6 +112,7 @@ impl Shell {
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
+            KeyBinding::new("cmd-shift-l", ToggleMode, None),
             KeyBinding::new("escape", Dismiss, Some("Overlay")),
             KeyBinding::new("escape", Dismiss, Some("Overlay > Input")),
             KeyBinding::new("cmd-1", Page1, None),
@@ -360,6 +367,29 @@ impl Shell {
                 )
                 .child(rows(pinned))
             })
+            .child(div().flex_1())
+            .child(
+                div().px(px(margin)).flex().child(
+                    div()
+                        .id("mode")
+                        .size(px(30.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(a.frame.radius.button))
+                        .cursor_pointer()
+                        .hover(|el| el.bg(a.base.fill.hover.0))
+                        .child(
+                            Icon::new(match a.mode {
+                                Mode::Dark => IconName::Sun,
+                                Mode::Light => IconName::Moon,
+                            })
+                            .size(px(a.base.icon.size))
+                            .text_color(a.base.text.secondary.0),
+                        )
+                        .on_click(|_, _, cx| appearance::toggle_mode(cx)),
+                ),
+            )
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -623,6 +653,7 @@ impl Render for Shell {
             .on_action(
                 cx.listener(|this, _: &Dismiss, window, cx| this.set_overlay(None, window, cx)),
             )
+            .on_action(|_: &ToggleMode, _, cx| appearance::toggle_mode(cx))
             .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
                 this.browsing = !this.browsing;
                 cx.notify();

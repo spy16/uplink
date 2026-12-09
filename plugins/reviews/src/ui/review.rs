@@ -880,7 +880,7 @@ impl ReviewScreen {
             .p(px(3.))
             .flex()
             .rounded(px(a.frame.radius.button))
-            .bg(a.base.surface.terminal.alpha(0.5))
+            .bg(a.base.surface.well.alpha(0.5))
             .text_color(a.base.text.secondary.0)
             .children(tabs.into_iter().enumerate().map(|(i, (t, label))| {
                 div()
@@ -1537,7 +1537,7 @@ fn excerpt(c: &Comment, a: &Appearance) -> impl IntoElement {
         .ml(px(COMMENT_INDENT))
         .py(px(6.))
         .rounded(px(a.frame.radius.button))
-        .bg(a.base.surface.terminal.alpha(0.86))
+        .bg(a.base.surface.well.alpha(0.86))
         .overflow_hidden()
         .children(c.excerpt.iter().enumerate().map(|(i, line)| {
             let n = c.excerpt_from as usize + i;

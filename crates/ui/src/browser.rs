@@ -403,7 +403,7 @@ fn style(cx: &App) -> String {
     let (bg, text, muted, accent, line) = (
         css(Hsla {
             a: 1.,
-            ..a.base.surface.terminal.0
+            ..a.base.surface.well.0
         }),
         css(a.base.text.primary.0),
         css(a.base.text.secondary.0),

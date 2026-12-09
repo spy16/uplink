@@ -285,7 +285,7 @@ impl Render for Prompt {
                                 .items_center()
                                 .text_size(px(15.))
                                 .rounded(px(a.frame.radius.button))
-                                .bg(a.base.surface.terminal.alpha(0.80))
+                                .bg(a.base.surface.well.alpha(0.80))
                                 .border(px(1.5))
                                 .border_color(a.accent.accent)
                                 .shadow(vec![BoxShadow {
@@ -305,7 +305,7 @@ impl Render for Prompt {
                                 .py(px(10.))
                                 .text_size(px(14.))
                                 .rounded(px(a.frame.radius.button))
-                                .bg(a.base.surface.terminal.alpha(0.80))
+                                .bg(a.base.surface.well.alpha(0.80))
                                 .border_1()
                                 .border_color(a.frame.panel.border.0)
                                 .child(Textarea::new(body).appearance(false)),

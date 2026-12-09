@@ -227,7 +227,7 @@ impl UnitScreen {
                         el.h_full()
                             .border_r_1()
                             .border_color(hairline)
-                            .when(on, |el| el.bg(a.base.surface.terminal.alpha(0.6)))
+                            .when(on, |el| el.bg(a.base.surface.well.alpha(0.6)))
                     } else {
                         el.h(px(30.))
                             .rounded(px(a.frame.radius.button))
