@@ -1,23 +1,23 @@
 # Uplink frame style: ZEN
-# A rail and one card, nothing else.
+# A slim rail, a title line and one card; nothing else.
 
 [meta]
 id = "zen"
 label = "Zen"
-description = "A rail and one card, nothing else."
+description = "A slim rail, a title line and one card; nothing else."
 
 [layout]
-window_inset = 14
-panel_gap = 12
+window_inset = 6
+panel_gap = 6
 sidebar_width = 232
 sidebar_padding = [10, 8, 10, 8]
 panel_padding_x = 16
 separator = "gap"
 nav_active = "fill"
 toolbar_mode = "floating"
-toolbar_height = 46
+toolbar_height = 34
 toolbar_title_layout = "inline"
-toolbar_title_size = 16
+toolbar_title_size = 14
 search_width = 280
 search_height = 34
 status_strip_height = 44
@@ -27,9 +27,11 @@ hint_bar_height = 30
 sidebar = "rail"
 sidebar_panel = false
 status_bar = { show = false }
+rail_width = 40
+toolbar = { items = ["title"] }
 
 [radius]
-panel = 16
+panel = 12
 overlay = 16
 control = 8
 button = 9
