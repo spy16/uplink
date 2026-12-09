@@ -60,7 +60,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub fn open(window: &mut Window, cx: &mut App) {
     let mut all = current_screen_commands(cx);
     let plugins = cx.global::<Plugins>().clone();
-    for plugin in plugins.0.iter() {
+    for plugin in plugins.0.iter().filter(|p| crate::ctx::on(p.id(), cx)) {
         all.extend(plugin.commands(cx));
     }
     if appearance::get(cx).backdrops.len() > 1 {
@@ -138,6 +138,7 @@ impl Palette {
                 plugins
                     .0
                     .iter()
+                    .filter(|plugin| crate::ctx::on(plugin.id(), cx))
                     .flat_map(|plugin| plugin.search(p, cx))
                     .collect(),
                 text[p.len_utf8()..].trim().to_lowercase(),

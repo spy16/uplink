@@ -18,6 +18,13 @@ pub fn host(cx: &App) -> Arc<Host> {
     cx.global::<Ctx>().host.clone()
 }
 
+/// Whether `plugin` runs in the workspace the window shows.
+pub fn on(plugin: &str, cx: &App) -> bool {
+    host(cx)
+        .core(&workspace(cx))
+        .is_ok_and(|w| !w.switched_off(plugin))
+}
+
 /// The workspace the window shows.
 pub fn workspace(cx: &App) -> SharedString {
     cx.global::<Ctx>().workspace.clone()

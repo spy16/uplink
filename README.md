@@ -67,7 +67,8 @@ slack = false                          # off unless switched on
 ```
 
 Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. A workspace's own
-`.uplink/config.toml` overrides the base file for that workspace.
+`.uplink/config.toml` overrides the base file for that workspace; `[plugins] reviews = false` there switches a
+plugin off in that workspace only.
 
 ### Agent
 

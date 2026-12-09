@@ -223,7 +223,8 @@ impl Config {
                     .iter()
                     .map(|(repo, p)| (repo.clone(), expand(Path::new(p))))
                     .collect(),
-            ))
+            )
+            .with_plugins(self.plugins.clone()))
     }
 
     /// Named after the workspace, whichever is the default, so a session's

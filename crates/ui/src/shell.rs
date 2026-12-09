@@ -96,7 +96,11 @@ impl Shell {
             appearance::follow_system(cx);
         });
         let mut shell = Self {
-            pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
+            pages: plugins
+                .iter()
+                .filter(|p| ctx::on(p.id(), cx))
+                .flat_map(|p| p.pages(cx))
+                .collect(),
             plugins,
             screen: None,
             route: None,
@@ -137,7 +141,12 @@ impl Shell {
     }
 
     fn refresh_pages(&mut self, cx: &mut Context<Self>) {
-        self.pages = self.plugins.iter().flat_map(|p| p.pages(cx)).collect();
+        self.pages = self
+            .plugins
+            .iter()
+            .filter(|p| ctx::on(p.id(), cx))
+            .flat_map(|p| p.pages(cx))
+            .collect();
         cx.notify();
     }
 
@@ -615,7 +624,10 @@ impl Shell {
                 Some(plugin) => self.statuses(Some(plugin), &id("status"), cx),
                 None => {
                     let (plugin, slot) = name.split_once('.')?;
-                    let plugin = self.plugins.iter().find(|p| p.id() == plugin)?;
+                    let plugin = self
+                        .plugins
+                        .iter()
+                        .find(|p| p.id() == plugin && ctx::on(plugin, cx))?;
                     plugin.slot(slot, cx)?
                 }
             },
@@ -695,7 +707,7 @@ impl Shell {
         let statuses: Vec<Status> = self
             .plugins
             .iter()
-            .filter(|p| plugin.is_none_or(|id| p.id() == id))
+            .filter(|p| plugin.is_none_or(|id| p.id() == id) && ctx::on(p.id(), cx))
             .flat_map(|p| p.status(cx))
             .collect();
         let chips = statuses.into_iter().enumerate().map(|(i, s)| {

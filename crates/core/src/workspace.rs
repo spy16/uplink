@@ -87,6 +87,8 @@ pub struct Workspace {
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
+    /// `[plugins]`, both layers merged.
+    plugins: BTreeMap<String, bool>,
 }
 
 // ===== public API =====
@@ -106,6 +108,7 @@ impl Workspace {
             reviews: Reviews::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
+            plugins: BTreeMap::new(),
         })
     }
 
@@ -178,6 +181,17 @@ impl Workspace {
     pub fn with_clones(mut self, clones: BTreeMap<String, PathBuf>) -> Self {
         self.clones = clones;
         self
+    }
+
+    pub fn with_plugins(mut self, plugins: BTreeMap<String, bool>) -> Self {
+        self.plugins = plugins;
+        self
+    }
+
+    /// Whether this workspace's config switches `plugin` off. A workspace can
+    /// only switch off a plugin the base config runs.
+    pub fn switched_off(&self, plugin: &str) -> bool {
+        self.plugins.get(plugin) == Some(&false)
     }
 
     pub fn space(&self) -> &Space {
