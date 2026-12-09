@@ -587,25 +587,12 @@ impl Stream {
                 .child(widgets::keycap(keys, cx))
                 .child(label.to_string())
         };
-        div()
-            .px(px(14.))
-            .pt(px(12.))
-            .pb(px(10.))
+        let body = div()
+            .w_full()
+            .max_w(px(MEASURE))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .rounded(px(a.frame.radius.overlay))
-            .border_1()
-            .border_color(if focused {
-                a.accent.line
-            } else {
-                a.frame.panel.hairline.0
-            })
-            .bg(a.surface(appearance::Surface::Card))
-            .capture_action(cx.listener(Self::paste))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.attach(paths.paths().iter().cloned(), cx);
-            }))
             .when(!self.attached.is_empty(), |el| {
                 el.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
             })
@@ -624,7 +611,25 @@ impl Stream {
                     .child(hint("⇧↵", "new line"))
                     .child(hint("⌘T", "terminal"))
                     .child(send),
-            )
+            );
+        div()
+            .w_full()
+            .px(px(20.))
+            .pt(px(12.))
+            .pb(px(10.))
+            .flex()
+            .justify_center()
+            .border_t_1()
+            .border_color(if focused {
+                a.accent.line
+            } else {
+                a.frame.panel.hairline.0
+            })
+            .capture_action(cx.listener(Self::paste))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach(paths.paths().iter().cloned(), cx);
+            }))
+            .child(body)
     }
 }
 
@@ -683,7 +688,7 @@ impl Render for Stream {
                 div()
                     .flex_shrink_0()
                     .px(px(20.))
-                    .pb(px(18.))
+                    .pb(px(12.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -691,9 +696,9 @@ impl Render for Stream {
                     .children(loader.map(column))
                     .children(agents.map(column))
                     .children(queued.map(column))
-                    .children(ask.map(column))
-                    .child(column(composer)),
+                    .children(ask.map(column)),
             )
+            .child(composer)
     }
 }
 

@@ -309,7 +309,8 @@ the stream unless `[agent] view = "terminal"`. Codex sessions have only the term
   latest tool call, time running.
 - **Queued**: messages Claude holds until it can take them in — right-aligned, dashed `accent.line` border, a
   "Queued" clock label — until the transcript says they were taken.
-- **Composer**: a card, radius `F.radius.overlay`, no shadow, `accent.line` border while focused; grows to 10
+- **Composer**: a full-width bar on the stream's surface under a top hairline, `accent.line` while focused; its
+  content on the conversation's column; grows to 10
   lines. Images pasted (⌘V), dropped or chosen with the image button show as 56px thumbnails with a remove ×;
   each is sent as its own pasted path, which Claude Code attaches. Footer: image button · `⇧↵ new line` ·
   `⌘T terminal` · a round send button, accent when there is something to send. ↵ sends (as a paste, so it
