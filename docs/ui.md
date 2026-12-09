@@ -17,7 +17,7 @@ hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front
 
 [appearance]
 # theme = "nord"          # below; its keys under any set here
-frame = "solid"           # solid | tight | rounded | flush | rail (icon rail, flat bars)
+frame = "solid"           # solid | tight | rounded | flush | rail | zen | glass | cockpit | dock
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
 backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
 # accent = "#FFC86B"      # over the backdrop's; required with images of your own
@@ -67,8 +67,9 @@ ansi = ["#3B4252", …]     # 16: ANSI 0–7, then the bright ones
 A bar's `items` are slots, left to right: `title` (the screen's title and subtitle),
 `status` (the screen's own), `hints` (its keys), `workspace`, `plugins` (what every
 plugin has under way), `plugin:<id>` (one plugin's: `units`, `reviews`, `schedules`,
-`notes`, `control`, `slack`), `palette` (⌘K), `mode` (light/dark, off under a theme)
-and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
+`notes`, `control`, `slack`), `<id>.<slot>` (a slot a plugin draws: `reviews.stats` is drafts on
+you, PRs being reviewed, PRs with their authors, and the review loop), `palette` (⌘K), `mode`
+(light/dark, off under a theme) and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
 the toolbar.
 
 Under a theme, Claude sessions Uplink starts use Claude's `dark-ansi` or `light-ansi` theme

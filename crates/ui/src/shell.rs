@@ -564,7 +564,14 @@ impl Shell {
                 .on_click(cx.listener(|this, _, window, cx| this.next_workspace(window, cx)))
                 .into_any_element(),
             "mode" if !a.themed() => mode_button(id("mode"), &a).into_any_element(),
-            _ => self.statuses(Some(name.strip_prefix("plugin:")?), &id("status"), cx),
+            _ => match name.strip_prefix("plugin:") {
+                Some(plugin) => self.statuses(Some(plugin), &id("status"), cx),
+                None => {
+                    let (plugin, slot) = name.split_once('.')?;
+                    let plugin = self.plugins.iter().find(|p| p.id() == plugin)?;
+                    plugin.slot(slot, cx)?
+                }
+            },
         };
         Some(el)
     }

@@ -1,0 +1,55 @@
+# Uplink frame style: GLASS
+# Sidebar and bars straight on the art; only the screen is a card.
+
+[meta]
+id = "glass"
+label = "Glass"
+description = "Sidebar and bars straight on the art; only the screen is a card."
+
+[layout]
+window_inset = 10            # space between window edge and outermost panels
+panel_gap = 12               # space between sibling panels (sidebar|main, stacked cards)
+sidebar_width = 228
+sidebar_padding = [14, 10, 12, 10]   # top, right, bottom, left
+panel_padding_x = 16         # horizontal inner padding of strip / toolbar / hint bar
+separator = "gap"            # "gap" = panels separated by panel_gap | "hairline" = 1px lines
+nav_active = "fill"          # "fill" = rounded highlight | "edge_bar" = 2px accent bar on the left edge
+toolbar_mode = "floating"    # "floating" = no panel, text on the art over scrim band | "panel"
+toolbar_height = 64
+toolbar_title_layout = "stacked"   # "stacked" = title above subtitle | "inline" = side by side
+toolbar_title_size = 21
+search_width = 300
+search_height = 36
+status_strip_height = 48     # unit page strip
+tab_bar_height = 46
+tab_style = "pill"           # "pill" = rounded tab chips | "segment" = full-height cells split by hairlines
+hint_bar_height = 42
+sidebar_panel = false
+status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
+
+[radius]
+panel = 14                   # cards, sidebar, hint bar, terminal pane
+overlay = 18                 # command palette, prompt dialog
+control = 9                  # nav rows, list rows, task rows
+button = 10                  # buttons, search field, workspace switcher, pill tabs
+chip = 5                     # keycaps, tags, status pills, @owner tags
+
+[panel]
+border_width = 1
+shadow = { offset_y = 16, blur = 44, color = "#000000", alpha = 0.34 }
+
+[surface_alpha]              # opacity applied to base.toml [surface] colours
+sidebar = 0.78
+toolbar = 0.0                # floating: no fill
+card = 0.92                  # lanes, sections, status strip
+reading = 0.88               # note page, brief tab
+terminal = 0.92              # agent/shell terminal, job output, code blocks
+hint_bar = 0.84
+overlay = 0.97               # palette, prompt
+
+[scrim]                      # drawn over the art, under all panels
+base_alpha = 0.30            # user-adjustable via appearance.scrim_boost
+bands = true                 # extra linear-gradient bands under chrome text
+band_top = { alpha = 0.62, length = 150 }      # from top edge, fades to 0
+band_bottom = { alpha = 0.66, length = 160 }   # from bottom edge
+band_left = { alpha = 0.52, length = 380 }     # from left edge (under sidebar)

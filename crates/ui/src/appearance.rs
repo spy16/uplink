@@ -27,7 +27,7 @@ const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
 /// Themes of your own, under the home folder.
-const FRAMES: [(&str, &str); 5] = [
+const FRAMES: [(&str, &str); 9] = [
     (
         "solid",
         include_str!("../assets/appearance/frame-solid.toml"),
@@ -45,6 +45,16 @@ const FRAMES: [(&str, &str); 5] = [
         include_str!("../assets/appearance/frame-flush.toml"),
     ),
     ("rail", include_str!("../assets/appearance/frame-rail.toml")),
+    ("zen", include_str!("../assets/appearance/frame-zen.toml")),
+    (
+        "glass",
+        include_str!("../assets/appearance/frame-glass.toml"),
+    ),
+    (
+        "cockpit",
+        include_str!("../assets/appearance/frame-cockpit.toml"),
+    ),
+    ("dock", include_str!("../assets/appearance/frame-dock.toml")),
 ];
 const IMAGES: [(&str, &[u8]); 5] = [
     (
@@ -216,8 +226,8 @@ pub enum Position {
 
 /// The toolbar or the status bar: whether it shows, where, on a panel or on
 /// the backdrop, and its slots left to right. A slot is `title`, `status`,
-/// `hints`, `workspace`, `plugins`, `plugin:<id>`, `palette`, `mode` or
-/// `spacer`; None keeps the bar's own.
+/// `hints`, `workspace`, `plugins`, `plugin:<id>`, `<id>.<slot>`, `palette`,
+/// `mode` or `spacer`; None keeps the bar's own.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -1141,13 +1151,16 @@ mod tests {
 
     #[test]
     fn every_frame_parses_in_both_modes() {
-        for (id, _) in FRAMES {
-            for mode in [Mode::Dark, Mode::Light] {
-                let settings = Settings {
-                    frame: Some(id.to_string()),
-                    ..Settings::default()
-                };
-                shapes(&settings, mode);
+        for (id, text) in FRAMES {
+            for palette in [DARK, LIGHT] {
+                let mut frame: toml::Table = toml::from_str(text).unwrap();
+                let palette: toml::Table = toml::from_str(palette).unwrap();
+                let mut over = toml::Table::new();
+                over.insert("panel".into(), palette["panel"].clone());
+                merge(&mut frame, &over);
+                toml::Value::Table(frame)
+                    .try_into::<Frame>()
+                    .unwrap_or_else(|e| panic!("{id}: {e}"));
             }
         }
     }
