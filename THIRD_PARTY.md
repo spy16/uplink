@@ -8,7 +8,7 @@ No source from another project is copied into this repository. The one git-pinne
 
 ## Theme palettes
 
-The colours in `crates/ui/assets/appearance/themes/` come from these palettes:
+The colours in `crates/core/assets/themes/` come from these palettes:
 
 | Theme | From | Licence |
 | --- | --- | --- |

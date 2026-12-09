@@ -101,7 +101,7 @@ impl Workspace {
         Ok(Self {
             root,
             config: Config::default(),
-            agent: agent::from_config("claude", None, &[]),
+            agent: agent::from_config("claude", None, &[], None),
             github: Github::default(),
             reviews: Reviews::default(),
             space: Space::default(),

@@ -32,6 +32,7 @@ pub mod session;
 pub mod skills;
 pub mod spawn;
 pub mod store;
+pub mod theme;
 pub mod time;
 pub mod transcript;
 pub mod unit;

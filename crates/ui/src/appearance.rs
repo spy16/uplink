@@ -21,35 +21,11 @@ use uplink_api::Lane;
 
 // ===== constants =====
 
-macro_rules! theme {
-    ($id:literal) => {
-        (
-            $id,
-            include_str!(concat!("../assets/appearance/themes/", $id, ".toml")),
-        )
-    };
-}
-
 const BASE: &str = include_str!("../assets/appearance/base.toml");
 const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
-const THEMES: [(&str, &str); 12] = [
-    theme!("uplink-dark"),
-    theme!("uplink-light"),
-    theme!("tokyo-night"),
-    theme!("catppuccin-mocha"),
-    theme!("catppuccin-latte"),
-    theme!("nord"),
-    theme!("dracula"),
-    theme!("gruvbox-dark"),
-    theme!("rose-pine"),
-    theme!("one-dark"),
-    theme!("solarized-light"),
-    theme!("github-light"),
-];
 /// Themes of your own, under the home folder.
-const USER_THEMES: &str = "~/.uplink/themes";
 const FRAMES: [(&str, &str); 5] = [
     (
         "solid",
@@ -1108,12 +1084,7 @@ fn yes() -> bool {
 
 /// A theme's table: your own by that name, else a shipped one.
 fn theme(id: &str) -> Option<toml::Table> {
-    let own = uplink_api::core::config::expand(Path::new(USER_THEMES)).join(format!("{id}.toml"));
-    let text = match std::fs::read_to_string(&own) {
-        Ok(text) => text,
-        Err(_) => THEMES.iter().find(|(t, _)| *t == id)?.1.to_string(),
-    };
-    toml::from_str(&text)
+    toml::from_str(&uplink_api::core::theme::text(id)?)
         .inspect_err(|e| eprintln!("uplink: theme {id}: {e}"))
         .ok()
 }
@@ -1137,7 +1108,7 @@ mod tests {
     #[test]
     fn every_theme_builds() {
         let backdrops: Backdrops = toml::from_str(BACKDROPS).unwrap();
-        for (id, text) in THEMES {
+        for (id, text) in uplink_api::core::theme::SHIPPED {
             let table: toml::Table = toml::from_str(text).unwrap();
             let settings: Settings = toml::Value::Table(table).try_into().unwrap();
             let mode = settings.mode.unwrap_or_else(|| panic!("{id}: no mode"));

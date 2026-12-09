@@ -71,6 +71,9 @@ plugin has under way), `plugin:<id>` (one plugin's: `units`, `reviews`, `schedul
 and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
 the toolbar.
 
+Under a theme, Claude sessions Uplink starts use Claude's `dark-ansi` or `light-ansi` theme
+for the theme's mode, so the TUI draws with the theme's terminal colours.
+
 ## Code
 
 - `appearance.rs`: the tokens as types, and the `Appearance` global

@@ -37,6 +37,8 @@ const ARG_KEYS: [&str; 7] = [
 pub struct Claude {
     command: String,
     args: Vec<String>,
+    /// Its TUI's theme, e.g. `dark-ansi`.
+    theme: Option<String>,
 }
 
 // ===== public API =====
@@ -46,7 +48,12 @@ impl Claude {
         Self {
             command: command.to_string(),
             args: args.to_vec(),
+            theme: None,
         }
+    }
+
+    pub fn themed(self, theme: Option<String>) -> Self {
+        Self { theme, ..self }
     }
 
     /// Where a unit's hook settings live. Gitignored: it names absolute paths
@@ -61,15 +68,19 @@ impl Claude {
 
 impl Agent for Claude {
     fn argv(&self, root: &Path, l: &Launch) -> Result<Vec<String>> {
-        let settings = match l.hooks {
-            Hooks::Unit(slug) => write_hooks(root, slug)?,
-            Hooks::Control => write_start_hook(root, CONTROL_HOOKS, "session")?,
-            Hooks::Review(id) => write_start_hook(
-                root,
-                &format!("~review~{id}"),
-                &format!("session --review {id}"),
-            )?,
+        let (folder, mut body) = match l.hooks {
+            Hooks::Unit(slug) => (slug.to_string(), hooks(root, slug)),
+            Hooks::Control => (CONTROL_HOOKS.to_string(), start_hook(root, "session")),
+            Hooks::Review(id) => (
+                format!("~review~{id}"),
+                start_hook(root, &format!("session --review {id}")),
+            ),
         };
+        if let Some(theme) = &self.theme {
+            body["theme"] = theme.as_str().into();
+        }
+        let settings = Claude::settings_path(root, &folder);
+        store::write(&settings, &format!("{body:#}\n"))?;
         let mut argv = vec![self.command.clone()];
         argv.extend(self.args.iter().cloned());
         argv.extend(["--settings".into(), settings.display().to_string()]);
@@ -186,20 +197,17 @@ fn folder(dir: &Path) -> String {
         .collect()
 }
 
-fn write_start_hook(root: &Path, folder: &str, args: &str) -> Result<PathBuf> {
-    let body = serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
+fn start_hook(root: &Path, args: &str) -> Value {
+    serde_json::json!({"hooks": {"SessionStart": [{"hooks": [{
         "type": "command",
         "command": format!("{} --root {} {args}", cli_path(), root.display()),
-    }]}]}});
-    let path = Claude::settings_path(root, folder);
-    store::write(&path, &format!("{body:#}\n"))?;
-    Ok(path)
+    }]}]}})
 }
 
 /// Hooks that keep the unit's phase honest: mid-turn, at its prompt, or on a
 /// dialog. Tool hooks are what notice a dialog was answered — nothing fires
 /// for the answer itself.
-fn write_hooks(root: &Path, slug: &str) -> Result<PathBuf> {
+fn hooks(root: &Path, slug: &str) -> Value {
     let exe = cli_path();
     let turn = |phase: &str, matcher: Option<&str>| {
         let mut entry = serde_json::json!({"hooks": [{
@@ -211,7 +219,7 @@ fn write_hooks(root: &Path, slug: &str) -> Result<PathBuf> {
         }
         entry
     };
-    let body = serde_json::json!({"hooks": {
+    serde_json::json!({"hooks": {
         "UserPromptSubmit": [turn("agent", None)],
         "PreToolUse": [turn("agent", None)],
         "PostToolUse": [turn("agent", None)],
@@ -225,10 +233,7 @@ fn write_hooks(root: &Path, slug: &str) -> Result<PathBuf> {
         ],
         "Stop": [turn("you", None)],
         "StopFailure": [turn("you", None)],
-    }});
-    let path = Claude::settings_path(root, slug);
-    store::write(&path, &format!("{body:#}\n"))?;
-    Ok(path)
+    }})
 }
 
 /// The artifact an Artifact tool call published or read, from its
@@ -337,8 +342,7 @@ mod tests {
     #[test]
     fn hooks_are_valid_json_and_report_every_phase() {
         let root = std::env::temp_dir().join(format!("uplink-hooks-{}", std::process::id()));
-        let path = write_hooks(&root, "candle-gap").unwrap();
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let v = hooks(&root, "candle-gap");
         let cmd = |event: &str, i: usize| {
             v["hooks"][event][i]["hooks"][0]["command"]
                 .as_str()

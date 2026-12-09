@@ -86,11 +86,16 @@ pub trait Agent: Send + Sync {
 // ===== public API =====
 
 /// The agent `kind` names — `claude` or `codex` — run as `command` when one
-/// is given. Anything else is Claude.
-pub fn from_config(kind: &str, command: Option<&str>, args: &[String]) -> Arc<dyn Agent> {
+/// is given. Anything else is Claude, its TUI in `tui_theme` when given.
+pub fn from_config(
+    kind: &str,
+    command: Option<&str>,
+    args: &[String],
+    tui_theme: Option<String>,
+) -> Arc<dyn Agent> {
     match kind {
         "codex" => Arc::new(Codex::new(command.unwrap_or("codex"), args)),
-        _ => Arc::new(Claude::new(command.unwrap_or("claude"), args)),
+        _ => Arc::new(Claude::new(command.unwrap_or("claude"), args).themed(tui_theme)),
     }
 }
 
