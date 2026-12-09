@@ -347,10 +347,28 @@ impl Workspace {
     /// Picks up the open PRs the review loop's rules match and updated since
     /// `since`, each as an auto review, oldest-updated first, while fewer than `max_live` auto reviews
     /// wait on a draft. Returns the PRs it picked up.
+    /// Whether drafts you have not sent reached `[reviews.auto] max_backlog`,
+    /// so the review loop picks up no more PRs.
+    pub fn backlog_full(&self) -> bool {
+        let Some(max) = self.reviews.auto.as_ref().and_then(|a| a.max_backlog) else {
+            return false;
+        };
+        let waiting = self
+            .reviews()
+            .iter()
+            .flat_map(|r| &r.prs)
+            .filter(|p| p.draft.as_ref().is_some_and(|d| d.submitted.is_none()))
+            .count();
+        waiting >= max
+    }
+
     pub fn intake(&self) -> Result<Vec<github::Key>> {
         let Some(auto) = &self.reviews.auto else {
             return Ok(Vec::new());
         };
+        if self.backlog_full() {
+            return Ok(Vec::new());
+        }
         let reviews = self.reviews();
         let live = reviews
             .iter()

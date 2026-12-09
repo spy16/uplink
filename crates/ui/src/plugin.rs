@@ -28,6 +28,8 @@ pub struct Page {
     pub badge: Option<usize>,
     /// Whether its agent is running, for a page that is one.
     pub live: Option<bool>,
+    /// Something there is stuck until you act: its badge turns red.
+    pub alert: bool,
 }
 
 /// Work under way or waiting on you, at the right of the status bar.

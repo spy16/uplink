@@ -43,6 +43,7 @@ impl UiPlugin for Core {
             pinned: false,
             badge: on_you,
             live: None,
+            alert: false,
         }]
     }
 

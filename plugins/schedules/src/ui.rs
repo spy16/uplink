@@ -46,6 +46,7 @@ impl UiPlugin for SchedulesUi {
             pinned: false,
             badge: None,
             live: None,
+            alert: false,
         }]
     }
 

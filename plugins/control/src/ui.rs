@@ -43,6 +43,7 @@ impl UiPlugin for ControlUi {
             live: cx
                 .try_global::<Up>()
                 .and_then(|up| up.0.get(&*ctx::workspace(cx)).copied()),
+            alert: false,
         }]
     }
 

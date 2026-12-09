@@ -154,6 +154,7 @@ Off until the workspace's `.uplink/config.toml` has the section:
 [reviews.auto]
 approve = true     # may approve a clean PR on its own; false = approvals wait for A
 max_live = 3       # auto reviews waiting on a first draft or a redraft at once (default 3)
+max_backlog = 5    # drafts waiting on you at which intake stops (default: no limit)
 search_secs = 300  # the least time between two searches (default 300)
 since = "2026-12-07"  # a PR last updated before this day is never picked up (default: none)
 bots = false       # pick up PRs bots open (default false)
@@ -180,7 +181,9 @@ review is at the head or is an approval. For a rule with `paths` it reads
 the candidates' files. Each PR it takes becomes its own review, marked auto,
 with a note naming the rule; oldest-updated first, while fewer than
 `max_live` auto reviews wait on a draft. Nothing queues: the next pass
-searches again.
+searches again. Once `max_backlog` drafts you have not sent wait on you, intake
+stops until you send or drop some; the Reviews icon turns red and the Reviews
+page says so.
 
 **Posting.** When an auto review's draft is handed over, the app posts it as
 the S and A keys would: `APPROVE` with the summary and kept comments when

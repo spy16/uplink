@@ -34,6 +34,9 @@ pub struct Auto {
     pub approve: bool,
     /// Auto reviews waiting on a first draft or a redraft at once.
     pub max_live: usize,
+    /// Drafts waiting on you at which the loop stops picking up PRs; None
+    /// sets no limit.
+    pub max_backlog: Option<usize>,
     /// The least time between two searches for PRs to pick up.
     pub search_secs: u64,
     /// `YYYY-MM-DD`: a PR last updated before it is never picked up.
@@ -161,6 +164,7 @@ impl Default for Auto {
         Self {
             approve: false,
             max_live: MAX_LIVE,
+            max_backlog: None,
             search_secs: SEARCH_SECS,
             since: None,
             bots: false,
