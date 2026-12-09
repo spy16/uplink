@@ -1,0 +1,83 @@
+# Tokyo Night: palette from enkia/tokyo-night-vscode-theme (MIT).
+
+name = "Tokyo Night"
+mode = "dark"
+backdrop = "#16161e"
+accent = "#7aa2f7"
+ink = "#16161e"
+
+[colors.text]
+primary = "#c0caf5"
+chrome = "#c0caf5"
+secondary = { color = "#c0caf5", alpha = 0.72 }
+tertiary = { color = "#c0caf5", alpha = 0.55 }
+disabled = { color = "#c0caf5", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#16161e"
+toolbar = "#16161e"
+card = "#1a1b26"
+reading = "#1a1b26"
+terminal = "#1a1b26"
+well = "#16161e"
+hint_bar = "#16161e"
+overlay = "#24283b"
+scrim = "#16161e"
+veil = { color = "#16161e", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#9ece6a" }
+warn = { color = "#e0af68" }
+danger = { color = "#f7768e" }
+working = { color = "#7aa2f7" }
+owed = { color = "#bb9af7" }
+deferred = { color = "#565f89" }
+
+[colors.lane]
+your_turn = "#e0af68"
+working = "#7aa2f7"
+owed = "#bb9af7"
+deferred = "#565f89"
+ready = "#9ece6a"
+needs_you = "#e0af68"
+
+[colors.owner_tag]
+agent = { color = "#7aa2f7", tint = "#7aa2f7" }
+other = { color = "#bb9af7", tint = "#bb9af7" }
+
+[colors.always_mine]
+background = { color = "#e0af68", alpha = 0.1 }
+border = { color = "#e0af68", alpha = 0.35 }
+title = "#c0caf5"
+text = { color = "#c0caf5", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#bb9af7"
+function = "#7aa2f7"
+string = "#9ece6a"
+number = "#ff9e64"
+plain = "#c0caf5"
+line_number = { color = "#c0caf5", alpha = 0.32 }
+md_marker = { color = "#c0caf5", alpha = 0.38 }
+md_code = "#9ece6a"
+
+[terminal]
+foreground = "#c0caf5"
+ansi = [
+    "#15161e",
+    "#f7768e",
+    "#9ece6a",
+    "#e0af68",
+    "#7aa2f7",
+    "#bb9af7",
+    "#7dcfff",
+    "#a9b1d6",
+    "#414868",
+    "#f7768e",
+    "#9ece6a",
+    "#e0af68",
+    "#7aa2f7",
+    "#bb9af7",
+    "#7dcfff",
+    "#c0caf5",
+]

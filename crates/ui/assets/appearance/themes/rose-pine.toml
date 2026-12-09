@@ -1,0 +1,83 @@
+# Rosé Pine: palette from rose-pine/rose-pine-theme (MIT).
+
+name = "Rosé Pine"
+mode = "dark"
+backdrop = "#13111e"
+accent = "#ebbcba"
+ink = "#191724"
+
+[colors.text]
+primary = "#e0def4"
+chrome = "#e0def4"
+secondary = { color = "#e0def4", alpha = 0.72 }
+tertiary = { color = "#e0def4", alpha = 0.55 }
+disabled = { color = "#e0def4", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#1f1d2e"
+toolbar = "#1f1d2e"
+card = "#191724"
+reading = "#191724"
+terminal = "#191724"
+well = "#1f1d2e"
+hint_bar = "#1f1d2e"
+overlay = "#26233a"
+scrim = "#13111e"
+veil = { color = "#13111e", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#9ccfd8" }
+warn = { color = "#f6c177" }
+danger = { color = "#eb6f92" }
+working = { color = "#9ccfd8" }
+owed = { color = "#c4a7e7" }
+deferred = { color = "#6e6a86" }
+
+[colors.lane]
+your_turn = "#f6c177"
+working = "#9ccfd8"
+owed = "#c4a7e7"
+deferred = "#6e6a86"
+ready = "#9ccfd8"
+needs_you = "#f6c177"
+
+[colors.owner_tag]
+agent = { color = "#9ccfd8", tint = "#9ccfd8" }
+other = { color = "#c4a7e7", tint = "#c4a7e7" }
+
+[colors.always_mine]
+background = { color = "#f6c177", alpha = 0.1 }
+border = { color = "#f6c177", alpha = 0.35 }
+title = "#e0def4"
+text = { color = "#e0def4", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#c4a7e7"
+function = "#9ccfd8"
+string = "#9ccfd8"
+number = "#f6c177"
+plain = "#e0def4"
+line_number = { color = "#e0def4", alpha = 0.32 }
+md_marker = { color = "#e0def4", alpha = 0.38 }
+md_code = "#9ccfd8"
+
+[terminal]
+foreground = "#e0def4"
+ansi = [
+    "#26233a",
+    "#eb6f92",
+    "#31748f",
+    "#f6c177",
+    "#9ccfd8",
+    "#c4a7e7",
+    "#ebbcba",
+    "#e0def4",
+    "#6e6a86",
+    "#eb6f92",
+    "#31748f",
+    "#f6c177",
+    "#9ccfd8",
+    "#c4a7e7",
+    "#ebbcba",
+    "#e0def4",
+]

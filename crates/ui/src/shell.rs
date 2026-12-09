@@ -368,28 +368,30 @@ impl Shell {
                 .child(rows(pinned))
             })
             .child(div().flex_1())
-            .child(
-                div().px(px(margin)).flex().child(
-                    div()
-                        .id("mode")
-                        .size(px(30.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(a.frame.radius.button))
-                        .cursor_pointer()
-                        .hover(|el| el.bg(a.base.fill.hover.0))
-                        .child(
-                            Icon::new(match a.mode {
-                                Mode::Dark => IconName::Sun,
-                                Mode::Light => IconName::Moon,
-                            })
-                            .size(px(a.base.icon.size))
-                            .text_color(a.base.text.secondary.0),
-                        )
-                        .on_click(|_, _, cx| appearance::toggle_mode(cx)),
-                ),
-            )
+            .when(!a.themed(), |el| {
+                el.child(
+                    div().px(px(margin)).flex().child(
+                        div()
+                            .id("mode")
+                            .size(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(a.frame.radius.button))
+                            .cursor_pointer()
+                            .hover(|el| el.bg(a.base.fill.hover.0))
+                            .child(
+                                Icon::new(match a.mode {
+                                    Mode::Dark => IconName::Sun,
+                                    Mode::Light => IconName::Moon,
+                                })
+                                .size(px(a.base.icon.size))
+                                .text_color(a.base.text.secondary.0),
+                            )
+                            .on_click(|_, _, cx| appearance::toggle_mode(cx)),
+                    ),
+                )
+            })
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -664,20 +666,24 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Page4, window, cx| this.open_page(3, window, cx)))
             .on_action(cx.listener(|this, _: &Page5, window, cx| this.open_page(4, window, cx)))
             .on_action(cx.listener(|this, _: &Page6, window, cx| this.open_page(5, window, cx)))
-            .child(
-                img(a.backdrop())
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
-            )
-            .when(s.bands, |el| {
+            .map(|el| match a.fill {
+                Some(fill) => el.bg(fill),
+                None => el
+                    .child(
+                        img(a.backdrop())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
+                    ),
+            })
+            .when(s.bands && a.fill.is_none(), |el| {
                 el.child(
                     band(180., &s.band_top)
                         .top_0()

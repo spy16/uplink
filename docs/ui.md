@@ -16,14 +16,47 @@ when the app starts.
 hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front; off when unset
 
 [appearance]
+# theme = "nord"          # below; its keys under any set here
 frame = "solid"           # solid | tight | rounded | flush
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
-backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them
-# accent = "#FFC86B"      # with images of your own
+backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
+# accent = "#FFC86B"      # over the backdrop's; required with images of your own
 # rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
 density = "comfortable"   # comfortable | compact: board and reviews rows
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 # terminal_font_size = 16 # px, every terminal pane; 13 when unset
+```
+
+### Themes
+
+`theme` names one of `uplink-dark`, `uplink-light`, `tokyo-night`, `catppuccin-mocha`,
+`catppuccin-latte`, `nord`, `dracula`, `gruvbox-dark`, `rose-pine`, `one-dark`,
+`solarized-light`, `github-light`, or a `~/.uplink/themes/<id>.toml` of your own. A
+theme fixes the mode, so ⌘⇧L and the sun are off under one.
+
+A theme file is `[appearance]` keys plus overrides, and `[appearance]` in config may
+set the same tables to adjust a theme:
+
+```toml
+name = "Nord"
+mode = "dark"
+backdrop = "#242933"      # any backdrop value
+accent = "#88C0D0"
+ink = "#2E3440"           # text on accent fills
+frame = "tight"
+
+[colors.surface]          # any key of palette-dark.toml / palette-light.toml
+card = "#2E3440"
+
+[layout]                  # any key of a frame's [layout]
+panel_gap = 4
+
+[radius]
+panel = 10
+
+[terminal]
+foreground = "#ECEFF4"
+ansi = ["#3B4252", …]     # 16: ANSI 0–7, then the bright ones
 ```
 
 ## Code

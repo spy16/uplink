@@ -1,0 +1,83 @@
+# Gruvbox Dark: palette from morhetz/gruvbox (MIT).
+
+name = "Gruvbox Dark"
+mode = "dark"
+backdrop = "#1d2021"
+accent = "#fabd2f"
+ink = "#282828"
+
+[colors.text]
+primary = "#ebdbb2"
+chrome = "#ebdbb2"
+secondary = { color = "#ebdbb2", alpha = 0.72 }
+tertiary = { color = "#ebdbb2", alpha = 0.55 }
+disabled = { color = "#ebdbb2", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#1d2021"
+toolbar = "#1d2021"
+card = "#282828"
+reading = "#282828"
+terminal = "#282828"
+well = "#1d2021"
+hint_bar = "#1d2021"
+overlay = "#3c3836"
+scrim = "#1d2021"
+veil = { color = "#1d2021", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#b8bb26" }
+warn = { color = "#fabd2f" }
+danger = { color = "#fb4934" }
+working = { color = "#83a598" }
+owed = { color = "#d3869b" }
+deferred = { color = "#928374" }
+
+[colors.lane]
+your_turn = "#fabd2f"
+working = "#83a598"
+owed = "#d3869b"
+deferred = "#928374"
+ready = "#b8bb26"
+needs_you = "#fabd2f"
+
+[colors.owner_tag]
+agent = { color = "#83a598", tint = "#83a598" }
+other = { color = "#d3869b", tint = "#d3869b" }
+
+[colors.always_mine]
+background = { color = "#fabd2f", alpha = 0.1 }
+border = { color = "#fabd2f", alpha = 0.35 }
+title = "#ebdbb2"
+text = { color = "#ebdbb2", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#d3869b"
+function = "#83a598"
+string = "#b8bb26"
+number = "#fe8019"
+plain = "#ebdbb2"
+line_number = { color = "#ebdbb2", alpha = 0.32 }
+md_marker = { color = "#ebdbb2", alpha = 0.38 }
+md_code = "#b8bb26"
+
+[terminal]
+foreground = "#ebdbb2"
+ansi = [
+    "#282828",
+    "#cc241d",
+    "#98971a",
+    "#d79921",
+    "#458588",
+    "#b16286",
+    "#689d6a",
+    "#a89984",
+    "#928374",
+    "#fb4934",
+    "#b8bb26",
+    "#fabd2f",
+    "#83a598",
+    "#d3869b",
+    "#8ec07c",
+    "#ebdbb2",
+]

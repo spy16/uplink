@@ -158,7 +158,13 @@ belongs, and Slack messages land there. Notes are the workspace's `notes/**/*.md
 
 ### Look
 
-Light or dark, accent, backdrops and terminal font: [docs/ui.md](docs/ui.md).
+Twelve themes (Tokyo Night, Catppuccin, Nord, Dracula, Gruvbox, Rosé Pine, One Dark, Solarized, GitHub, Uplink
+Dark and Light) or your own, backdrops, frames and terminal font: [docs/ui.md](docs/ui.md#themes).
+
+```toml
+[appearance]
+theme = "tokyo-night"
+```
 
 ## Development
 

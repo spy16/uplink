@@ -1,0 +1,83 @@
+# Nord: palette from nordtheme/nord (MIT).
+
+name = "Nord"
+mode = "dark"
+backdrop = "#242933"
+accent = "#88c0d0"
+ink = "#2e3440"
+
+[colors.text]
+primary = "#eceff4"
+chrome = "#eceff4"
+secondary = { color = "#eceff4", alpha = 0.72 }
+tertiary = { color = "#eceff4", alpha = 0.55 }
+disabled = { color = "#eceff4", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#2b303b"
+toolbar = "#2b303b"
+card = "#2e3440"
+reading = "#2e3440"
+terminal = "#2e3440"
+well = "#2b303b"
+hint_bar = "#2b303b"
+overlay = "#3b4252"
+scrim = "#242933"
+veil = { color = "#242933", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#a3be8c" }
+warn = { color = "#ebcb8b" }
+danger = { color = "#bf616a" }
+working = { color = "#81a1c1" }
+owed = { color = "#b48ead" }
+deferred = { color = "#7b88a1" }
+
+[colors.lane]
+your_turn = "#ebcb8b"
+working = "#81a1c1"
+owed = "#b48ead"
+deferred = "#7b88a1"
+ready = "#a3be8c"
+needs_you = "#ebcb8b"
+
+[colors.owner_tag]
+agent = { color = "#81a1c1", tint = "#81a1c1" }
+other = { color = "#b48ead", tint = "#b48ead" }
+
+[colors.always_mine]
+background = { color = "#ebcb8b", alpha = 0.1 }
+border = { color = "#ebcb8b", alpha = 0.35 }
+title = "#eceff4"
+text = { color = "#eceff4", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#b48ead"
+function = "#81a1c1"
+string = "#a3be8c"
+number = "#d08770"
+plain = "#eceff4"
+line_number = { color = "#eceff4", alpha = 0.32 }
+md_marker = { color = "#eceff4", alpha = 0.38 }
+md_code = "#a3be8c"
+
+[terminal]
+foreground = "#eceff4"
+ansi = [
+    "#3b4252",
+    "#bf616a",
+    "#a3be8c",
+    "#ebcb8b",
+    "#81a1c1",
+    "#b48ead",
+    "#88c0d0",
+    "#e5e9f0",
+    "#4c566a",
+    "#bf616a",
+    "#a3be8c",
+    "#ebcb8b",
+    "#81a1c1",
+    "#b48ead",
+    "#8fbcbb",
+    "#eceff4",
+]

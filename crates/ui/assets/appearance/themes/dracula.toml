@@ -1,0 +1,83 @@
+# Dracula: palette from dracula/dracula-theme (MIT).
+
+name = "Dracula"
+mode = "dark"
+backdrop = "#191a21"
+accent = "#bd93f9"
+ink = "#191a21"
+
+[colors.text]
+primary = "#f8f8f2"
+chrome = "#f8f8f2"
+secondary = { color = "#f8f8f2", alpha = 0.72 }
+tertiary = { color = "#f8f8f2", alpha = 0.55 }
+disabled = { color = "#f8f8f2", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#21222c"
+toolbar = "#21222c"
+card = "#282a36"
+reading = "#282a36"
+terminal = "#282a36"
+well = "#21222c"
+hint_bar = "#21222c"
+overlay = "#343746"
+scrim = "#191a21"
+veil = { color = "#191a21", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#50fa7b" }
+warn = { color = "#f1fa8c" }
+danger = { color = "#ff5555" }
+working = { color = "#8be9fd" }
+owed = { color = "#bd93f9" }
+deferred = { color = "#6272a4" }
+
+[colors.lane]
+your_turn = "#f1fa8c"
+working = "#8be9fd"
+owed = "#bd93f9"
+deferred = "#6272a4"
+ready = "#50fa7b"
+needs_you = "#f1fa8c"
+
+[colors.owner_tag]
+agent = { color = "#8be9fd", tint = "#8be9fd" }
+other = { color = "#bd93f9", tint = "#bd93f9" }
+
+[colors.always_mine]
+background = { color = "#f1fa8c", alpha = 0.1 }
+border = { color = "#f1fa8c", alpha = 0.35 }
+title = "#f8f8f2"
+text = { color = "#f8f8f2", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#bd93f9"
+function = "#8be9fd"
+string = "#50fa7b"
+number = "#ffb86c"
+plain = "#f8f8f2"
+line_number = { color = "#f8f8f2", alpha = 0.32 }
+md_marker = { color = "#f8f8f2", alpha = 0.38 }
+md_code = "#50fa7b"
+
+[terminal]
+foreground = "#f8f8f2"
+ansi = [
+    "#21222c",
+    "#ff5555",
+    "#50fa7b",
+    "#f1fa8c",
+    "#bd93f9",
+    "#ff79c6",
+    "#8be9fd",
+    "#f8f8f2",
+    "#6272a4",
+    "#ff6e6e",
+    "#69ff94",
+    "#ffffa5",
+    "#d6acff",
+    "#ff92df",
+    "#a4ffff",
+    "#ffffff",
+]
