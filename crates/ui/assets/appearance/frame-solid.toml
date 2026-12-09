@@ -5,33 +5,33 @@
 [meta]
 id = "solid"
 label = "Solid"
-description = "Opaque, well-rounded cards with 10px gaps."
+description = "Opaque rounded cards with 6px gaps."
 
 [layout]
-window_inset = 10
-panel_gap = 10
+window_inset = 6
+panel_gap = 6
 sidebar_width = 232
-sidebar_padding = [12, 10, 12, 10]
-panel_padding_x = 18
+sidebar_padding = [10, 8, 10, 8]
+panel_padding_x = 16
 separator = "gap"
 nav_active = "fill"
 toolbar_mode = "panel"
-toolbar_height = 54
+toolbar_height = 50
 toolbar_title_layout = "inline"
 toolbar_title_size = 16
 search_width = 280
-search_height = 36
-status_strip_height = 46
-tab_bar_height = 44
+search_height = 34
+status_strip_height = 44
+tab_bar_height = 42
 tab_style = "pill"
-hint_bar_height = 40
+hint_bar_height = 38
 
 [radius]
-panel = 16
-overlay = 20
-control = 10
-button = 12
-chip = 6
+panel = 12
+overlay = 16
+control = 8
+button = 9
+chip = 5
 
 [panel]
 border_width = 1
