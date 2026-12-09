@@ -478,12 +478,11 @@ impl Shell {
             .enumerate()
             .flat_map(|(i, name)| self.slot(name, (which, i), cx))
             .collect();
+        let lights = which == Which::Toolbar
+            && !(self.sidebar && l.sidebar == SidebarStyle::Full && l.sidebar_side == Side::Left);
         let el = match which {
             Which::Toolbar => {
                 let panel = l.toolbar_mode == ToolbarMode::Panel && bar.panel;
-                let lights = !(self.sidebar
-                    && l.sidebar == SidebarStyle::Full
-                    && l.sidebar_side == Side::Left);
                 if panel {
                     widgets::panel(Surface::Toolbar, cx)
                 } else {
@@ -491,7 +490,6 @@ impl Shell {
                 }
                 .h(px(l.toolbar_height))
                 .gap(px(12.))
-                .when(lights, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
                 .when(a.hairline(), |el| {
                     el.border_b_1().border_color(a.frame.panel.hairline.0)
                 })
@@ -512,6 +510,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .px(px(l.panel_padding_x))
+                .when(lights, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
                 .overflow_hidden()
                 .children(slots),
         )
@@ -797,7 +796,7 @@ impl Shell {
 }
 
 /// Which bar a slot is in.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Which {
     Toolbar,
     Status,
