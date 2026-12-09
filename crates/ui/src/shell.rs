@@ -43,7 +43,7 @@ const TRAFFIC_LIGHTS_HEIGHT: f32 = 14.;
 /// Room the traffic lights take when the sidebar is hidden.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 /// An icon's hit area in the rail.
-const RAIL_BUTTON: f32 = 40.;
+const RAIL_BUTTON: f32 = 34.;
 /// The browser pane's share of the window's width.
 const BROWSER_WIDTH: f32 = 0.42;
 
@@ -725,8 +725,8 @@ impl Shell {
                         el.child(
                             div()
                                 .absolute()
-                                .top(px(6.))
-                                .right(px(6.))
+                                .top(px(5.))
+                                .right(px(5.))
                                 .size(px(7.))
                                 .rounded_full()
                                 .bg(a.accent.accent),

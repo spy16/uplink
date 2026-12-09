@@ -1093,7 +1093,7 @@ fn set(a: Appearance, cx: &mut App) {
 }
 
 fn rail_width() -> f32 {
-    56.
+    48.
 }
 
 fn yes() -> bool {
