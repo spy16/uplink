@@ -5,20 +5,25 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use base64::Engine;
 use serde_json::Value;
+
+use crate::time;
 
 // ===== constants =====
 
 /// A tool's output beyond this is cut: a file read can run to megabytes.
 const MAX_OUTPUT: usize = 20_000;
 const ASK_TOOL: &str = "AskUserQuestion";
+const INTERRUPTED: &str = "Interrupted";
 
 // ===== public types =====
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
-    You(String),
+    You(String, Vec<Picture>),
     /// Markdown.
     Says(String),
     Thinking(String),
@@ -41,6 +46,14 @@ pub struct Outcome {
     pub text: String,
 }
 
+/// An image you sent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    /// `image/png` and the like.
+    pub media: String,
+    pub bytes: Arc<[u8]>,
+}
+
 /// One question of an `AskUserQuestion` call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
@@ -57,6 +70,10 @@ pub struct Transcript {
     /// A line Claude has started but not finished writing.
     partial: Vec<u8>,
     pub entries: Vec<Entry>,
+    /// Messages sent while Claude works, not yet taken in.
+    pub queued: Vec<String>,
+    /// When the turn under way started, in ms; None between turns.
+    pub since: Option<i64>,
     /// Where each tool call is in `entries`, for its result.
     calls: HashMap<String, usize>,
 }
@@ -70,6 +87,8 @@ impl Transcript {
             read: 0,
             partial: Vec::new(),
             entries: Vec::new(),
+            queued: Vec::new(),
+            since: None,
             calls: HashMap::new(),
         }
     }
@@ -143,13 +162,26 @@ impl Transcript {
                     .push(Entry::Note("Conversation compacted".into()));
                 None
             }
+            Some("system") if v["subtype"] == "turn_duration" => {
+                self.since = None;
+                None
+            }
+            Some("queue-operation") => {
+                let content = v["content"].as_str().unwrap_or_default();
+                if v["operation"] == "enqueue" {
+                    self.queued.push(content.to_string());
+                } else if let Some(at) = self.queued.iter().position(|q| q == content) {
+                    self.queued.remove(at);
+                }
+                None
+            }
             Some("attachment") => {
                 let a = &v["attachment"];
                 if a["type"] == "queued_command"
                     && a["origin"]["kind"] == "human"
                     && let Some(text) = a["prompt"].as_str()
                 {
-                    self.entries.push(Entry::You(text.trim().to_string()));
+                    self.entries.extend(said(text, Vec::new()));
                 }
                 None
             }
@@ -161,28 +193,33 @@ impl Transcript {
         if v["isMeta"] == true || v["isCompactSummary"] == true {
             return None;
         }
-        let kind = v["origin"]["kind"].as_str().unwrap_or("human");
-        match &v["message"]["content"] {
-            Value::String(text) if kind == "human" => {
-                self.entries.extend(said(text));
-                None
-            }
+        let human = v["origin"]["kind"].as_str().unwrap_or("human") == "human";
+        let (text, pictures, changed) = match &v["message"]["content"] {
+            Value::String(text) => (text.clone(), Vec::new(), None),
             Value::Array(blocks) => {
-                let mut changed = None;
+                let (mut text, mut pictures, mut changed) = (Vec::new(), Vec::new(), None);
                 for b in blocks {
                     match b["type"].as_str() {
                         Some("tool_result") => changed = changed.or(self.result(b)),
-                        Some("text") if kind == "human" => self
-                            .entries
-                            .extend(said(b["text"].as_str().unwrap_or_default())),
-                        Some("image") => self.entries.push(Entry::You("[image]".into())),
+                        Some("text") => text.push(b["text"].as_str().unwrap_or_default()),
+                        Some("image") => pictures.extend(picture(&b["source"])),
                         _ => {}
                     }
                 }
-                changed
+                (text.join("\n"), pictures, changed)
             }
-            _ => None,
+            _ => return None,
+        };
+        if let Some(entry) = said(&text, pictures).filter(|_| human) {
+            self.since = match entry {
+                Entry::Note(ref n) if n == INTERRUPTED => None,
+                _ => self
+                    .since
+                    .or_else(|| v["timestamp"].as_str().and_then(time::from_rfc3339)),
+            };
+            self.entries.push(entry);
         }
+        changed
     }
 
     fn assistant(&mut self, v: &Value) {
@@ -268,9 +305,9 @@ pub fn answer_keys(questions: &[Question], picks: &[Vec<usize>]) -> Vec<String> 
 
 // ===== private =====
 
-/// What you typed, as entries: a slash command is a note; what Claude Code
-/// adds around a message is dropped.
-fn said(text: &str) -> Option<Entry> {
+/// What you typed, as an entry: a slash command is a note; what Claude Code
+/// adds around a message, and its `[Image #n]` marks, are dropped.
+fn said(text: &str, pictures: Vec<Picture>) -> Option<Entry> {
     if let Some(name) = between(text, "<command-name>", "</command-name>") {
         let args = between(text, "<command-args>", "</command-args>").unwrap_or_default();
         return Some(Entry::Note(format!("{name} {args}").trim().to_string()));
@@ -279,14 +316,30 @@ fn said(text: &str) -> Option<Entry> {
         return None;
     }
     let text = strip(text, "<system-reminder>", "</system-reminder>");
+    let text = strip(&text, "[Image #", "]");
     let text = text.trim();
-    if text.is_empty() {
+    if text.starts_with("[Request interrupted") {
+        return Some(Entry::Note(INTERRUPTED.into()));
+    }
+    if text.is_empty() && pictures.is_empty() {
         return None;
     }
-    if text.starts_with("[Request interrupted") {
-        return Some(Entry::Note("Interrupted".into()));
-    }
-    Some(Entry::You(text.to_string()))
+    Some(Entry::You(text.to_string(), pictures))
+}
+
+/// An image block's source, when it carries the image.
+fn picture(source: &Value) -> Option<Picture> {
+    let data = source["data"].as_str()?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    Some(Picture {
+        media: source["media_type"]
+            .as_str()
+            .unwrap_or("image/png")
+            .to_string(),
+        bytes: bytes.into(),
+    })
 }
 
 fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
@@ -360,11 +413,17 @@ mod tests {
         (Transcript::new(path.clone()), path)
     }
 
+    fn append(path: &Path, s: &str) {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        f.write_all(s.as_bytes()).unwrap();
+    }
+
     #[test]
     fn reads_a_conversation_and_its_open_question() {
         let (mut t, _) = transcript(LINES);
         assert_eq!(t.read().unwrap(), Some(0));
-        assert_eq!(t.entries[0], Entry::You("Ask me".into()));
+        assert_eq!(t.entries[0], Entry::You("Ask me".into(), Vec::new()));
         assert_eq!(t.entries[1], Entry::Thinking("plan".into()));
         assert_eq!(t.entries.len(), 3);
         let q = questions(&t.question().unwrap().input);
@@ -378,17 +437,9 @@ mod tests {
         let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"green"}]}]}}"#;
         // Half a line first: Claude writes in chunks.
         let (head, tail) = result.split_at(40);
-        let append = |s: &str| {
-            use std::io::Write;
-            let mut f = std::fs::OpenOptions::new()
-                .append(true)
-                .open(&path)
-                .unwrap();
-            f.write_all(s.as_bytes()).unwrap();
-        };
-        append(head);
+        append(&path, head);
         assert_eq!(t.read().unwrap(), None);
-        append(&format!("{tail}\n"));
+        append(&path, &format!("{tail}\n"));
         assert_eq!(t.read().unwrap(), Some(2));
         assert!(t.question().is_none());
         let Entry::Tool(tool) = &t.entries[2] else {
@@ -398,15 +449,37 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_runs_until_its_duration_and_a_queued_message_until_taken_in() {
+        let (mut t, path) = transcript(
+            r#"{"type":"user","timestamp":"2026-12-09T13:27:49.000Z","message":{"content":"go"}}
+{"type":"queue-operation","operation":"enqueue","content":"and this"}
+"#,
+        );
+        t.read().unwrap();
+        assert!(t.since.is_some());
+        assert_eq!(t.queued, ["and this"]);
+        append(
+            &path,
+            r#"{"type":"queue-operation","operation":"remove","content":"and this"}
+{"type":"system","subtype":"turn_duration"}
+"#,
+        );
+        t.read().unwrap();
+        assert!(t.since.is_none());
+        assert!(t.queued.is_empty());
+    }
+
+    #[test]
     fn what_claude_code_adds_is_not_yours() {
+        let said = |text| said(text, Vec::new());
         assert_eq!(
             said("<command-name>/clear</command-name>\n<command-args></command-args>"),
             Some(Entry::Note("/clear".into()))
         );
         assert_eq!(said("<local-command-stdout>x</local-command-stdout>"), None);
         assert_eq!(
-            said("fix it<system-reminder>ignore</system-reminder>"),
-            Some(Entry::You("fix it".into()))
+            said("[Image #1] fix it<system-reminder>ignore</system-reminder>"),
+            Some(Entry::You("fix it".into(), Vec::new()))
         );
     }
 
