@@ -5,21 +5,24 @@
 mod fences;
 mod pane;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
-    FontWeight, ListAlignment, ListState, SharedString, Subscription, Task, Window, div, list,
-    prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter,
+    ExternalPaths, FocusHandle, Focusable, FollowMode, FontWeight, Image, ImageFormat,
+    ListAlignment, ListState, ObjectFit, PathPromptOptions, SharedString, Subscription, Task,
+    Window, div, img, list, prelude::*, pulsating_between, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use serde_json::Value;
-use uplink_api::core::session;
-use uplink_api::core::transcript::{self, Entry, Outcome, Question, Tool, Transcript};
+use uplink_api::core::transcript::{self, Entry, Outcome, Picture, Question, Tool, Transcript};
+use uplink_api::core::{session, time};
 use uplink_api::{Attach, Locate};
 
 use crate::appearance::{self, Appearance};
@@ -37,6 +40,11 @@ const MEASURE: f32 = 780.;
 const OUTPUT_HEIGHT: f32 = 320.;
 /// The pane's last lines shown with a permission prompt.
 const PROMPT_LINES: usize = 18;
+/// Images Claude Code attaches when their path is pasted.
+const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// Where a pasted image is written, for its path to be sent.
+const PASTES: &str = "uplink-images";
+const THUMB: f32 = 56.;
 /// A tool's input keys, most telling first, for its one-line summary.
 const ARG_KEYS: [&str; 8] = [
     "command",
@@ -65,6 +73,14 @@ pub struct Stream {
     asking: bool,
     /// The pane's last lines while it is.
     screen: Option<String>,
+    /// Images to send with the next message.
+    attached: Vec<PathBuf>,
+    /// Messages Claude has queued, and when its turn started: the
+    /// transcript's, as last read.
+    queued: Vec<String>,
+    since: Option<i64>,
+    /// The images in your messages, decoded once, by their bytes' address.
+    pictures: HashMap<usize, Arc<Image>>,
     _poll: Task<()>,
     _composer: Subscription,
 }
@@ -83,7 +99,7 @@ impl Stream {
     ) -> Self {
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Message Claude      ↵ send · ⇧↵ new line · ⌘T terminal")
+                .placeholder("Message Claude…")
                 .auto_grow(1, 10)
                 .submit_on_enter(true)
         });
@@ -105,6 +121,10 @@ impl Stream {
             picks: None,
             asking: false,
             screen: None,
+            attached: Vec::new(),
+            queued: Vec::new(),
+            since: None,
+            pictures: HashMap::new(),
             _composer: sub,
         }
     }
@@ -119,18 +139,70 @@ impl Stream {
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.attached.is_empty() {
             return;
         }
         self.composer
             .update(cx, |c, cx| c.set_value("", window, cx));
+        let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
         ctx::act(
             window,
             cx,
-            move |_, _| session::send_to(&name, &text).map_err(anyhow::Error::msg),
+            move |_, _| session::send_with(&name, &images, &text).map_err(anyhow::Error::msg),
             |_, _, _| {},
         );
+        cx.notify();
+    }
+
+    /// Takes the images among `paths`; true when there was one.
+    fn attach(&mut self, paths: impl IntoIterator<Item = PathBuf>, cx: &mut Context<Self>) -> bool {
+        let before = self.attached.len();
+        for p in paths {
+            let image = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+            if image && !self.attached.contains(&p) {
+                self.attached.push(p);
+            }
+        }
+        cx.notify();
+        self.attached.len() > before
+    }
+
+    /// An image on the clipboard is written to a file and attached; anything
+    /// else pastes as text.
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            return;
+        };
+        let mut paths = Vec::new();
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(image) => paths.extend(save(image)),
+                ClipboardEntry::ExternalPaths(p) => paths.extend(p.paths().iter().cloned()),
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        if self.attach(paths, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                let _ = this.update(cx, |this, cx| this.attach(paths, cx));
+            }
+        })
+        .detach();
     }
 
     fn press(&self, keys: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -184,7 +256,10 @@ impl Stream {
             .and_then(|t| t.as_ref()?.entries.get(ix).cloned());
         let a = appearance::get(cx);
         let body = match entry {
-            Some(Entry::You(text)) => you(text, &a),
+            Some(Entry::You(text, pictures)) => {
+                let images = pictures.iter().map(|p| self.picture(p)).collect();
+                you(text, images, &a)
+            }
             Some(Entry::Says(text)) => a
                 .text(div(), &a.base.text_style.body)
                 .line_height(relative(1.6))
@@ -206,6 +281,22 @@ impl Stream {
             .pb(px(14.))
             .child(div().w_full().max_w(px(MEASURE)).child(body))
             .into_any_element()
+    }
+
+    fn picture(&mut self, p: &Picture) -> Arc<Image> {
+        let key = p.bytes.as_ptr() as usize;
+        self.pictures
+            .entry(key)
+            .or_insert_with(|| {
+                let format = match p.media.as_str() {
+                    "image/jpeg" => ImageFormat::Jpeg,
+                    "image/gif" => ImageFormat::Gif,
+                    "image/webp" => ImageFormat::Webp,
+                    _ => ImageFormat::Png,
+                };
+                Arc::new(Image::from_bytes(format, p.bytes.to_vec()))
+            })
+            .clone()
     }
 
     fn toggle(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -395,6 +486,138 @@ impl Stream {
             cx,
         ))
     }
+
+    /// What the turn under way is doing: the tool it waits on, or thinking.
+    fn activity(&self) -> String {
+        let last = self
+            .transcript
+            .lock()
+            .ok()
+            .and_then(|t| t.as_ref()?.entries.last().cloned());
+        match last {
+            Some(Entry::Tool(t)) if t.result.is_none() => {
+                let (_, arg) = summary(&t);
+                match arg.is_empty() {
+                    true => format!("Running {}", t.name),
+                    false => format!("Running {} · {arg}", t.name),
+                }
+            }
+            _ => "Thinking".into(),
+        }
+    }
+
+    fn render_composer(&self, window: &Window, a: &Appearance, cx: &mut Context<Self>) -> Div {
+        let focused = self
+            .composer
+            .read(cx)
+            .focus_handle(cx)
+            .contains_focused(window, cx);
+        let ready = !self.attached.is_empty() || !self.composer.read(cx).value().trim().is_empty();
+        let thumbs = self.attached.iter().enumerate().map(|(i, path)| {
+            div()
+                .relative()
+                .size(px(THUMB))
+                .flex_shrink_0()
+                .overflow_hidden()
+                .rounded(px(a.frame.radius.control))
+                .border_1()
+                .border_color(a.frame.panel.hairline.0)
+                .child(img(path.clone()).size_full().object_fit(ObjectFit::Cover))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("unattach-{i}")))
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.))
+                        .size(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(gpui::black().alpha(0.6))
+                        .text_color(gpui::white())
+                        .child(Icon::new(IconName::X).size(px(11.)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.attached.remove(i);
+                            cx.notify();
+                        })),
+                )
+        });
+        let round = |id: &'static str| {
+            div()
+                .id(id)
+                .size(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+        };
+        let attach = round("attach")
+            .text_color(a.base.text.secondary.0)
+            .hover(|el| el.bg(a.base.fill.hover.0))
+            .child(Icon::new(IconName::Image).size(px(a.base.icon.size_small)))
+            .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
+        let send = round("send")
+            .map(|el| {
+                if ready {
+                    el.bg(a.accent.accent).text_color(a.accent.ink)
+                } else {
+                    el.bg(a.base.fill.raised.0)
+                        .text_color(a.base.text.tertiary.0)
+                }
+            })
+            .child(Icon::new(IconName::ArrowUp).size(px(15.)))
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        let hint = |keys: &str, label: &str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(widgets::keycap(keys, cx))
+                .child(label.to_string())
+        };
+        div()
+            .px(px(14.))
+            .pt(px(12.))
+            .pb(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(a.frame.radius.overlay))
+            .border_1()
+            .border_color(if focused {
+                a.accent.line
+            } else {
+                a.frame.panel.hairline.0
+            })
+            .bg(a.surface(appearance::Surface::Card))
+            .shadow(a.panel_shadow())
+            .capture_action(cx.listener(Self::paste))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.attach(paths.paths().iter().cloned(), cx);
+            }))
+            .when(!self.attached.is_empty(), |el| {
+                el.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
+            })
+            .child(
+                a.text(div(), &a.base.text_style.body)
+                    .child(Textarea::new(&self.composer).appearance(false)),
+            )
+            .child(
+                a.text(div(), &a.base.text_style.meta)
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .text_color(a.base.text.tertiary.0)
+                    .child(attach)
+                    .child(div().flex_1())
+                    .child(hint("⇧↵", "new line"))
+                    .child(hint("⌘T", "terminal"))
+                    .child(send),
+            )
+    }
 }
 
 impl EventEmitter<Flip> for Stream {}
@@ -406,7 +629,7 @@ impl Focusable for Stream {
 }
 
 impl Render for Stream {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let empty = self.list.item_count() == 0;
         let ask = match self.question() {
@@ -414,16 +637,12 @@ impl Render for Stream {
             None if self.asking => Some(self.render_permission(&a, cx)),
             None => None,
         };
-        let composer = div()
-            .w_full()
-            .max_w(px(MEASURE))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(px(a.frame.radius.panel))
-            .border_1()
-            .border_color(a.frame.panel.hairline.0)
-            .bg(a.base.surface.well.0)
-            .child(Textarea::new(&self.composer).appearance(false));
+        let loader = self
+            .since
+            .map(|since| loader(since, self.activity(), &a, cx));
+        let queued = self.queued.iter().map(|q| queued(q.clone(), &a));
+        let composer = self.render_composer(window, &a, cx);
+        let column = |el: Div| el.w_full().max_w(px(MEASURE));
         div()
             .size_full()
             .flex()
@@ -450,14 +669,15 @@ impl Render for Stream {
                 div()
                     .flex_shrink_0()
                     .px(px(20.))
-                    .pt(px(6.))
-                    .pb(px(14.))
+                    .pb(px(18.))
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(px(10.))
-                    .children(ask.map(|d| d.w_full().max_w(px(MEASURE))))
-                    .child(composer),
+                    .children(loader.map(column))
+                    .children(queued.map(column))
+                    .children(ask.map(column))
+                    .child(column(composer)),
             )
     }
 }
@@ -486,7 +706,7 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, screen) = cx
+            let (first, count, screen, queued, since) = cx
                 .background_executor()
                 .spawn(async move {
                     let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
@@ -512,9 +732,13 @@ fn poll(
                         None => guard.as_mut().and_then(|t| t.read().ok().flatten()),
                     };
                     let count = guard.as_ref().map_or(0, |t| t.entries.len());
+                    let (queued, since) = guard
+                        .as_ref()
+                        .map(|t| (t.queued.clone(), t.since))
+                        .unwrap_or_default();
                     drop(guard);
                     let screen = asking.then(|| session::screen(&name)).flatten();
-                    (first, count, screen.map(|s| tail(&s)))
+                    (first, count, screen.map(|s| tail(&s)), queued, since)
                 })
                 .await;
             let applied = this.update(cx, |s, cx| {
@@ -524,8 +748,14 @@ fn poll(
                     s.list.splice(first..shown, count - first);
                     cx.notify();
                 }
-                if s.screen != screen {
+                if s.screen != screen || s.queued != queued || s.since != since {
                     s.screen = screen;
+                    s.queued = queued;
+                    s.since = since;
+                    cx.notify();
+                }
+                // The turn's clock.
+                if since.is_some() {
                     cx.notify();
                 }
             });
@@ -537,23 +767,131 @@ fn poll(
     })
 }
 
-fn you(text: String, a: &Appearance) -> AnyElement {
+fn you(text: String, images: Vec<Arc<Image>>, a: &Appearance) -> AnyElement {
     div()
         .flex()
-        .justify_end()
+        .flex_col()
+        .items_end()
+        .gap(px(6.))
+        .when(!images.is_empty(), |el| {
+            el.child(
+                div()
+                    .max_w(relative(0.85))
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(6.))
+                    .children(images.into_iter().map(|image| {
+                        div()
+                            .overflow_hidden()
+                            .rounded(px(a.frame.radius.panel))
+                            .border_1()
+                            .border_color(a.frame.panel.hairline.0)
+                            .child(img(image).max_h(px(220.)).max_w(px(360.)))
+                    })),
+            )
+        })
+        .when(!text.is_empty(), |el| {
+            el.child(
+                div()
+                    .max_w(relative(0.85))
+                    .px(px(14.))
+                    .py(px(9.))
+                    .rounded(px(a.frame.radius.panel))
+                    .bg(a.accent.soft)
+                    .border_1()
+                    .border_color(a.accent.line)
+                    .line_height(relative(1.55))
+                    .child(text),
+            )
+        })
+        .into_any_element()
+}
+
+/// A message Claude holds until it can take it in.
+fn queued(text: String, a: &Appearance) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(4.))
+        .child(
+            a.text(div(), &a.base.text_style.meta)
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_color(a.base.text.tertiary.0)
+                .child(Icon::new(IconName::Clock).size(px(12.)))
+                .child("Queued"),
+        )
         .child(
             div()
                 .max_w(relative(0.85))
                 .px(px(14.))
                 .py(px(9.))
                 .rounded(px(a.frame.radius.panel))
-                .bg(a.accent.soft)
                 .border_1()
+                .border_dashed()
                 .border_color(a.accent.line)
+                .text_color(a.base.text.secondary.0)
                 .line_height(relative(1.55))
                 .child(text),
         )
-        .into_any_element()
+}
+
+/// The turn under way: what it is doing, breathing, and for how long.
+fn loader(since: i64, activity: String, a: &Appearance, cx: &App) -> Div {
+    let secs = ((time::now_ms() - since) / 1000).max(0);
+    let elapsed = match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m {:02}s", s / 60, s % 60),
+        s => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+    };
+    let label = div().min_w_0().truncate().child(activity);
+    let label = if widgets::moving(cx) {
+        label
+            .with_animation(
+                "thinking",
+                Animation::new(Duration::from_millis(2000))
+                    .repeat()
+                    .with_easing(pulsating_between(0.45, 1.)),
+                |el, delta| el.opacity(delta),
+            )
+            .into_any_element()
+    } else {
+        label.into_any_element()
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .text_color(a.accent.accent)
+        .child(widgets::spinner("turn", a.accent.accent, 15., cx))
+        .child(label)
+        .child(
+            a.text(div(), &a.base.text_style.mono_meta)
+                .flex_shrink_0()
+                .text_color(a.base.text.tertiary.0)
+                .child(elapsed),
+        )
+}
+
+/// Writes a pasted image where Claude Code can read it, named by its bytes.
+fn save(image: &Image) -> Option<PathBuf> {
+    let ext = match image.format {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Webp => "webp",
+        _ => return None,
+    };
+    let mut h = DefaultHasher::new();
+    image.bytes.hash(&mut h);
+    let dir = std::env::temp_dir().join(PASTES);
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(format!("{:x}.{ext}", h.finish()));
+    std::fs::write(&path, &image.bytes).ok()?;
+    Some(path)
 }
 
 fn note(text: String, a: &Appearance) -> AnyElement {

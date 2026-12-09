@@ -302,5 +302,12 @@ the stream unless `[agent] view = "terminal"`. Codex sessions have only the term
   - a permission prompt (a unit whose hooks say it is asking): the pane's last 18 lines, **Allow** (1) and
     **Deny** (Esc).
   - Both have **Answer in terminal ⌘T** at the right.
-- **Composer**: a well, radius `F.radius.panel`, growing to 10 lines. ↵ sends (as a paste, so it queues while
-  Claude works), ⇧↵ is a new line.
+- **Loader**, while a turn is under way (from your message to Claude's `turn_duration`): accent spinner, what it
+  is doing ("Thinking", "Running Bash · …") breathing between 45% and 100%, and the time since the turn started.
+- **Queued**: messages Claude holds until it can take them in — right-aligned, dashed `accent.line` border, a
+  "Queued" clock label — until the transcript says they were taken.
+- **Composer**: a card, radius `F.radius.overlay`, panel shadow, `accent.line` border while focused; grows to 10
+  lines. Images pasted (⌘V), dropped or chosen with the image button show as 56px thumbnails with a remove ×;
+  each is sent as its own pasted path, which Claude Code attaches. Footer: image button · `⇧↵ new line` ·
+  `⌘T terminal` · a round send button, accent when there is something to send. ↵ sends (as a paste, so it
+  queues while Claude works). Your images show above your bubble, 220 high at most.

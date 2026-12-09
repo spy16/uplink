@@ -15,7 +15,7 @@
 //! it, because there is one implementation and a fake would only ever test
 //! the fake.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -213,30 +213,27 @@ pub fn send(space: &Space, slug: &str, text: &str) -> Result<()> {
 
 /// [`send`] to a session by its tmux name.
 pub fn send_to(session: &str, text: &str) -> std::result::Result<(), String> {
-    use std::io::Write;
+    send_with(session, &[], text)
+}
 
+/// [`send_to`] with images first. A paste that is only an image's path is
+/// what makes Claude Code attach the image, so each goes in on its own.
+pub fn send_with(session: &str, images: &[PathBuf], text: &str) -> std::result::Result<(), String> {
     let pane = pane(session);
     leave_copy_mode(&pane)?;
-
     // Named per session so two sends to different sessions cannot trade text.
     let buffer = format!("{session}-send");
-    let mut load = spawn::command("tmux", &Env::new())
-        .args(["-L", SOCKET, "load-buffer", "-b", &buffer, "-"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    load.stdin
-        .take()
-        .ok_or("tmux load-buffer has no stdin")?
-        .write_all(text.as_bytes())
-        .map_err(|e| e.to_string())?;
-    if !load.wait().map_err(|e| e.to_string())?.success() {
-        return Err("tmux load-buffer failed".into());
+    for image in images {
+        paste(&pane, &buffer, &image.display().to_string())?;
+        std::thread::sleep(KEY_GAP);
     }
-    let paste = tmux(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &pane])
-        .map_err(|e| e.to_string())?;
-    if !paste.status.success() {
-        return Err(String::from_utf8_lossy(&paste.stderr).trim().to_string());
+    if !text.is_empty() {
+        let text = if images.is_empty() {
+            text.to_string()
+        } else {
+            format!(" {text}")
+        };
+        paste(&pane, &buffer, &text)?;
     }
     let enter = tmux(&["send-keys", "-t", &pane, "Enter"]).map_err(|e| e.to_string())?;
     if !enter.status.success() {
@@ -378,6 +375,31 @@ fn exact(session: &str) -> String {
 
 fn pane(session: &str) -> String {
     format!("={session}:")
+}
+
+/// `text` into the pane as one bracketed paste, the way a real paste arrives.
+fn paste(pane: &str, buffer: &str, text: &str) -> std::result::Result<(), String> {
+    use std::io::Write;
+
+    let mut load = spawn::command("tmux", &Env::new())
+        .args(["-L", SOCKET, "load-buffer", "-b", buffer, "-"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    load.stdin
+        .take()
+        .ok_or("tmux load-buffer has no stdin")?
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    if !load.wait().map_err(|e| e.to_string())?.success() {
+        return Err("tmux load-buffer failed".into());
+    }
+    let out =
+        tmux(&["paste-buffer", "-p", "-d", "-b", buffer, "-t", pane]).map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(())
 }
 
 /// A pane scrolled back reads send-keys as copy-mode commands.
