@@ -204,7 +204,10 @@ mod tests {
             repos.covers("other/web#1", "anyone", false, ORG),
             "owner/repo"
         );
-        assert!(repos.covers("Acme/MDP#1", "anyone", false, ORG), "any case");
+        assert!(
+            repos.covers("Acme/FEED#1", "anyone", false, ORG),
+            "any case"
+        );
         assert!(!repos.covers("acme/web#1", "anyone", false, ORG));
         assert!(
             !repos.covers("acme/feed#1", "anyone", false, None),
@@ -287,7 +290,7 @@ mod tests {
         };
         assert_eq!(
             auto.scopes(ORG),
-            ["org:acme author:bob", "repo:acme/web", "repo:acme/feed"]
+            ["org:acme author:bob", "repo:acme/feed", "repo:acme/web"]
         );
         assert!(Auto::default().scopes(ORG).is_empty());
     }
