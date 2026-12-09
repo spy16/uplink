@@ -45,6 +45,8 @@ const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 /// Where a pasted image is written, for its path to be sent.
 const PASTES: &str = "uplink-images";
 const THUMB: f32 = 56.;
+/// Three lines of a queued message.
+const QUEUED_HEIGHT: f32 = 84.;
 /// A tool's input keys, most telling first, for its one-line summary.
 const ARG_KEYS: [&str; 8] = [
     "command",
@@ -640,7 +642,12 @@ impl Render for Stream {
         let loader = self
             .since
             .map(|since| loader(since, self.activity(), &a, cx));
-        let queued = self.queued.iter().map(|q| queued(q.clone(), &a));
+        // Left over from a turn that ended oddly, a message is not waiting.
+        let queued = self
+            .queued
+            .iter()
+            .filter(|_| self.since.is_some())
+            .map(|q| queued(q.clone(), &a));
         let composer = self.render_composer(window, &a, cx);
         let column = |el: Div| el.w_full().max_w(px(MEASURE));
         div()
@@ -835,6 +842,8 @@ fn queued(text: String, a: &Appearance) -> Div {
                 .border_color(a.accent.line)
                 .text_color(a.base.text.secondary.0)
                 .line_height(relative(1.55))
+                .max_h(px(QUEUED_HEIGHT))
+                .overflow_hidden()
                 .child(text),
         )
 }
