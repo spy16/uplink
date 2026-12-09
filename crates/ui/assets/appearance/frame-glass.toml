@@ -7,23 +7,23 @@ label = "Glass"
 description = "Sidebar and bars straight on the art; only the screen is a card."
 
 [layout]
-window_inset = 10            # space between window edge and outermost panels
-panel_gap = 12               # space between sibling panels (sidebar|main, stacked cards)
+window_inset = 8
+panel_gap = 8
 sidebar_width = 228
 sidebar_padding = [14, 10, 12, 10]   # top, right, bottom, left
 panel_padding_x = 16         # horizontal inner padding of strip / toolbar / hint bar
 separator = "gap"            # "gap" = panels separated by panel_gap | "hairline" = 1px lines
 nav_active = "fill"          # "fill" = rounded highlight | "edge_bar" = 2px accent bar on the left edge
 toolbar_mode = "floating"    # "floating" = no panel, text on the art over scrim band | "panel"
-toolbar_height = 64
-toolbar_title_layout = "stacked"   # "stacked" = title above subtitle | "inline" = side by side
-toolbar_title_size = 21
+toolbar_height = 40
+toolbar_title_layout = "inline"
+toolbar_title_size = 16
 search_width = 300
 search_height = 36
 status_strip_height = 48     # unit page strip
 tab_bar_height = 46
 tab_style = "pill"           # "pill" = rounded tab chips | "segment" = full-height cells split by hairlines
-hint_bar_height = 42
+hint_bar_height = 30
 sidebar_panel = false
 status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
 
