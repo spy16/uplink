@@ -4,13 +4,25 @@ One person, a crew of agents, and a board of what needs you. A native macOS app 
 
 [DESIGN.md](DESIGN.md) is the design, [PLAN.md](PLAN.md) the build plan, [UNIT.md](UNIT.md) the unit file, [docs/HANDOFF.md](docs/HANDOFF.md) how it got here.
 
+## Setup
+
 ```sh
-cargo run -p uplink-app          # the app
-cargo run -p uplink-cli -- ls    # the CLI (binary `uplink`)
-scripts/bundle.sh                # target/Uplink.app, both binaries, ad-hoc signed
+xcode-select --install                                  # once
+curl https://sh.rustup.rs -sSf | sh                     # Rust stable
+brew install tmux gh
+gh auth login                                           # and `claude` (or `codex`) signed in
+git clone https://github.com/spy16/uplink && cd uplink
+scripts/bundle.sh                                       # target/Uplink.app, both binaries, ad-hoc signed
+cp -R target/Uplink.app /Applications/
+ln -sf /Applications/Uplink.app/Contents/MacOS/uplink ~/.local/bin/uplink   # any dir on PATH
+uplink init ~/uplink/work
 ```
 
-Needs Rust stable, Xcode command line tools, `tmux`, `gh`, and `claude` or `codex`. The CLI alone needs only Rust and tmux.
+Name the workspace in `~/.uplink/config.toml` (below), then open Uplink. To update: `git pull`, `scripts/bundle.sh`, quit
+the app, copy it over again. Agent sessions live on their own tmux server, so quitting never ends them.
+
+While working on Uplink itself: `cargo run -p uplink-app`, `cargo run -p uplink-cli -- ls`. The CLI alone needs only
+Rust and tmux.
 
 ## Workspaces
 
@@ -48,7 +60,7 @@ The agent is Claude Code unless a workspace's `.uplink/config.toml` (or the base
 kind = "codex"                         # claude (default) or codex
 command = "/opt/homebrew/bin/codex"    # optional: else the kind's name on PATH
 args = ["--search"]                    # optional: before anything uplink adds
-view = "terminal"                      # the app opens sessions on: stream (default) or terminal
+stream = false                         # terminal only; on by default: sessions open as a stream, ⌘T flips
 ```
 
 A Codex workspace gets `AGENTS.md` and `.agents/skills/`, and its account comes from `CODEX_HOME` in `env`. Codex runs with `sandbox_mode = "workspace-write"` so a unit's checkouts are writable; `-s …` in `args` overrides it. On the first session Codex asks you to trust the workspace folder and uplink's hooks — once per Codex account, as every session's hook commands are the same.
