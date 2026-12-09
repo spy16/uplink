@@ -51,7 +51,7 @@ overlay = 1.0
 
 [scrim]
 base_alpha = 0.0
-bands = true
+bands = false
 band_top = { alpha = 0.62, length = 110 }
 band_bottom = { alpha = 0.66, length = 110 }
 band_left = { alpha = 0.0, length = 0 }
