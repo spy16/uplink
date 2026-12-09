@@ -33,8 +33,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 impl AgentPane {
-    /// Attaches to the session; opens on the stream unless `[agent] view`
-    /// says terminal.
+    /// Attaches to the session; opens on the stream unless `[agent] stream`
+    /// is off.
     pub fn spawn(
         title: &str,
         attach: Attach,
@@ -42,11 +42,12 @@ impl AgentPane {
         cx: &mut App,
     ) -> anyhow::Result<Entity<Self>> {
         let terminal = Terminal::spawn(title, &attach.argv, &attach.env, None, cx)?;
-        let terminal_first = ctx::host(cx).config().agent.view == "terminal";
+        let on = ctx::host(cx).config().agent.stream;
         Ok(cx.new(|cx| {
             let stream = attach
                 .transcript
                 .clone()
+                .filter(|_| on)
                 .map(|locate| cx.new(|cx| Stream::new(&attach, locate, window, cx)));
             let flip = stream.as_ref().map(|s| {
                 cx.subscribe_in(s, window, |this: &mut Self, _, _: &Flip, window, cx| {
@@ -54,8 +55,8 @@ impl AgentPane {
                 })
             });
             let view = match &stream {
-                Some(_) if !terminal_first => View::Stream,
-                _ => View::Terminal,
+                Some(_) => View::Stream,
+                None => View::Terminal,
             };
             Self {
                 terminal,

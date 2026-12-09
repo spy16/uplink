@@ -284,7 +284,7 @@ Only one place looks "live" at a time: the focused pane carries the accent; ever
 A unit's Agent tab, control and a review's Session tab show a Claude session the same way: as a **stream**
 drawn from its transcript, or as its **terminal**. Both stay attached; `⌘T` or the segmented
 **Stream | Terminal** control (top right, card surface, `⌘T` keycap) flips between them. A session opens on
-the stream unless `[agent] view = "terminal"`. Codex sessions have only the terminal.
+the stream unless `[agent] stream = false`, which leaves only the terminal. Codex sessions have only the terminal.
 
 - Surface `reading`; the conversation in one column, max 780, 14 between entries, pinned to the bottom while
   it grows.
