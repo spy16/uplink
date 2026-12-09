@@ -7744,6 +7744,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
  "uplink-md",
  "ureq",
 ]

@@ -62,6 +62,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         ListTodo,
         Lock,
+        Palette,
         MessageSquare,
         SquarePen,
         Terminal,
@@ -184,7 +185,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
 }
 
 /// The look again, from the config and theme files as they are now.
-fn reload(cx: &mut App) {
+pub(crate) fn reload(cx: &mut App) {
     appearance::init(&uplink_api::core::config::Config::load(None).appearance, cx);
     let lights = shell::traffic_lights(cx);
     for window in cx.windows() {

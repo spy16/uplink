@@ -71,6 +71,23 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .icon(gpui_kit::assets::IconName::Image),
         );
     }
+    let current = appearance::get(cx).theme().map(str::to_string);
+    for (id, name) in uplink_api::core::theme::all() {
+        let on = current.as_deref() == Some(id.as_str());
+        let mut command = Command::new("Themes", format!("Theme: {name}"), move |window, cx| {
+            let chosen = uplink_api::core::theme::choose(&id).map_err(anyhow::Error::from);
+            let ok = chosen.is_ok();
+            crate::report(chosen, window, cx);
+            if ok {
+                crate::reload(cx);
+            }
+        })
+        .icon(gpui_kit::assets::IconName::Palette);
+        if on {
+            command = command.aside("current");
+        }
+        all.push(command);
+    }
     let view = cx.new(|cx| {
         let input = cx.new(|cx| {
             InputState::new(window, cx)

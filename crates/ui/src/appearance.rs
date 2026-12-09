@@ -677,8 +677,12 @@ pub fn next_backdrop(cx: &mut App) {
 }
 
 impl Appearance {
+    pub fn theme(&self) -> Option<&str> {
+        self.settings.theme.as_deref()
+    }
+
     pub fn themed(&self) -> bool {
-        self.settings.theme.is_some()
+        self.theme().is_some()
     }
 
     pub fn backdrop(&self) -> ImageSource {
