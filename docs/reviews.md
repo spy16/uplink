@@ -83,7 +83,9 @@ A table, one row per PR, under Needs you, Reviewing and With authors: PR,
 title (and the ask, when raised), author, type, blocking and nit counts,
 round, checks, size and how long it has stood there. The sidebar's Reviews
 shows a live dot while a session drafts and a badge with the drafts waiting
-on you; the status bar says the same on every screen.
+on you; the status bar says the same on every screen. `/` searches by
+repo, number, title, author or type; each word fuzzy, whole-word matches
+first. Esc clears it.
 
 ## The review page
 
