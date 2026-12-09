@@ -700,10 +700,7 @@ mod tests {
     #[test]
     fn keys_come_from_links_then_paths_then_the_org() {
         let url = "https://github.com/acme/feed/pull/662";
-        assert_eq!(
-            key("feed", 662, Some(url), None).unwrap(),
-            "acme/feed#662"
-        );
+        assert_eq!(key("feed", 662, Some(url), None).unwrap(), "acme/feed#662");
         assert_eq!(
             key("spy16x/uplink", 21, None, None).unwrap(),
             "spy16x/uplink#21"
