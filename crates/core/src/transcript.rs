@@ -166,12 +166,20 @@ impl Transcript {
                 self.since = None;
                 None
             }
+            // Claude Code takes queued messages of yours before its own
+            // notifications, which begin with a tag.
             Some("queue-operation") => {
                 let content = v["content"].as_str().unwrap_or_default();
-                if v["operation"] == "enqueue" {
-                    self.queued.push(content.to_string());
-                } else if let Some(at) = self.queued.iter().position(|q| q == content) {
-                    self.queued.remove(at);
+                match v["operation"].as_str() {
+                    Some("enqueue") if !content.starts_with('<') => {
+                        self.queued.push(content.to_string())
+                    }
+                    Some("dequeue") if !self.queued.is_empty() => {
+                        self.queued.remove(0);
+                    }
+                    Some("remove") => self.queued.retain(|q| q != content),
+                    Some("popAll") => self.queued.clear(),
+                    _ => {}
                 }
                 None
             }
@@ -452,15 +460,18 @@ mod tests {
     fn a_turn_runs_until_its_duration_and_a_queued_message_until_taken_in() {
         let (mut t, path) = transcript(
             r#"{"type":"user","timestamp":"2026-12-09T13:27:49.000Z","message":{"content":"go"}}
+{"type":"queue-operation","operation":"enqueue","content":"<task-notification>x"}
 {"type":"queue-operation","operation":"enqueue","content":"and this"}
+{"type":"queue-operation","operation":"enqueue","content":"and that"}
+{"type":"queue-operation","operation":"dequeue"}
 "#,
         );
         t.read().unwrap();
         assert!(t.since.is_some());
-        assert_eq!(t.queued, ["and this"]);
+        assert_eq!(t.queued, ["and that"]);
         append(
             &path,
-            r#"{"type":"queue-operation","operation":"remove","content":"and this"}
+            r#"{"type":"queue-operation","operation":"remove","content":"and that"}
 {"type":"system","subtype":"turn_duration"}
 "#,
         );
