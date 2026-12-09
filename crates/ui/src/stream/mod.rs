@@ -270,8 +270,7 @@ impl Stream {
                 you(text, images, &a)
             }
             Some(Entry::Says(text)) => a
-                .text(div(), &a.base.text_style.body)
-                .line_height(relative(1.6))
+                .text(div(), &a.base.text_style.stream)
                 .child(fences::markdown(
                     SharedString::from(format!("says-{ix}")),
                     text,
@@ -346,7 +345,7 @@ impl Stream {
                         .border_l_2()
                         .border_color(a.frame.panel.hairline.0)
                         .text_color(a.base.text.secondary.0)
-                        .text_size(px(13.5))
+                        .text_size(px(a.base.text_style.stream.size))
                         .line_height(relative(1.55))
                         .child(text),
                 )
@@ -597,7 +596,7 @@ impl Stream {
                 el.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
             })
             .child(
-                a.text(div(), &a.base.text_style.body)
+                a.text(div(), &a.base.text_style.stream)
                     .child(Textarea::new(&self.composer).appearance(false)),
             )
             .child(
@@ -666,6 +665,7 @@ impl Render for Stream {
             .size_full()
             .flex()
             .flex_col()
+            .text_size(px(a.base.text_style.stream.size))
             .bg(a.surface(appearance::Surface::Reading))
             .when(!a.hairline(), |el| {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
