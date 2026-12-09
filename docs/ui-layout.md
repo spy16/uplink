@@ -85,15 +85,10 @@ H/← and L/→ move the keys between them.
 **Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
 count chip (mono 11, fill white .07, radius 7).
 
-**Your turn** lists its rows in three groups, each under a label row: the group's name (`B.type.label`, in its
-colour), its count (mono 11, tertiary) and, right-aligned, what puts a row in it (11.5, tertiary). The order is
-`queue::order` in core.
-
-| group | colour | holds | ordered by |
-|---|---|---|---|
-| **Now** | `status.danger` | an agent on a dialog · a next task marked `urgent` or `blocked` · a failed schedule | dialogs, urgent, blocked; then longest waiting |
-| **New** | accent | a unit that changed since you last opened or left it | longest waiting |
-| **Seen** | tertiary | the rest | longest since you looked |
+**Your turn** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
+unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
+filters as chips with counts: All · Unread · @you · @agent (F cycles them). Review rows leave the lanes for a
+**Reviews** section at the top of the right column, and the counts and the sidebar badge leave them out.
 
 **Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 
@@ -106,11 +101,11 @@ colour), its count (mono 11, tertiary) and, right-aligned, what puts a row in it
 | age | 70 | mono 12 right-aligned ("12h", "47m", "in 13h"); selected row prefixes an accent ↵ keycap |
 
 - **Tile**, a unit on you: **new** = `accent.soft` fill, 1px `accent.line`, an 8px accent dot · **asking** = question
-  bubble on the warn tint · **seen** = terminal glyph, tertiary, no fill (accent when selected).
+  bubble on the warn tint · **read** = terminal glyph, tertiary, no fill (accent when selected).
   Other rows, fill white .06 and a 16px icon tinted by kind: PR = pull-request glyph (warn),
   "N PRs ready" = check-circle (ok), failed schedule = warning triangle (danger), working = arc spinner (working),
   owed = clock (owed), deferred = moon (deferred).
-- **Title**: semibold on a row in Now or a new one; primary .74 on a seen unit and on a deferred row.
+- **Title**: semibold on an unread row; primary .74 on a read unit and on a deferred row.
 - **Context**, a unit on you: the next task, its `@who` as a chip (`B.owner_tag`) and then its words;
   "Waiting on your answer" in warn while its agent asks. Other lanes: what the agent is doing, who it waits on,
   why it is deferred.

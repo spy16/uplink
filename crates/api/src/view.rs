@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-pub use uplink_core::{Focus, Mark};
+pub use uplink_core::Mark;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceView {
@@ -41,8 +41,6 @@ pub struct Row {
     pub fresh: bool,
     /// The mark on the task it waits on.
     pub mark: Option<Mark>,
-    /// Its group in Your turn, which lists them in order.
-    pub focus: Option<Focus>,
     /// Its agent's session is up.
     pub live: bool,
     pub kind: Kind,

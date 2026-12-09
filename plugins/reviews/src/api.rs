@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Review};
 use uplink_api::core::{Workspace, spawn, time};
-use uplink_api::{Attach, Focus, Host, Kind, Lane, Mark, Plugin, Row, Target};
+use uplink_api::{Attach, Host, Kind, Lane, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
@@ -163,7 +163,6 @@ impl Plugin for Reviews {
                 asking: false,
                 fresh: false,
                 mark: Some(Mark::Urgent),
-                focus: Some(Focus::Now),
                 live: false,
                 kind: Kind::Pr,
                 target: Target::Plugin {
@@ -187,7 +186,6 @@ impl Plugin for Reviews {
             asking: false,
             fresh: false,
             mark: None,
-            focus: (lane == Lane::YourTurn).then_some(Focus::Seen),
             live: reviews.iter().any(|r| r.live),
             kind: Kind::Pr,
             target: Target::Plugin {

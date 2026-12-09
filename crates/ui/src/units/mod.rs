@@ -22,7 +22,8 @@ pub const ID: &str = "units";
 actions!(
     units,
     [
-        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, LeftSide, RightSide
+        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, LeftSide, RightSide,
+        NextFilter
     ]
 );
 
@@ -34,7 +35,7 @@ impl UiPlugin for Core {
     }
 
     fn pages(&self, cx: &App) -> Vec<Page> {
-        let on_you = Some(boards::get(cx).count(Lane::YourTurn));
+        let on_you = Some(board::count(&boards::get(cx), Lane::YourTurn));
         vec![Page {
             route: board_route(),
             title: "Board".into(),
@@ -105,6 +106,7 @@ impl UiPlugin for Core {
             KeyBinding::new("s", Start, Some("Board && !Input")),
             KeyBinding::new("x", Close, Some("Board && !Input")),
             KeyBinding::new("u", Surface, Some("Board && !Input")),
+            KeyBinding::new("f", NextFilter, Some("Board && !Input")),
             KeyBinding::new("h", LeftSide, Some("Board && !Input")),
             KeyBinding::new("left", LeftSide, Some("Board && !Input")),
             KeyBinding::new("l", RightSide, Some("Board && !Input")),
