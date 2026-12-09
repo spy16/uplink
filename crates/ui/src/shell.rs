@@ -2,17 +2,22 @@
 //! an overlay slot (palette, prompts). It knows plugins only through
 //! [`UiPlugin`].
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement, KeyBinding,
-    MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity, Window,
-    actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    IntoElement, KeyBinding, MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription,
+    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
-use crate::appearance::{self, Band, Mode, NavActive, Surface, TitleLayout, ToolbarMode};
+use crate::appearance::{
+    self, Band, Mode, NavActive, Position, Side, SidebarStyle, Surface, TitleLayout, ToolbarMode,
+};
 use crate::browser::Browser;
+use crate::help::Help;
 use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, widgets};
 
 actions!(
@@ -36,8 +41,12 @@ actions!(
 
 /// The traffic lights' row at the top of the sidebar.
 const TRAFFIC_LIGHTS_ROW: f32 = 26.;
+/// The traffic lights' own height.
+const TRAFFIC_LIGHTS_HEIGHT: f32 = 14.;
 /// Room the traffic lights take when the sidebar is hidden.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
+/// An icon's hit area in the rail.
+const RAIL_BUTTON: f32 = 34.;
 /// The browser pane's share of the window's width.
 const BROWSER_WIDTH: f32 = 0.42;
 
@@ -48,6 +57,8 @@ pub struct Shell {
     screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
+    /// Where you left each workspace, by name.
+    left: HashMap<String, Route>,
     sidebar: bool,
     overlay: Option<AnyView>,
     browser: Entity<Browser>,
@@ -85,11 +96,16 @@ impl Shell {
             appearance::follow_system(cx);
         });
         let mut shell = Self {
-            pages: plugins.iter().flat_map(|p| p.pages(cx)).collect(),
+            pages: plugins
+                .iter()
+                .filter(|p| ctx::on(p.id(), cx))
+                .flat_map(|p| p.pages(cx))
+                .collect(),
             plugins,
             screen: None,
             route: None,
             history: Vec::new(),
+            left: HashMap::new(),
             sidebar: true,
             overlay: None,
             browser: cx.new(|cx| Browser::new(window, cx)),
@@ -125,7 +141,12 @@ impl Shell {
     }
 
     fn refresh_pages(&mut self, cx: &mut Context<Self>) {
-        self.pages = self.plugins.iter().flat_map(|p| p.pages(cx)).collect();
+        self.pages = self
+            .plugins
+            .iter()
+            .filter(|p| ctx::on(p.id(), cx))
+            .flat_map(|p| p.pages(cx))
+            .collect();
         cx.notify();
     }
 
@@ -172,21 +193,45 @@ impl Shell {
         cx.notify();
     }
 
+    /// The keys overlay, for the screen on show.
+    fn keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hints = self
+            .screen
+            .as_ref()
+            .map(|s| s.hints(cx))
+            .unwrap_or_default();
+        let help = cx.new(|cx| Help::new(hints, cx));
+        let focus = help.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.set_overlay(Some(help.into()), window, cx);
+    }
+
     fn next_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all = ctx::host(cx).workspaces();
         let current = ctx::workspace(cx);
         let at = all.iter().position(|w| *w.name == *current).unwrap_or(0);
         if let Some(next) = all.get((at + 1) % all.len().max(1)) {
-            ctx::set_workspace(next.name.clone().into(), cx);
-            self.refresh_pages(cx);
-            self.reopen(window, cx);
+            self.switch_to(next.name.clone().into(), window, cx);
         }
     }
 
-    /// The current route again, for another workspace.
-    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows workspace `name` on the screen you last left it on; else the
+    /// page on show, if it has one; else its first page.
+    fn switch_to(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(route) = self.route.clone() {
-            self.history.clear();
+            self.left.insert(ctx::workspace(cx).to_string(), route);
+        }
+        ctx::set_workspace(name.clone(), cx);
+        self.refresh_pages(cx);
+        self.history.clear();
+        let page = |r: &Route| self.pages.iter().any(|p| p.route == *r);
+        let route = self
+            .left
+            .get(&*name)
+            .cloned()
+            .or_else(|| self.route.clone().filter(page))
+            .or_else(|| self.pages.first().map(|p| p.route.clone()));
+        if let Some(route) = route {
             self.open(route, false, window, cx);
         }
     }
@@ -291,117 +336,315 @@ impl Shell {
                 .children(children)
         };
         let label = &a.base.text_style.label;
-        widgets::panel(Surface::Sidebar, cx)
-            .w(px(l.sidebar_width))
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .pt(px(top))
-            .pb(px(bottom))
-            .when(a.hairline(), |el| {
-                el.border_r_1().border_color(a.frame.panel.hairline.0)
-            })
-            .child(drag_area(div().h(px(TRAFFIC_LIGHTS_ROW)).flex_shrink_0()))
-            .child(
-                div().px(px(margin)).pb(px(10.)).child(
-                    div()
-                        .id("workspace")
-                        .h(px(40.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded(px(a.frame.radius.button))
-                        .bg(a.base.fill.raised.0)
-                        .border_1()
-                        .border_color(a.base.fill.raised.0)
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .size(px(24.))
-                                .flex_shrink_0()
-                                .rounded(px(a.frame.radius.chip + 2.))
-                                .bg(a.accent.accent)
-                                .text_color(a.accent.ink)
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    workspace
-                                        .chars()
-                                        .next()
-                                        .unwrap_or('?')
-                                        .to_uppercase()
-                                        .to_string(),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(workspace.clone()),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronsUpDown)
-                                .size(px(a.base.icon.size_small))
-                                .text_color(a.base.text.tertiary.0),
-                        )
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.next_workspace(window, cx)),
-                        ),
-                ),
+        if l.sidebar_panel {
+            widgets::panel(Surface::Sidebar, cx)
+        } else {
+            div()
+        }
+        .w(px(l.sidebar_width))
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .pt(px(top))
+        .pb(px(bottom))
+        .when(a.hairline(), |el| {
+            el.border_r_1().border_color(a.frame.panel.hairline.0)
+        })
+        .when(l.sidebar_side == Side::Left, |el| {
+            el.child(drag_area(div().h(px(TRAFFIC_LIGHTS_ROW)).flex_shrink_0()))
+        })
+        .child(
+            div().px(px(margin)).pb(px(10.)).child(
+                div()
+                    .id("workspace")
+                    .h(px(40.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(a.frame.radius.button))
+                    .bg(a.base.fill.raised.0)
+                    .border_1()
+                    .border_color(a.base.fill.raised.0)
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size(px(24.))
+                            .flex_shrink_0()
+                            .rounded(px(a.frame.radius.chip + 2.))
+                            .bg(a.accent.accent)
+                            .text_color(a.accent.ink)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                workspace
+                                    .chars()
+                                    .next()
+                                    .unwrap_or('?')
+                                    .to_uppercase()
+                                    .to_string(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(workspace.clone()),
+                    )
+                    .child(
+                        Icon::new(IconName::ChevronsUpDown)
+                            .size(px(a.base.icon.size_small))
+                            .text_color(a.base.text.tertiary.0),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.next_workspace(window, cx))),
+            ),
+        )
+        .child(rows(main))
+        .when(!pinned.is_empty(), |el| {
+            el.child(
+                a.text(div(), label)
+                    .px(px(left.min(right) + inner))
+                    .pt(px(16. + 8.))
+                    .pb(px(6.))
+                    .text_color(a.base.text.tertiary.0)
+                    .child(label.case("Pinned")),
             )
-            .child(rows(main))
-            .when(!pinned.is_empty(), |el| {
-                el.child(
-                    a.text(div(), label)
-                        .px(px(left.min(right) + inner))
-                        .pt(px(16. + 8.))
-                        .pb(px(6.))
-                        .text_color(a.base.text.tertiary.0)
-                        .child(label.case("Pinned")),
-                )
-                .child(rows(pinned))
-            })
-            .child(div().flex_1())
-            .child(
-                div().px(px(margin)).flex().child(
-                    div()
-                        .id("mode")
-                        .size(px(30.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(a.frame.radius.button))
-                        .cursor_pointer()
-                        .hover(|el| el.bg(a.base.fill.hover.0))
-                        .child(
-                            Icon::new(match a.mode {
-                                Mode::Dark => IconName::Sun,
-                                Mode::Light => IconName::Moon,
-                            })
-                            .size(px(a.base.icon.size))
-                            .text_color(a.base.text.secondary.0),
-                        )
-                        .on_click(|_, _, cx| appearance::toggle_mode(cx)),
-                ),
-            )
+            .child(rows(pinned))
+        })
+        .child(div().flex_1())
+        .when(!a.themed(), |el| {
+            el.child(div().px(px(margin)).flex().child(mode_button("mode", &a)))
+        })
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The sidebar, the bars, the screen and the browser, where the layout
+    /// puts them. A rail runs under a toolbar and over a status bar that span
+    /// the window; a full sidebar runs the window's height beside them.
+    fn render_frame(&self, content: Option<AnyView>, cx: &mut Context<Self>) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
-        let (title, subtitle, live, status) = match &self.screen {
-            Some(s) => (s.title(cx), s.subtitle(cx), s.live(cx), s.status(cx)),
+        let rail = l.sidebar != SidebarStyle::Full;
+        let docked = l.sidebar == SidebarStyle::Float && l.sidebar_side == Side::Bottom;
+        let sidebar = (self.sidebar && !docked).then(|| {
+            if rail {
+                self.render_rail(false, cx).into_any_element()
+            } else {
+                self.render_sidebar(cx).into_any_element()
+            }
+        });
+        let (side_left, side_right) = match l.sidebar_side {
+            Side::Right => (None, sidebar),
+            Side::Left | Side::Bottom => (sidebar, None),
+        };
+        let toolbar = self.render_bar(Which::Toolbar, cx);
+        let status = self.render_bar(Which::Status, cx);
+        let (status_top, status_bottom) = match l.status_bar.position {
+            Position::Top => (status, None),
+            Position::Bottom => (None, status),
+        };
+        let browser = self.browsing.then(|| {
+            div()
+                .w(relative(BROWSER_WIDTH))
+                .flex_shrink_0()
+                .h_full()
+                .child(self.browser.clone())
+        });
+        let column = |el: Div| el.flex().flex_col().gap(px(l.panel_gap));
+        let screen = div().flex_1().min_h_0().children(content);
+        let frame = div().absolute().inset_0().p(px(l.window_inset));
+        if rail {
+            column(frame)
+                .children(toolbar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .gap(px(l.panel_gap))
+                        .children(side_left)
+                        .child(
+                            column(div().flex_1().min_w_0())
+                                .children(status_top)
+                                .child(screen),
+                        )
+                        .children(browser)
+                        .children(side_right),
+                )
+                .children(status_bottom)
+        } else {
+            frame
+                .flex()
+                .gap(px(l.panel_gap))
+                .children(side_left)
+                .child(
+                    column(div().flex_1().min_w_0())
+                        .children(toolbar)
+                        .children(status_top)
+                        .child(screen)
+                        .children(status_bottom),
+                )
+                .children(browser)
+                .children(side_right)
+        }
+    }
+
+    /// A bar from its slots, or None when the layout hides it.
+    fn render_bar(&self, which: Which, cx: &mut Context<Self>) -> Option<Div> {
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
+        let bar = match which {
+            Which::Toolbar => &l.toolbar,
+            Which::Status => &l.status_bar,
+        };
+        if !bar.show {
+            return None;
+        }
+        let defaults: &[&str] = match which {
+            Which::Toolbar => &["title", "spacer", "status"],
+            Which::Status => &["workspace", "spacer", "plugins", "palette"],
+        };
+        let names: Vec<String> = bar
+            .items
+            .clone()
+            .unwrap_or_else(|| defaults.iter().map(|s| s.to_string()).collect());
+        let panel = match which {
+            Which::Toolbar => l.toolbar_mode == ToolbarMode::Panel && bar.panel,
+            Which::Status => bar.panel,
+        };
+        let slots: Vec<AnyElement> = names
+            .iter()
+            .enumerate()
+            .flat_map(|(i, name)| self.slot(name, (which, i), cx))
+            .collect();
+        let lights = which == Which::Toolbar
+            && !(self.sidebar && l.sidebar == SidebarStyle::Full && l.sidebar_side == Side::Left);
+        let el = match which {
+            Which::Toolbar => if panel {
+                widgets::panel(Surface::Toolbar, cx)
+            } else {
+                div()
+            }
+            .h(px(l.toolbar_height))
+            .gap(px(12.))
+            .when(a.hairline(), |el| {
+                el.border_b_1().border_color(a.frame.panel.hairline.0)
+            }),
+            Which::Status => if panel {
+                widgets::panel(Surface::HintBar, cx)
+            } else {
+                div()
+            }
+            .h(px(l.hint_bar_height))
+            .gap(px(20.))
+            .when(a.hairline(), |el| {
+                el.border_t_1().border_color(a.frame.panel.hairline.0)
+            }),
+        };
+        let docked = which == Which::Status
+            && self.sidebar
+            && l.sidebar == SidebarStyle::Float
+            && l.sidebar_side == Side::Bottom;
+        Some(
+            el.flex_shrink_0()
+                .relative()
+                .flex()
+                .items_center()
+                .px(px(l.panel_padding_x))
+                .when(lights, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
+                .overflow_hidden()
+                .children(slots)
+                .when(docked, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .child(self.render_rail(true, cx)),
+                    )
+                }),
+        )
+    }
+
+    /// One slot of a bar; None for a name it does not know, or nothing to show.
+    fn slot(&self, name: &str, at: (Which, usize), cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = appearance::get(cx);
+        let id = |what: &str| SharedString::from(format!("{what}-{:?}-{}", at.0, at.1));
+        let el = match name {
+            "title" => drag_area(self.title(cx)).into_any_element(),
+            "status" => div()
+                .flex_shrink_0()
+                .max_w(relative(0.62))
+                .overflow_hidden()
+                .children(self.screen.as_ref().and_then(|s| s.status(cx)))
+                .into_any_element(),
+            "hints" => div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(20.))
+                .overflow_hidden()
+                .children(
+                    self.screen
+                        .as_ref()
+                        .map(|s| s.hints(cx))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|h| widgets::hint(h.key, &h.label, cx)),
+                )
+                .into_any_element(),
+            "plugins" => self.statuses(None, &id("status"), cx),
+            "palette" => widgets::hint("⌘K", "Commands", cx).into_any_element(),
+            "spacer" => drag_area(div().flex_1().h_full()).into_any_element(),
+            "workspace" => a
+                .text(div(), &a.base.text_style.meta)
+                .id(id("workspace"))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(a.frame.radius.control))
+                .text_color(a.base.text.secondary.0)
+                .cursor_pointer()
+                .hover(|el| el.bg(a.base.fill.hover.0))
+                .child(Icon::new(IconName::Folder).size(px(a.base.icon.size_small)))
+                .child(ctx::workspace(cx).to_string())
+                .on_click(cx.listener(|this, _, window, cx| this.next_workspace(window, cx)))
+                .into_any_element(),
+            "mode" if !a.themed() => mode_button(id("mode"), &a).into_any_element(),
+            _ => match name.strip_prefix("plugin:") {
+                Some(plugin) => self.statuses(Some(plugin), &id("status"), cx),
+                None => {
+                    let (plugin, slot) = name.split_once('.')?;
+                    let plugin = self
+                        .plugins
+                        .iter()
+                        .find(|p| p.id() == plugin && ctx::on(plugin, cx))?;
+                    plugin.slot(slot, cx)?
+                }
+            },
+        };
+        Some(el)
+    }
+
+    /// The screen's title, live dot and subtitle.
+    fn title(&self, cx: &mut Context<Self>) -> Div {
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
+        let (title, subtitle, live) = match &self.screen {
+            Some(s) => (s.title(cx), s.subtitle(cx), s.live(cx)),
             None => Default::default(),
         };
         let floating = l.toolbar_mode == ToolbarMode::Floating;
-        let heading = div()
-            .flex_1()
+        div()
             .min_w_0()
             .h_full()
             .flex()
@@ -420,7 +663,7 @@ impl Shell {
                     .child(
                         a.text(div(), &a.base.text_style.title)
                             .text_size(px(l.toolbar_title_size))
-                            .text_color(if floating {
+                            .text_color(if floating && a.fill.is_none() {
                                 a.base.text.chrome.0
                             } else {
                                 a.base.text.primary.0
@@ -455,102 +698,212 @@ impl Shell {
                                 .child(s.text)
                         })),
                 )
-            });
-        let bar = if floating {
-            div()
-        } else {
-            widgets::panel(Surface::Toolbar, cx)
-        };
-        bar.h(px(l.toolbar_height))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(l.panel_padding_x))
-            .when(!self.sidebar, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
-            .when(a.hairline(), |el| {
-                el.border_b_1().border_color(a.frame.panel.hairline.0)
             })
-            .child(drag_area(heading))
-            .children(status.map(|s| {
-                div()
-                    .min_w_0()
-                    .max_w(relative(0.62))
-                    .overflow_hidden()
-                    .child(s)
-            }))
     }
 
-    /// The bar at the bottom: the screen's keys, then what the plugins have
-    /// under way or waiting on you.
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What the plugins, or one of them, have under way or waiting on you.
+    fn statuses(&self, plugin: Option<&str>, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let a = appearance::get(cx);
-        let hints = self
-            .screen
-            .as_ref()
-            .map(|s| s.hints(cx))
-            .unwrap_or_default();
-        let statuses: Vec<Status> = self.plugins.iter().flat_map(|p| p.status(cx)).collect();
-        let statuses: Vec<_> = statuses
-            .into_iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let route = s.route.clone();
-                a.text(div(), &a.base.text_style.meta)
-                    .id(("status", i))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded(px(a.frame.radius.control))
-                    .text_color(a.base.text.primary.0)
-                    .cursor_pointer()
-                    .hover(|el| el.bg(a.base.fill.hover.0))
-                    .child(if s.working {
-                        widgets::spinner(("status-spin", i), s.color, 13., cx)
-                    } else {
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(s.color)
-                            .into_any_element()
-                    })
-                    .child(s.text)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open(route.clone(), true, window, cx)
-                    }))
-            })
+        let statuses: Vec<Status> = self
+            .plugins
+            .iter()
+            .filter(|p| plugin.is_none_or(|id| p.id() == id) && ctx::on(p.id(), cx))
+            .flat_map(|p| p.status(cx))
             .collect();
-        widgets::panel(Surface::HintBar, cx)
-            .h(px(a.frame.layout.hint_bar_height))
+        let chips = statuses.into_iter().enumerate().map(|(i, s)| {
+            let route = s.route.clone();
+            a.text(div(), &a.base.text_style.meta)
+                .id(SharedString::from(format!("{id}-{i}")))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(a.frame.radius.control))
+                .text_color(a.base.text.primary.0)
+                .cursor_pointer()
+                .hover(|el| el.bg(a.base.fill.hover.0))
+                .child(if s.working {
+                    widgets::spinner(
+                        SharedString::from(format!("{id}-spin-{i}")),
+                        s.color,
+                        13.,
+                        cx,
+                    )
+                } else {
+                    div()
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(s.color)
+                        .into_any_element()
+                })
+                .child(s.text)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open(route.clone(), true, window, cx)
+                }))
+        });
+        div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(20.))
-            .px(px(a.frame.layout.panel_padding_x))
-            .overflow_hidden()
-            .when(a.hairline(), |el| {
-                el.border_t_1().border_color(a.frame.panel.hairline.0)
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(20.))
-                    .overflow_hidden()
-                    .children(
-                        hints
-                            .into_iter()
-                            .map(|h| widgets::hint(h.key, &h.label, cx)),
-                    ),
-            )
-            .children(statuses)
-            .child(widgets::hint("⌘K", "Commands", cx))
+            .gap(px(4.))
+            .children(chips)
+            .into_any_element()
     }
+
+    /// The sidebar as a column of icons, or a row of them for a pill at the
+    /// bottom.
+    fn render_rail(&self, row: bool, cx: &mut Context<Self>) -> Div {
+        let a = appearance::get(cx);
+        let l = &a.frame.layout;
+        let current = self.route.clone();
+        let entry = |page: Page, cx: &mut Context<Self>| {
+            let selected = current
+                .as_ref()
+                .is_some_and(|r| r.plugin == page.route.plugin && r.path == page.route.path);
+            let route = page.route.clone();
+            div()
+                .id(SharedString::from(format!(
+                    "rail-{}-{}",
+                    page.route.plugin, page.route.path
+                )))
+                .relative()
+                .size(px(RAIL_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(a.frame.radius.button))
+                .cursor_pointer()
+                .hover(|el| el.bg(a.base.fill.hover.0))
+                .when(selected, |el| el.bg(a.base.fill.raised.0))
+                .child(
+                    Icon::new(page.icon)
+                        .size(px(a.base.icon.size + 2.))
+                        .text_color(if selected {
+                            a.accent.accent
+                        } else {
+                            a.base.text.secondary.0
+                        }),
+                )
+                .when(
+                    page.badge.is_some_and(|n| n > 0) || page.live == Some(true),
+                    |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top(px(5.))
+                                .right(px(5.))
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(a.accent.accent),
+                        )
+                    },
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open(route.clone(), true, window, cx)
+                }))
+        };
+        let (pinned, main): (Vec<Page>, Vec<Page>) =
+            self.pages.clone().into_iter().partition(|p| p.pinned);
+        let main: Vec<_> = main.into_iter().map(|p| entry(p, cx)).collect();
+        let pinned: Vec<_> = pinned.into_iter().map(|p| entry(p, cx)).collect();
+        let workspace = ctx::workspace(cx);
+        let column = |el: Div| {
+            el.flex()
+                .map(|el| if row { el.flex_row() } else { el.flex_col() })
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .id("rail-workspace")
+                        .size(px(RAIL_BUTTON - 6.))
+                        .map(|el| if row { el.mr(px(6.)) } else { el.mb(px(6.)) })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(a.frame.radius.button))
+                        .bg(a.accent.accent)
+                        .text_color(a.accent.ink)
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer()
+                        .child(
+                            workspace
+                                .chars()
+                                .next()
+                                .unwrap_or('?')
+                                .to_uppercase()
+                                .to_string(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.next_workspace(window, cx)),
+                        ),
+                )
+                .children(main)
+                .when(!pinned.is_empty(), |el| {
+                    let rule = div().bg(a.frame.panel.hairline.0);
+                    el.child(match row {
+                        true => rule.h(px(RAIL_BUTTON - 12.)).w(px(1.)).mx(px(6.)),
+                        false => rule.w(px(RAIL_BUTTON - 12.)).h(px(1.)).my(px(6.)),
+                    })
+                    .children(pinned)
+                })
+        };
+        let mode = (!a.themed()).then(|| mode_button("rail-mode", &a));
+        let slot = div().w(px(l.rail_width)).h_full().flex_shrink_0();
+        if l.sidebar == SidebarStyle::Float {
+            let pill = column(widgets::panel(Surface::Sidebar, cx))
+                .p(px(6.))
+                .rounded(px(RAIL_BUTTON / 2. + 6.))
+                .children(mode);
+            return match row {
+                true => pill,
+                false => slot.flex().items_center().justify_center().child(pill),
+            };
+        }
+        column(if l.sidebar_panel {
+            widgets::panel(Surface::Sidebar, cx)
+                .w(px(l.rail_width))
+                .h_full()
+                .flex_shrink_0()
+        } else {
+            slot
+        })
+        .py(px(8.))
+        .child(div().flex_1())
+        .children(mode)
+    }
+}
+
+/// Which bar a slot is in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Which {
+    Toolbar,
+    Status,
+}
+
+/// Light or dark, flipped until restart.
+fn mode_button(id: impl Into<SharedString>, a: &appearance::Appearance) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .size(px(30.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(a.frame.radius.button))
+        .cursor_pointer()
+        .hover(|el| el.bg(a.base.fill.hover.0))
+        .child(
+            Icon::new(match a.mode {
+                Mode::Dark => IconName::Sun,
+                Mode::Light => IconName::Moon,
+            })
+            .size(px(a.base.icon.size))
+            .text_color(a.base.text.secondary.0),
+        )
+        .on_click(|_, _, cx| appearance::toggle_mode(cx))
 }
 
 /// Opens `route`, remembering where you were for ⌘[.
@@ -585,6 +938,13 @@ pub fn overlay(view: AnyView, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The keys overlay, for the screen on show.
+pub fn keys(window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+        shell.update(cx, |shell, cx| shell.keys(window, cx));
+    }
+}
+
 pub fn dismiss(window: &mut Window, cx: &mut App) {
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
         shell.update(cx, |shell, cx| shell.set_overlay(None, window, cx));
@@ -593,12 +953,8 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
 
 /// Shows another workspace, reopening the current screen in it.
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
-    ctx::set_workspace(name, cx);
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| {
-            shell.refresh_pages(cx);
-            shell.reopen(window, cx)
-        });
+        shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
     }
 }
 
@@ -620,7 +976,6 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
-        let l = &a.frame.layout;
         let content = self.screen.as_ref().map(|s| s.view());
         let shown = self.browsing && self.overlay.is_none();
         self.browser.update(cx, |b, _| b.show(shown));
@@ -664,20 +1019,24 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Page4, window, cx| this.open_page(3, window, cx)))
             .on_action(cx.listener(|this, _: &Page5, window, cx| this.open_page(4, window, cx)))
             .on_action(cx.listener(|this, _: &Page6, window, cx| this.open_page(5, window, cx)))
-            .child(
-                img(a.backdrop())
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
-            )
-            .when(s.bands, |el| {
+            .map(|el| match a.fill {
+                Some(fill) => el.bg(fill),
+                None => el
+                    .child(
+                        img(a.backdrop())
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
+                    ),
+            })
+            .when(s.bands && a.fill.is_none(), |el| {
                 el.child(
                     band(180., &s.band_top)
                         .top_0()
@@ -700,35 +1059,7 @@ impl Render for Shell {
                         .w(px(s.band_left.length)),
                 )
             })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .p(px(l.window_inset))
-                    .flex()
-                    .gap(px(l.panel_gap))
-                    .when(self.sidebar, |el| el.child(self.render_sidebar(cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(l.panel_gap))
-                            .child(self.render_toolbar(cx))
-                            .child(div().flex_1().min_h_0().children(content))
-                            .child(self.render_status_bar(cx)),
-                    )
-                    .when(self.browsing, |el| {
-                        el.child(
-                            div()
-                                .w(relative(BROWSER_WIDTH))
-                                .flex_shrink_0()
-                                .h_full()
-                                .child(self.browser.clone()),
-                        )
-                    }),
-            )
+            .child(self.render_frame(content, cx))
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(
                     div()
@@ -748,9 +1079,15 @@ pub fn traffic_lights(cx: &App) -> gpui::Point<Pixels> {
     let a = appearance::get(cx);
     let l = &a.frame.layout;
     let [top, right, _, left] = l.sidebar_padding;
+    if l.sidebar == SidebarStyle::Full && l.sidebar_side == Side::Left {
+        return point(
+            px(l.window_inset + left.max(right).max(12.) + 2.),
+            px(l.window_inset + top + 2.),
+        );
+    }
     point(
-        px(l.window_inset + left.max(right).max(12.) + 2.),
-        px(l.window_inset + top + 2.),
+        px(l.window_inset + 14.),
+        px(l.window_inset + (l.toolbar_height - TRAFFIC_LIGHTS_HEIGHT) / 2.),
     )
 }
 

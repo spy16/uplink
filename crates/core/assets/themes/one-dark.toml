@@ -1,0 +1,83 @@
+# One Dark: palette from atom/one-dark-syntax (MIT).
+
+name = "One Dark"
+mode = "dark"
+backdrop = "#1b1d23"
+accent = "#61afef"
+ink = "#1b1d23"
+
+[colors.text]
+primary = "#abb2bf"
+chrome = "#abb2bf"
+secondary = { color = "#abb2bf", alpha = 0.72 }
+tertiary = { color = "#abb2bf", alpha = 0.55 }
+disabled = { color = "#abb2bf", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#21252b"
+toolbar = "#21252b"
+card = "#282c34"
+reading = "#282c34"
+terminal = "#282c34"
+well = "#21252b"
+hint_bar = "#21252b"
+overlay = "#2c313a"
+scrim = "#1b1d23"
+veil = { color = "#1b1d23", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#98c379" }
+warn = { color = "#e5c07b" }
+danger = { color = "#e06c75" }
+working = { color = "#61afef" }
+owed = { color = "#c678dd" }
+deferred = { color = "#5c6370" }
+
+[colors.lane]
+your_turn = "#e5c07b"
+working = "#61afef"
+owed = "#c678dd"
+deferred = "#5c6370"
+ready = "#98c379"
+needs_you = "#e5c07b"
+
+[colors.owner_tag]
+agent = { color = "#61afef", tint = "#61afef" }
+other = { color = "#c678dd", tint = "#c678dd" }
+
+[colors.always_mine]
+background = { color = "#e5c07b", alpha = 0.1 }
+border = { color = "#e5c07b", alpha = 0.35 }
+title = "#abb2bf"
+text = { color = "#abb2bf", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#c678dd"
+function = "#61afef"
+string = "#98c379"
+number = "#d19a66"
+plain = "#abb2bf"
+line_number = { color = "#abb2bf", alpha = 0.32 }
+md_marker = { color = "#abb2bf", alpha = 0.38 }
+md_code = "#98c379"
+
+[terminal]
+foreground = "#abb2bf"
+ansi = [
+    "#282c34",
+    "#e06c75",
+    "#98c379",
+    "#e5c07b",
+    "#61afef",
+    "#c678dd",
+    "#56b6c2",
+    "#abb2bf",
+    "#5c6370",
+    "#e06c75",
+    "#98c379",
+    "#e5c07b",
+    "#61afef",
+    "#c678dd",
+    "#56b6c2",
+    "#ffffff",
+]

@@ -1,0 +1,55 @@
+# Uplink frame style: DOCK
+# Sidebar on the right, status line on top.
+
+[meta]
+id = "dock"
+label = "Dock"
+description = "Sidebar on the right, status line on top."
+
+[layout]
+window_inset = 4
+panel_gap = 4
+sidebar_width = 232
+sidebar_padding = [12, 8, 10, 8]
+panel_padding_x = 16
+separator = "gap"
+nav_active = "fill"
+toolbar_mode = "panel"
+toolbar_height = 52
+toolbar_title_layout = "inline"
+toolbar_title_size = 16
+search_width = 280
+search_height = 34
+status_strip_height = 44
+tab_bar_height = 42
+tab_style = "pill"
+hint_bar_height = 38
+sidebar_side = "right"
+status_bar = { position = "top", items = ["workspace", "reviews.stats", "spacer", "palette"] }
+
+[radius]
+panel = 8
+overlay = 12
+control = 6
+button = 6
+chip = 4
+
+[panel]
+border_width = 1
+shadow = { offset_y = 10, blur = 30, color = "#000000", alpha = 0.30 }
+
+[surface_alpha]
+sidebar = 0.80
+toolbar = 0.62
+card = 0.92
+reading = 0.90
+terminal = 0.88
+hint_bar = 0.86
+overlay = 0.97
+
+[scrim]
+base_alpha = 0.14
+bands = false
+band_top = { alpha = 0.62, length = 150 }
+band_bottom = { alpha = 0.66, length = 160 }
+band_left = { alpha = 0.52, length = 380 }

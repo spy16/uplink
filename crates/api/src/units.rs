@@ -44,7 +44,12 @@ impl<'a> Units<'a> {
             rows: entries.iter().map(|e| self.row(e)).collect(),
         })
         .collect();
-        for plugin in self.host.plugins() {
+        for plugin in self
+            .host
+            .plugins()
+            .iter()
+            .filter(|p| !self.ws.switched_off(p.id()))
+        {
             for row in plugin.rows(self.ws) {
                 if let Some(s) = sections.iter_mut().find(|s| s.lane == row.lane) {
                     s.rows.push(row);

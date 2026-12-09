@@ -67,7 +67,8 @@ slack = false                          # off unless switched on
 ```
 
 Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. A workspace's own
-`.uplink/config.toml` overrides the base file for that workspace.
+`.uplink/config.toml` overrides the base file for that workspace; `[plugins] reviews = false` there switches a
+plugin off in that workspace only.
 
 ### Agent
 
@@ -158,7 +159,13 @@ belongs, and Slack messages land there. Notes are the workspace's `notes/**/*.md
 
 ### Look
 
-Light or dark, accent, backdrops and terminal font: [docs/ui.md](docs/ui.md).
+Twelve themes (Tokyo Night, Catppuccin, Nord, Dracula, Gruvbox, Rosé Pine, One Dark, Solarized, GitHub, Uplink
+Dark and Light) or your own, backdrops, frames and terminal font: [docs/ui.md](docs/ui.md#themes).
+
+```toml
+[appearance]
+theme = "tokyo-night"
+```
 
 ## Development
 

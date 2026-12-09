@@ -7,6 +7,7 @@ mod boards;
 mod browser;
 pub mod ctx;
 pub mod fmt;
+mod help;
 mod hotkey;
 pub mod list;
 mod palette;
@@ -22,6 +23,7 @@ pub mod widgets;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
@@ -42,6 +44,9 @@ pub use units::unit_route;
 
 use shell::Shell;
 
+/// How often the config and theme files are looked at.
+const RELOAD: Duration = Duration::from_secs(1);
+
 actions!(uplink, [Quit]);
 
 // The icons the screens use beyond gpui-kit's own.
@@ -58,6 +63,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         ListTodo,
         Lock,
+        Palette,
         MessageSquare,
         SquarePen,
         Terminal,
@@ -152,16 +158,41 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         },
     )
     .expect("open window");
-    if let Some(every) = appearance::get(cx).rotate {
-        cx.spawn(async move |cx| {
-            loop {
-                cx.background_executor().timer(every).await;
+    cx.spawn(async move |cx| {
+        loop {
+            let every = cx.update(|cx| appearance::get(cx).rotate);
+            cx.background_executor()
+                .timer(every.unwrap_or(RELOAD))
+                .await;
+            if every.is_some() {
                 cx.update(appearance::next_backdrop);
             }
-        })
-        .detach();
-    }
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        let mut seen = appearance::stamp();
+        loop {
+            cx.background_executor().timer(RELOAD).await;
+            let now = appearance::stamp();
+            if now != seen {
+                seen = now;
+                cx.update(reload);
+            }
+        }
+    })
+    .detach();
     cx.activate(true);
+}
+
+/// The look again, from the config and theme files as they are now.
+pub(crate) fn reload(cx: &mut App) {
+    appearance::init(&uplink_api::core::config::Config::load(None).appearance, cx);
+    let lights = shell::traffic_lights(cx);
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.set_traffic_light_position(lights));
+    }
+    cx.refresh_windows();
 }
 
 /// gpui-kit's assets and the extra icons.

@@ -23,11 +23,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::agent::{self, Agent};
+use crate::agent;
 use crate::auto::Auto;
 use crate::session::Space;
 use crate::{Result, Workspace};
@@ -180,12 +179,6 @@ impl Default for AgentConfig {
     }
 }
 
-impl AgentConfig {
-    pub fn agent(&self) -> Arc<dyn Agent> {
-        agent::from_config(&self.kind, self.command.as_deref(), &self.args)
-    }
-}
-
 impl Config {
     /// Both layers, merged. A missing or unparsable file is an empty layer —
     /// a typo in config should cost you a setting, not the whole tool.
@@ -217,7 +210,11 @@ impl Config {
     pub fn open(&self, root: &Path) -> Result<Workspace> {
         Ok(Workspace::open(root)?
             .with_config(self.md())
-            .with_agent(self.agent.agent())
+            .with_agent(agent::from_config(
+                &self.agent.kind,
+                self.agent.command.as_deref(),
+                &self.agent.args,
+            ))
             .with_github(self.github.clone())
             .with_reviews(self.reviews.clone())
             .with_space(self.space(root))
@@ -226,7 +223,8 @@ impl Config {
                     .iter()
                     .map(|(repo, p)| (repo.clone(), expand(Path::new(p))))
                     .collect(),
-            ))
+            )
+            .with_plugins(self.plugins.clone()))
     }
 
     /// Named after the workspace, whichever is the default, so a session's

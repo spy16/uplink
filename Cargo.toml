@@ -10,6 +10,7 @@ rust-version = "1.89"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+toml_edit = "0.22"
 thiserror = "2"
 # GPUI is the snapshot gpui-kit pins, so the two are one copy.
 gpui = { package = "gpui-pre", version = "=0.3.9" }

@@ -9,6 +9,7 @@ uplink-md = { path = "../md" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true }
 serde_json = "1"
 ureq = "3"
 globset = "0.4"

@@ -1,0 +1,83 @@
+# Solarized Light: palette from altercation/solarized (MIT).
+
+name = "Solarized Light"
+mode = "light"
+backdrop = "#e4dcc4"
+accent = "#268bd2"
+ink = "#fdf6e3"
+
+[colors.text]
+primary = "#586e75"
+chrome = "#586e75"
+secondary = { color = "#586e75", alpha = 0.74 }
+tertiary = { color = "#586e75", alpha = 0.58 }
+disabled = { color = "#586e75", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#eee8d5"
+toolbar = "#fdf6e3"
+card = "#fdf6e3"
+reading = "#fdf6e3"
+terminal = "#fdf6e3"
+well = "#eee8d5"
+hint_bar = "#eee8d5"
+overlay = "#fdf6e3"
+scrim = "#e4dcc4"
+veil = { color = "#e4dcc4", alpha = 0.35 }
+
+[colors.status]
+ok = { color = "#859900" }
+warn = { color = "#b58900" }
+danger = { color = "#dc322f" }
+working = { color = "#268bd2" }
+owed = { color = "#6c71c4" }
+deferred = { color = "#93a1a1" }
+
+[colors.lane]
+your_turn = "#b58900"
+working = "#268bd2"
+owed = "#6c71c4"
+deferred = "#93a1a1"
+ready = "#859900"
+needs_you = "#b58900"
+
+[colors.owner_tag]
+agent = { color = "#268bd2", tint = "#268bd2" }
+other = { color = "#6c71c4", tint = "#6c71c4" }
+
+[colors.always_mine]
+background = { color = "#b58900", alpha = 0.1 }
+border = { color = "#b58900", alpha = 0.35 }
+title = "#586e75"
+text = { color = "#586e75", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#6c71c4"
+function = "#268bd2"
+string = "#859900"
+number = "#cb4b16"
+plain = "#586e75"
+line_number = { color = "#586e75", alpha = 0.32 }
+md_marker = { color = "#586e75", alpha = 0.38 }
+md_code = "#859900"
+
+[terminal]
+foreground = "#657b83"
+ansi = [
+    "#073642",
+    "#dc322f",
+    "#859900",
+    "#b58900",
+    "#268bd2",
+    "#d33682",
+    "#2aa198",
+    "#eee8d5",
+    "#002b36",
+    "#cb4b16",
+    "#586e75",
+    "#657b83",
+    "#839496",
+    "#6c71c4",
+    "#93a1a1",
+    "#fdf6e3",
+]

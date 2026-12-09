@@ -16,15 +16,68 @@ when the app starts.
 hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front; off when unset
 
 [appearance]
-frame = "solid"           # solid | tight | rounded | flush
+# theme = "nord"          # below; its keys under any set here
+frame = "solid"           # solid | tight | rounded | flush | rail | float | float-bottom | zen | glass | cockpit | dock
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
-backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them
-# accent = "#FFC86B"      # with images of your own
+backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
+# accent = "#FFC86B"      # over the backdrop's; required with images of your own
 # rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
 density = "comfortable"   # comfortable | compact: board and reviews rows
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 # terminal_font_size = 16 # px, every terminal pane; 13 when unset
 ```
+
+### Themes
+
+`theme` names one of `uplink-dark`, `uplink-light`, `tokyo-night`, `catppuccin-mocha`,
+`catppuccin-latte`, `nord`, `dracula`, `gruvbox-dark`, `rose-pine`, `one-dark`,
+`solarized-light`, `github-light`, or a `~/.uplink/themes/<id>.toml` of your own. A
+theme fixes the mode, so ⌘⇧L and the sun are off under one.
+
+A theme file is `[appearance]` keys plus overrides, and `[appearance]` in config may
+set the same tables to adjust a theme:
+
+```toml
+name = "Nord"
+mode = "dark"
+backdrop = "#242933"      # any backdrop value
+accent = "#88C0D0"
+ink = "#2E3440"           # text on accent fills
+frame = "tight"
+
+[colors.surface]          # any key of palette-dark.toml / palette-light.toml
+card = "#2E3440"
+
+[layout]                  # any key of a frame's [layout], and:
+panel_gap = 4
+sidebar = "rail"          # full | rail (icons only) | float (a centred pill of icons)
+sidebar_side = "right"    # left | right | bottom (float only: a row mid status bar)
+sidebar_panel = false     # on the backdrop, no panel
+toolbar = { show = true, panel = false, items = ["title", "spacer", "status"] }
+status_bar = { position = "bottom", panel = true, items = ["hints", "spacer", "plugins", "palette"] }
+
+[radius]
+panel = 10
+
+[terminal]
+foreground = "#ECEFF4"
+ansi = ["#3B4252", …]     # 16: ANSI 0–7, then the bright ones
+```
+
+A bar's `items` are slots, left to right: `title` (the screen's title and subtitle),
+`status` (the screen's own), `hints` (its keys), `workspace`, `plugins` (what every
+plugin has under way), `plugin:<id>` (one plugin's: `units`, `reviews`, `schedules`,
+`notes`, `control`, `slack`), `<id>.<slot>` (a slot a plugin draws: `reviews.stats` is drafts on
+you, PRs being reviewed, PRs with their authors, and the review loop), `palette` (⌘K), `mode`
+(light/dark, off under a theme) and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
+the toolbar.
+
+Under a theme, Claude sessions Uplink starts use Claude's `dark-ansi` or `light-ansi` theme
+for the theme's mode, so the TUI draws with the theme's terminal colours.
+
+⌘K → *Theme: …* sets `theme` under `[appearance]` in `~/.uplink/config.toml`, the rest of the
+file as it was. Uplink reloads the look within a second of a change to `~/.uplink/config.toml` or a file in
+`~/.uplink/themes/`. A running Claude session keeps its colours until it restarts.
 
 ## Code
 

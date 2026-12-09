@@ -229,6 +229,11 @@ impl Reviews {
     }
 }
 
+/// Whether the workspace's review loop is on.
+pub fn auto_on(host: &Host, ws: &str) -> bool {
+    host.core(ws).is_ok_and(|w| w.auto().is_some())
+}
+
 pub fn list(host: &Host, ws: &str) -> Result<Vec<ReviewView>> {
     Ok(views(host.core(ws)?))
 }

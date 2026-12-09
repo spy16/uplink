@@ -118,7 +118,7 @@ pub fn tick(host: &Host) {
                 slugs: due.into_iter().map(|u| u.slug).collect(),
             });
         }
-        for plugin in host.plugins() {
+        for plugin in host.plugins().iter().filter(|p| !ws.switched_off(p.id())) {
             if plugin.tick(ws) {
                 host.publish(Event::Plugin {
                     workspace: name.to_string(),

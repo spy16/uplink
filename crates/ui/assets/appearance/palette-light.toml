@@ -35,12 +35,12 @@ owed     = { color = "#7A4BD6", tint_alpha = 0.12 }
 deferred = { color = "#6A6F84", tint_alpha = 0.10 }
 
 [lane]
-your_turn = "#D08A12"
+your_turn = "#9A6200"
 working   = "#2D6BD6"
 owed      = "#7A4BD6"
 deferred  = "#7D8296"
 ready     = "#1A8A54"
-needs_you = "#D08A12"
+needs_you = "#9A6200"
 
 [owner_tag]
 agent = { color = "#2A5BBF", tint = "#2D6BD6", tint_alpha = 0.12 }

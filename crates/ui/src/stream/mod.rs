@@ -667,6 +667,9 @@ impl Render for Stream {
             .flex()
             .flex_col()
             .bg(a.surface(appearance::Surface::Reading))
+            .when(!a.hairline(), |el| {
+                el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
+            })
             .child(div().flex_1().min_h_0().pt(px(18.)).map(|el| {
                 if empty {
                     el.flex()

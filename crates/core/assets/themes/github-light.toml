@@ -1,0 +1,83 @@
+# GitHub Light: palette from primer/primitives (MIT).
+
+name = "GitHub Light"
+mode = "light"
+backdrop = "#eaeef2"
+accent = "#0969da"
+ink = "#ffffff"
+
+[colors.text]
+primary = "#1f2328"
+chrome = "#1f2328"
+secondary = { color = "#1f2328", alpha = 0.74 }
+tertiary = { color = "#1f2328", alpha = 0.58 }
+disabled = { color = "#1f2328", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#f6f8fa"
+toolbar = "#ffffff"
+card = "#ffffff"
+reading = "#ffffff"
+terminal = "#ffffff"
+well = "#f6f8fa"
+hint_bar = "#f6f8fa"
+overlay = "#ffffff"
+scrim = "#eaeef2"
+veil = { color = "#eaeef2", alpha = 0.35 }
+
+[colors.status]
+ok = { color = "#1a7f37" }
+warn = { color = "#9a6700" }
+danger = { color = "#cf222e" }
+working = { color = "#0969da" }
+owed = { color = "#8250df" }
+deferred = { color = "#6e7781" }
+
+[colors.lane]
+your_turn = "#9a6700"
+working = "#0969da"
+owed = "#8250df"
+deferred = "#6e7781"
+ready = "#1a7f37"
+needs_you = "#9a6700"
+
+[colors.owner_tag]
+agent = { color = "#0969da", tint = "#0969da" }
+other = { color = "#8250df", tint = "#8250df" }
+
+[colors.always_mine]
+background = { color = "#9a6700", alpha = 0.1 }
+border = { color = "#9a6700", alpha = 0.35 }
+title = "#1f2328"
+text = { color = "#1f2328", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#8250df"
+function = "#0969da"
+string = "#1a7f37"
+number = "#bc4c00"
+plain = "#1f2328"
+line_number = { color = "#1f2328", alpha = 0.32 }
+md_marker = { color = "#1f2328", alpha = 0.38 }
+md_code = "#1a7f37"
+
+[terminal]
+foreground = "#1f2328"
+ansi = [
+    "#24292f",
+    "#cf222e",
+    "#116329",
+    "#4d2d00",
+    "#0969da",
+    "#8250df",
+    "#1b7c83",
+    "#6e7781",
+    "#57606a",
+    "#a40e26",
+    "#1a7f37",
+    "#633c01",
+    "#218bff",
+    "#a475f9",
+    "#3192aa",
+    "#8c959f",
+]

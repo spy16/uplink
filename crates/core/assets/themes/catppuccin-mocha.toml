@@ -1,0 +1,83 @@
+# Catppuccin Mocha: palette from catppuccin/catppuccin (MIT).
+
+name = "Catppuccin Mocha"
+mode = "dark"
+backdrop = "#11111b"
+accent = "#cba6f7"
+ink = "#11111b"
+
+[colors.text]
+primary = "#cdd6f4"
+chrome = "#cdd6f4"
+secondary = { color = "#cdd6f4", alpha = 0.72 }
+tertiary = { color = "#cdd6f4", alpha = 0.55 }
+disabled = { color = "#cdd6f4", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#181825"
+toolbar = "#181825"
+card = "#1e1e2e"
+reading = "#1e1e2e"
+terminal = "#1e1e2e"
+well = "#181825"
+hint_bar = "#181825"
+overlay = "#313244"
+scrim = "#11111b"
+veil = { color = "#11111b", alpha = 0.6 }
+
+[colors.status]
+ok = { color = "#a6e3a1" }
+warn = { color = "#f9e2af" }
+danger = { color = "#f38ba8" }
+working = { color = "#89b4fa" }
+owed = { color = "#cba6f7" }
+deferred = { color = "#7f849c" }
+
+[colors.lane]
+your_turn = "#f9e2af"
+working = "#89b4fa"
+owed = "#cba6f7"
+deferred = "#7f849c"
+ready = "#a6e3a1"
+needs_you = "#f9e2af"
+
+[colors.owner_tag]
+agent = { color = "#89b4fa", tint = "#89b4fa" }
+other = { color = "#cba6f7", tint = "#cba6f7" }
+
+[colors.always_mine]
+background = { color = "#f9e2af", alpha = 0.1 }
+border = { color = "#f9e2af", alpha = 0.35 }
+title = "#cdd6f4"
+text = { color = "#cdd6f4", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#cba6f7"
+function = "#89b4fa"
+string = "#a6e3a1"
+number = "#fab387"
+plain = "#cdd6f4"
+line_number = { color = "#cdd6f4", alpha = 0.32 }
+md_marker = { color = "#cdd6f4", alpha = 0.38 }
+md_code = "#a6e3a1"
+
+[terminal]
+foreground = "#cdd6f4"
+ansi = [
+    "#45475a",
+    "#f38ba8",
+    "#a6e3a1",
+    "#f9e2af",
+    "#89b4fa",
+    "#f5c2e7",
+    "#94e2d5",
+    "#bac2de",
+    "#585b70",
+    "#f38ba8",
+    "#a6e3a1",
+    "#f9e2af",
+    "#89b4fa",
+    "#f5c2e7",
+    "#94e2d5",
+    "#a6adc8",
+]

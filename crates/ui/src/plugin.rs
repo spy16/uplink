@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Hsla, KeyBinding, SharedString, Window};
+use gpui::{AnyElement, App, Hsla, KeyBinding, SharedString, Window};
 use gpui_kit::component::IconName;
 use uplink_api::Lane;
 
@@ -75,6 +75,12 @@ pub trait UiPlugin: 'static {
     /// What it shows in the status bar, on every screen.
     fn status(&self, _cx: &App) -> Vec<Status> {
         Vec::new()
+    }
+
+    /// Its slot `name`, which a bar shows as `<id>.<name>`; None for a name
+    /// it does not have.
+    fn slot(&self, _name: &str, _cx: &App) -> Option<AnyElement> {
+        None
     }
 
     /// The screen for one of its routes.

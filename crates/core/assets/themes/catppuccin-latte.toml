@@ -1,0 +1,83 @@
+# Catppuccin Latte: palette from catppuccin/catppuccin (MIT).
+
+name = "Catppuccin Latte"
+mode = "light"
+backdrop = "#dce0e8"
+accent = "#8839ef"
+ink = "#ffffff"
+
+[colors.text]
+primary = "#4c4f69"
+chrome = "#4c4f69"
+secondary = { color = "#4c4f69", alpha = 0.74 }
+tertiary = { color = "#4c4f69", alpha = 0.58 }
+disabled = { color = "#4c4f69", alpha = 0.36 }
+
+[colors.surface]
+sidebar = "#e6e9ef"
+toolbar = "#eff1f5"
+card = "#eff1f5"
+reading = "#eff1f5"
+terminal = "#eff1f5"
+well = "#e6e9ef"
+hint_bar = "#e6e9ef"
+overlay = "#ffffff"
+scrim = "#dce0e8"
+veil = { color = "#dce0e8", alpha = 0.35 }
+
+[colors.status]
+ok = { color = "#40a02b" }
+warn = { color = "#df8e1d" }
+danger = { color = "#d20f39" }
+working = { color = "#1e66f5" }
+owed = { color = "#8839ef" }
+deferred = { color = "#8c8fa1" }
+
+[colors.lane]
+your_turn = "#df8e1d"
+working = "#1e66f5"
+owed = "#8839ef"
+deferred = "#8c8fa1"
+ready = "#40a02b"
+needs_you = "#df8e1d"
+
+[colors.owner_tag]
+agent = { color = "#1e66f5", tint = "#1e66f5" }
+other = { color = "#8839ef", tint = "#8839ef" }
+
+[colors.always_mine]
+background = { color = "#df8e1d", alpha = 0.1 }
+border = { color = "#df8e1d", alpha = 0.35 }
+title = "#4c4f69"
+text = { color = "#4c4f69", alpha = 0.78 }
+
+[colors.syntax]
+keyword = "#8839ef"
+function = "#1e66f5"
+string = "#40a02b"
+number = "#fe640b"
+plain = "#4c4f69"
+line_number = { color = "#4c4f69", alpha = 0.32 }
+md_marker = { color = "#4c4f69", alpha = 0.38 }
+md_code = "#40a02b"
+
+[terminal]
+foreground = "#4c4f69"
+ansi = [
+    "#5c5f77",
+    "#d20f39",
+    "#40a02b",
+    "#df8e1d",
+    "#1e66f5",
+    "#ea76cb",
+    "#179299",
+    "#acb0be",
+    "#6c6f85",
+    "#d20f39",
+    "#40a02b",
+    "#df8e1d",
+    "#1e66f5",
+    "#ea76cb",
+    "#179299",
+    "#bcc0cc",
+]

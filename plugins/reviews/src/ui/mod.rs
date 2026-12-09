@@ -3,13 +3,13 @@ mod review;
 
 use std::collections::HashMap;
 
-use gpui::{App, Global, KeyBinding, Window, actions, prelude::*};
-use gpui_kit::component::IconName;
+use gpui::{AnyElement, App, Global, KeyBinding, Window, actions, div, prelude::*, px};
+use gpui_kit::component::{Icon, IconName};
 use uplink_api::Event;
-use uplink_ui::appearance;
 use uplink_ui::{
     AnyScreen, Command, Page, Route, Status, UiPlugin, ctx, navigate, prompt_described,
 };
+use uplink_ui::{appearance, widgets};
 
 use crate::api::{self, ID, ReviewView, Section};
 use list::ReviewsScreen;
@@ -54,6 +54,12 @@ struct Counts {
     working: Vec<String>,
     /// Drafts you have not submitted.
     waiting: usize,
+    /// Submitted, waiting on the author.
+    submitted: usize,
+    /// The review loop is on.
+    auto: bool,
+    /// Reviews the loop picked up whose session is up.
+    auto_live: usize,
 }
 
 impl Global for Pulse {}
@@ -151,6 +157,13 @@ impl UiPlugin for ReviewsUi {
             });
         }
         out
+    }
+
+    fn slot(&self, name: &str, cx: &App) -> Option<AnyElement> {
+        match name {
+            "stats" => stats(cx),
+            _ => None,
+        }
     }
 
     fn install(&self, cx: &mut App) {
@@ -260,7 +273,9 @@ fn watch(cx: &mut App) {
                 let (h, name) = (host.clone(), ws.clone());
                 let counted = cx
                     .background_executor()
-                    .spawn(async move { api::list(&h, &name).map(|r| count(&r)) })
+                    .spawn(async move {
+                        api::list(&h, &name).map(|r| count(&r, api::auto_on(&h, &name)))
+                    })
                     .await;
                 let Ok(counted) = counted else { continue };
                 cx.update(|cx| {
@@ -283,16 +298,85 @@ fn watch(cx: &mut App) {
     .detach();
 }
 
-fn count(reviews: &[ReviewView]) -> Counts {
+fn count(reviews: &[ReviewView], auto: bool) -> Counts {
     let prs = reviews.iter().flat_map(|r| &r.prs);
-    let mut c = Counts::default();
+    let mut c = Counts {
+        auto,
+        auto_live: reviews.iter().filter(|r| r.auto && r.live).count(),
+        ..Counts::default()
+    };
     for p in prs {
         match p.section() {
             _ if p.redraft().is_some() => c.working.push(p.key.clone()),
             Section::Reviewing => c.working.push(p.key.clone()),
             Section::Draft => c.waiting += 1,
-            Section::Submitted => {}
+            Section::Submitted => c.submitted += 1,
         }
     }
     c
+}
+
+/// The `stats` slot: drafts on you, PRs being reviewed, PRs with their
+/// authors, and the review loop.
+fn stats(cx: &App) -> Option<AnyElement> {
+    let c = counts(cx)?;
+    let a = appearance::get(cx);
+    let part = |dot: Option<gpui::Hsla>, text: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .when_some(dot, |el, color| {
+                el.child(div().size(px(7.)).rounded_full().bg(color))
+            })
+            .child(text)
+    };
+    let working = a.base.status.working.color.0;
+    let parts = [
+        (c.waiting > 0).then(|| {
+            part(
+                Some(a.base.lane.needs_you.0),
+                format!("{} on you", c.waiting),
+            )
+        }),
+        (!c.working.is_empty()).then(|| {
+            part(None, format!("{} reviewing", c.working.len())).child(widgets::spinner(
+                "reviews-stats-spin",
+                working,
+                12.,
+                cx,
+            ))
+        }),
+        (c.submitted > 0).then(|| part(None, format!("{} with authors", c.submitted))),
+        c.auto.then(|| match c.auto_live {
+            0 => part(Some(a.base.status.ok.color.0), "auto".into()),
+            n => part(Some(working), format!("auto · {n}")),
+        }),
+    ];
+    let mut parts: Vec<_> = parts.into_iter().flatten().collect();
+    if parts.is_empty() {
+        parts.push(part(None, "clear".into()));
+    }
+    Some(
+        a.text(div(), &a.base.text_style.meta)
+            .id("reviews-stats")
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(a.frame.radius.control))
+            .text_color(a.base.text.secondary.0)
+            .cursor_pointer()
+            .hover(|el| el.bg(a.base.fill.hover.0))
+            .child(
+                Icon::new(IconName::Github)
+                    .size(px(a.base.icon.size_small))
+                    .text_color(a.base.text.tertiary.0),
+            )
+            .children(parts)
+            .on_click(|_, window, cx| navigate(list_route(), window, cx))
+            .into_any_element(),
+    )
 }

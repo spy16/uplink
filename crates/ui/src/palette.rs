@@ -60,7 +60,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 pub fn open(window: &mut Window, cx: &mut App) {
     let mut all = current_screen_commands(cx);
     let plugins = cx.global::<Plugins>().clone();
-    for plugin in plugins.0.iter() {
+    for plugin in plugins.0.iter().filter(|p| crate::ctx::on(p.id(), cx)) {
         all.extend(plugin.commands(cx));
     }
     if appearance::get(cx).backdrops.len() > 1 {
@@ -70,6 +70,27 @@ pub fn open(window: &mut Window, cx: &mut App) {
             })
             .icon(gpui_kit::assets::IconName::Image),
         );
+    }
+    all.push(
+        Command::new("Help", "Keyboard shortcuts", crate::shell::keys)
+            .icon(gpui_kit::assets::IconName::Keyboard),
+    );
+    let current = appearance::get(cx).theme().map(str::to_string);
+    for (id, name) in uplink_api::core::theme::all() {
+        let on = current.as_deref() == Some(id.as_str());
+        let mut command = Command::new("Themes", format!("Theme: {name}"), move |window, cx| {
+            let chosen = uplink_api::core::theme::choose(&id).map_err(anyhow::Error::from);
+            let ok = chosen.is_ok();
+            crate::report(chosen, window, cx);
+            if ok {
+                crate::reload(cx);
+            }
+        })
+        .icon(gpui_kit::assets::IconName::Palette);
+        if on {
+            command = command.aside("current");
+        }
+        all.push(command);
     }
     let view = cx.new(|cx| {
         let input = cx.new(|cx| {
@@ -117,6 +138,7 @@ impl Palette {
                 plugins
                     .0
                     .iter()
+                    .filter(|plugin| crate::ctx::on(plugin.id(), cx))
                     .flat_map(|plugin| plugin.search(p, cx))
                     .collect(),
                 text[p.len_utf8()..].trim().to_lowercase(),

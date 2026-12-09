@@ -1,9 +1,10 @@
-//! The look: a painted backdrop under a scrim, and panels floating over it.
-//! Every number and colour a view paints with comes from here. The tokens
-//! ship in `assets/appearance/`: `base.toml` and a frame style for the
-//! shapes, a palette for the colours of the light or dark mode. The
-//! `[appearance]` section of the base config picks the frame, the backdrop and
-//! the mode.
+//! The look: a backdrop (art, your images or a plain fill) under a scrim, and
+//! panels floating over it. Every number and colour a view paints with comes
+//! from here. The tokens ship in `assets/appearance/`: `base.toml` and a frame
+//! style for the shapes, a palette for the colours of the light or dark mode.
+//! A theme (`themes/<id>.toml`, or `~/.uplink/themes/<id>.toml`) is a set of
+//! `[appearance]` keys with colour, layout and terminal overrides; the
+//! `[appearance]` section of the base config picks one and wins over it.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -12,11 +13,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
-    SharedString, Styled, WindowAppearance, point, px, relative, rgb,
+    Rgba, SharedString, Styled, WindowAppearance, point, px, relative, rgb,
 };
 use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
 use uplink_api::Lane;
+use uplink_api::core::{config, theme};
 
 // ===== constants =====
 
@@ -24,7 +26,8 @@ const BASE: &str = include_str!("../assets/appearance/base.toml");
 const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
-const FRAMES: [(&str, &str); 4] = [
+/// Themes of your own, under the home folder.
+const FRAMES: [(&str, &str); 11] = [
     (
         "solid",
         include_str!("../assets/appearance/frame-solid.toml"),
@@ -40,6 +43,25 @@ const FRAMES: [(&str, &str); 4] = [
     (
         "flush",
         include_str!("../assets/appearance/frame-flush.toml"),
+    ),
+    ("rail", include_str!("../assets/appearance/frame-rail.toml")),
+    ("zen", include_str!("../assets/appearance/frame-zen.toml")),
+    (
+        "glass",
+        include_str!("../assets/appearance/frame-glass.toml"),
+    ),
+    (
+        "cockpit",
+        include_str!("../assets/appearance/frame-cockpit.toml"),
+    ),
+    ("dock", include_str!("../assets/appearance/frame-dock.toml")),
+    (
+        "float",
+        include_str!("../assets/appearance/frame-float.toml"),
+    ),
+    (
+        "float-bottom",
+        include_str!("../assets/appearance/frame-float-bottom.toml"),
     ),
 ];
 const IMAGES: [(&str, &[u8]); 5] = [
@@ -83,6 +105,8 @@ pub struct Appearance {
     pub accent: Accent,
     /// Every image the backdrop cycles through, and the one on show.
     pub backdrops: Rc<Vec<ImageSource>>,
+    /// A plain colour in place of the images.
+    pub fill: Option<Hsla>,
     pub at: usize,
     /// How often the backdrop moves to the next image, when there are several.
     pub rotate: Option<Duration>,
@@ -168,6 +192,62 @@ pub struct Layout {
     pub tab_bar_height: f32,
     pub tab_style: TabStyle,
     pub hint_bar_height: f32,
+    #[serde(default)]
+    pub sidebar: SidebarStyle,
+    #[serde(default)]
+    pub sidebar_side: Side,
+    /// The sidebar as a rail of icons.
+    #[serde(default = "rail_width")]
+    pub rail_width: f32,
+    /// Whether the sidebar sits on a panel or straight on the backdrop.
+    #[serde(default = "yes")]
+    pub sidebar_panel: bool,
+    #[serde(default)]
+    pub toolbar: Bar,
+    #[serde(default)]
+    pub status_bar: Bar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarStyle {
+    #[default]
+    Full,
+    Rail,
+    /// A rail as a pill, centred top to bottom.
+    Float,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+    /// A float sidebar only: a row in the middle of the status bar.
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    Top,
+    #[default]
+    Bottom,
+}
+
+/// The toolbar or the status bar: whether it shows, where, on a panel or on
+/// the backdrop, and its slots left to right. A slot is `title`, `status`,
+/// `hints`, `workspace`, `plugins`, `plugin:<id>`, `<id>.<slot>`, `palette`,
+/// `mode` or `spacer`; None keeps the bar's own.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Bar {
+    pub show: bool,
+    /// The status bar's: under the toolbar, or at the bottom.
+    pub position: Position,
+    pub panel: bool,
+    pub items: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -511,16 +591,24 @@ pub fn get(cx: &App) -> Rc<Appearance> {
 /// Builds the look `config` (the `[appearance]` table) asks for. A value it
 /// does not know falls back to the default, with a warning.
 pub fn init(config: &toml::Table, cx: &mut App) {
-    let settings: Settings = toml::Value::Table(config.clone())
-        .try_into()
-        .unwrap_or_else(|e| {
-            eprintln!("uplink: [appearance]: {e}");
-            Settings::default()
-        });
+    let mut config = config.clone();
+    if let Some(id) = config.get("theme").and_then(|t| t.as_str()) {
+        match theme(id) {
+            Some(mut theme) => {
+                merge(&mut theme, &config);
+                config = theme;
+            }
+            None => eprintln!("uplink: no theme {id:?}"),
+        }
+    }
+    let settings: Settings = toml::Value::Table(config).try_into().unwrap_or_else(|e| {
+        eprintln!("uplink: [appearance]: {e}");
+        Settings::default()
+    });
     let mode = settings.mode.unwrap_or_else(|| system(cx));
     let (frame, base) = shapes(&settings, mode);
     let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
-    let (images, given) = backdrop(&settings, &backdrops, &base);
+    let (images, fill, given) = backdrop(&settings, &backdrops, &base);
     let rotate = (images.len() > 1)
         .then(|| settings.rotate_minutes.unwrap_or(DEFAULT_ROTATE_MINUTES))
         .filter(|&m| m > 0)
@@ -549,8 +637,9 @@ pub fn init(config: &toml::Table, cx: &mut App) {
             mode,
             frame,
             base,
-            accent: tuned(given, mode),
+            accent: tuned(given, mode, &settings),
             backdrops: Rc::new(images),
+            fill,
             at,
             rotate,
             density: settings.density,
@@ -564,8 +653,25 @@ pub fn init(config: &toml::Table, cx: &mut App) {
     );
 }
 
-/// Switches between light and dark, until the next start.
+/// The newest change to the config file or a theme file.
+pub fn stamp() -> Option<SystemTime> {
+    let themes = std::fs::read_dir(config::expand(Path::new(theme::DIR)))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path());
+    std::iter::once(config::base_path())
+        .chain(themes)
+        .filter_map(|p| p.metadata().ok()?.modified().ok())
+        .max()
+}
+
+/// Switches between light and dark, until the next start. A theme is one
+/// or the other.
 pub fn toggle_mode(cx: &mut App) {
+    if get(cx).themed() {
+        return;
+    }
     let mode = match get(cx).mode {
         Mode::Dark => Mode::Light,
         Mode::Light => Mode::Dark,
@@ -593,6 +699,14 @@ pub fn next_backdrop(cx: &mut App) {
 }
 
 impl Appearance {
+    pub fn theme(&self) -> Option<&str> {
+        self.settings.theme.as_deref()
+    }
+
+    pub fn themed(&self) -> bool {
+        self.theme().is_some()
+    }
+
     pub fn backdrop(&self) -> ImageSource {
         self.backdrops[self.at].clone()
     }
@@ -692,6 +806,17 @@ impl Color {
 
 // ===== trait impls =====
 
+impl Default for Bar {
+    fn default() -> Self {
+        Self {
+            show: true,
+            position: Position::Bottom,
+            panel: true,
+            items: None,
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -725,19 +850,37 @@ impl Global for Current {}
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Settings {
+    /// An id from `themes/` or `~/.uplink/themes/`.
+    theme: Option<String>,
     frame: Option<String>,
     /// `light` or `dark`; the system's when absent.
     mode: Option<Mode>,
-    /// An id from backdrops.toml, a path to an image, or a folder of them.
+    /// An id from backdrops.toml, a path to an image, a folder of them, or a
+    /// `#RRGGBB` fill.
     backdrop: Option<String>,
-    /// Required with an image of your own.
+    /// Over the backdrop's; required with an image of your own.
     accent: Option<String>,
+    /// Text on an accent fill.
+    ink: Option<String>,
+    /// Over the mode's palette, table by table.
+    colors: toml::Table,
+    /// Over the frame's `[layout]` and `[radius]`.
+    layout: toml::Table,
+    radius: toml::Table,
+    terminal: Option<TerminalColors>,
     density: Density,
     scrim_boost: f32,
     /// For a folder of backdrops: minutes on each image; 0 keeps one.
     rotate_minutes: Option<u64>,
     /// Every terminal pane's, in px; rows keep their proportion.
     terminal_font_size: Option<f32>,
+}
+
+#[derive(Clone, Deserialize)]
+struct TerminalColors {
+    foreground: Hex,
+    /// ANSI 0–15.
+    ansi: [Hex; 16],
 }
 
 #[derive(Deserialize)]
@@ -755,17 +898,29 @@ struct Backdrop {
     line_alpha: f32,
 }
 
-/// The images and their accent set: a shipped backdrop by id, or an image
-/// file or a folder of them with the accent from config.
-fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSource>, Accent) {
+/// The images or the fill, and their accent set: a shipped backdrop by id,
+/// an image file or a folder of them, or a colour. Config's accent and ink
+/// win over the backdrop's.
+fn backdrop(
+    settings: &Settings,
+    all: &Backdrops,
+    base: &Base,
+) -> (Vec<ImageSource>, Option<Hsla>, Accent) {
     let shipped = |id: &str| all.backdrop.iter().find(|b| b.id == id);
     let default = shipped(&all.default).expect("default backdrop");
-    let accent = |b: &Backdrop, accent: Hsla| Accent {
-        accent,
-        soft: accent.alpha(b.soft_alpha),
-        line: accent.alpha(b.line_alpha),
-        glow: accent.alpha(base.accent_derive.glow_alpha),
-        ink: b.ink.0,
+    let (want_accent, want_ink) = (
+        settings.accent.as_deref().and_then(hex),
+        settings.ink.as_deref().and_then(hex),
+    );
+    let accent = |b: &Backdrop, accent: Hsla| {
+        let accent = want_accent.unwrap_or(accent);
+        Accent {
+            accent,
+            soft: accent.alpha(b.soft_alpha),
+            line: accent.alpha(b.line_alpha),
+            glow: accent.alpha(base.accent_derive.glow_alpha),
+            ink: want_ink.unwrap_or(b.ink.0),
+        }
     };
     let embedded = |id: &str| {
         let bytes = IMAGES.iter().find(|(i, _)| *i == id).map(|(_, b)| *b);
@@ -774,6 +929,7 @@ fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSour
     let fallback = || {
         (
             vec![embedded(&default.id)],
+            None,
             accent(default, default.accent.0),
         )
     };
@@ -781,7 +937,10 @@ fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSour
         return fallback();
     };
     if let Some(b) = shipped(want) {
-        return (vec![embedded(&b.id)], accent(b, b.accent.0));
+        return (vec![embedded(&b.id)], None, accent(b, b.accent.0));
+    }
+    if let Some(fill) = hex(want) {
+        return (Vec::new(), Some(fill), accent(default, default.accent.0));
     }
     let path = uplink_api::core::config::expand(Path::new(want));
     let mut files: Vec<_> = match std::fs::read_dir(&path) {
@@ -811,17 +970,17 @@ fn backdrop(settings: &Settings, all: &Backdrops, base: &Base) -> (Vec<ImageSour
         eprintln!("uplink: no backdrop images at {}", path.display());
         return fallback();
     }
-    let color = settings.accent.as_deref().and_then(hex);
-    (images, accent(default, color.unwrap_or(default.accent.0)))
+    (images, None, accent(default, default.accent.0))
 }
 
 /// The frame and the base tokens, with the mode's palette over them.
 fn shapes(settings: &Settings, mode: Mode) -> (Frame, Base) {
-    let palette: toml::Table = toml::from_str(match mode {
+    let mut palette: toml::Table = toml::from_str(match mode {
         Mode::Dark => DARK,
         Mode::Light => LIGHT,
     })
     .expect("palette-*.toml");
+    merge(&mut palette, &settings.colors);
     let mut base: toml::Table = toml::from_str(BASE).expect("base.toml");
     merge(&mut base, &palette);
     let mut base: Base = toml::Value::Table(base).try_into().expect("base tokens");
@@ -840,12 +999,21 @@ fn shapes(settings: &Settings, mode: Mode) -> (Frame, Base) {
         })
         .1;
     let mut frame: toml::Table = toml::from_str(frame).expect("frame-*.toml");
-    if let Some(panel) = palette.get("panel").and_then(|p| p.as_table()) {
-        let mut over = toml::Table::new();
-        over.insert("panel".into(), toml::Value::Table(panel.clone()));
-        merge(&mut frame, &over);
+    let mut over = toml::Table::new();
+    if let Some(panel) = palette.get("panel") {
+        over.insert("panel".into(), panel.clone());
     }
-    let frame: Frame = toml::Value::Table(frame).try_into().expect("frame tokens");
+    over.insert("layout".into(), settings.layout.clone().into());
+    over.insert("radius".into(), settings.radius.clone().into());
+    merge(&mut frame, &over);
+    let frame: Frame = toml::Value::Table(frame).try_into().unwrap_or_else(|e| {
+        eprintln!("uplink: [appearance] layout: {e}");
+        let plain = FRAMES
+            .iter()
+            .find(|(id, _)| *id == DEFAULT_FRAME)
+            .expect("frame");
+        toml::from_str(plain.1).expect("frame tokens")
+    });
     (frame, base)
 }
 
@@ -862,13 +1030,17 @@ fn merge(into: &mut toml::Table, over: &toml::Table) {
 }
 
 /// The accent as `mode` shows it: darkened on light surfaces, with white ink.
-fn tuned(given: Accent, mode: Mode) -> Accent {
+/// An accent config or a theme names is taken as it is.
+fn tuned(given: Accent, mode: Mode, settings: &Settings) -> Accent {
     if mode == Mode::Dark {
         return given;
     }
-    let accent = Hsla {
-        l: given.accent.l.min(LIGHT_ACCENT_L),
-        ..given.accent
+    let accent = match settings.accent {
+        Some(_) => readable(given.accent),
+        None => Hsla {
+            l: given.accent.l.min(LIGHT_ACCENT_L),
+            ..given.accent
+        },
     };
     Accent {
         accent,
@@ -877,6 +1049,27 @@ fn tuned(given: Accent, mode: Mode) -> Accent {
         glow: accent.alpha(given.glow.a),
         ink: gpui::white(),
     }
+}
+
+/// `c` darkened until text in it reads on white, at 4.5:1.
+fn readable(mut c: Hsla) -> Hsla {
+    while luminance(c) > 0.183 && c.l > 0.05 {
+        c.l -= 0.02;
+    }
+    c
+}
+
+/// WCAG relative luminance.
+fn luminance(c: Hsla) -> f32 {
+    let Rgba { r, g, b, .. } = c.into();
+    let lin = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
 fn system(cx: &App) -> Mode {
@@ -896,7 +1089,7 @@ fn switch(mode: Mode, cx: &mut App) {
         mode,
         frame,
         base,
-        accent: tuned(current.given, mode),
+        accent: tuned(current.given, mode, &current.settings),
         ..(*current).clone()
     };
     set(next, cx);
@@ -908,17 +1101,22 @@ fn switch(mode: Mode, cx: &mut App) {
 fn set(a: Appearance, cx: &mut App) {
     let term = &a.base.text_style.terminal;
     let dark = a.mode == Mode::Dark;
+    let mut palette = if dark {
+        crate::terminal::palette::Palette::dark()
+    } else {
+        crate::terminal::palette::Palette::light()
+    };
+    if let Some(t) = &a.settings.terminal {
+        palette.foreground = t.foreground.0;
+        palette.ansi = t.ansi.map(|c| c.0);
+    }
     cx.set_global(crate::terminal::palette::Palette {
         background: a.base.surface.terminal.0,
         cursor: a.accent.accent.alpha(0.7),
         font_family: a.mono.clone(),
         font_size: term.size,
         line_height: term.line_px.map_or(1.4, |l| l / term.size),
-        ..if dark {
-            crate::terminal::palette::Palette::dark()
-        } else {
-            crate::terminal::palette::Palette::light()
-        }
+        ..palette
     });
     Theme::change(
         if dark {
@@ -940,6 +1138,21 @@ fn set(a: Appearance, cx: &mut App) {
     cx.set_global(Current(Rc::new(a)));
 }
 
+fn rail_width() -> f32 {
+    48.
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A theme's table: your own by that name, else a shipped one.
+fn theme(id: &str) -> Option<toml::Table> {
+    toml::from_str(&theme::text(id)?)
+        .inspect_err(|e| eprintln!("uplink: theme {id}: {e}"))
+        .ok()
+}
+
 fn image(format: ImageFormat, bytes: Vec<u8>) -> ImageSource {
     ImageSource::Image(Arc::new(Image::from_bytes(format, bytes)))
 }
@@ -957,14 +1170,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn readable_darkens_only_pale_accents() {
+        let pale: Hsla = Rgba::try_from("#8FCBEF").unwrap().into();
+        assert!(luminance(readable(pale)) <= 0.183);
+        let fine: Hsla = Rgba::try_from("#0969DA").unwrap().into();
+        assert_eq!(readable(fine), fine);
+    }
+
+    #[test]
+    fn every_theme_builds() {
+        let backdrops: Backdrops = toml::from_str(BACKDROPS).unwrap();
+        for (id, text) in theme::SHIPPED {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let settings: Settings = toml::Value::Table(table).try_into().unwrap();
+            let mode = settings.mode.unwrap_or_else(|| panic!("{id}: no mode"));
+            let (_, base) = shapes(&settings, mode);
+            backdrop(&settings, &backdrops, &base);
+            assert!(
+                settings.terminal.is_some() || id.starts_with("uplink-"),
+                "{id}: no terminal colours"
+            );
+        }
+    }
+
+    #[test]
     fn every_frame_parses_in_both_modes() {
-        for (id, _) in FRAMES {
-            for mode in [Mode::Dark, Mode::Light] {
-                let settings = Settings {
-                    frame: Some(id.to_string()),
-                    ..Settings::default()
-                };
-                shapes(&settings, mode);
+        for (id, text) in FRAMES {
+            for palette in [DARK, LIGHT] {
+                let mut frame: toml::Table = toml::from_str(text).unwrap();
+                let palette: toml::Table = toml::from_str(palette).unwrap();
+                let mut over = toml::Table::new();
+                over.insert("panel".into(), palette["panel"].clone());
+                merge(&mut frame, &over);
+                toml::Value::Table(frame)
+                    .try_into::<Frame>()
+                    .unwrap_or_else(|e| panic!("{id}: {e}"));
             }
         }
     }
