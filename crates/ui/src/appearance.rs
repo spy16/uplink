@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
-    SharedString, Styled, WindowAppearance, point, px, relative, rgb,
+    Rgba, SharedString, Styled, WindowAppearance, point, px, relative, rgb,
 };
 use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
@@ -1020,12 +1020,15 @@ fn merge(into: &mut toml::Table, over: &toml::Table) {
 /// The accent as `mode` shows it: darkened on light surfaces, with white ink.
 /// An accent config or a theme names is taken as it is.
 fn tuned(given: Accent, mode: Mode, settings: &Settings) -> Accent {
-    if mode == Mode::Dark || settings.accent.is_some() {
+    if mode == Mode::Dark {
         return given;
     }
-    let accent = Hsla {
-        l: given.accent.l.min(LIGHT_ACCENT_L),
-        ..given.accent
+    let accent = match settings.accent {
+        Some(_) => readable(given.accent),
+        None => Hsla {
+            l: given.accent.l.min(LIGHT_ACCENT_L),
+            ..given.accent
+        },
     };
     Accent {
         accent,
@@ -1034,6 +1037,27 @@ fn tuned(given: Accent, mode: Mode, settings: &Settings) -> Accent {
         glow: accent.alpha(given.glow.a),
         ink: gpui::white(),
     }
+}
+
+/// `c` darkened until text in it reads on white, at 4.5:1.
+fn readable(mut c: Hsla) -> Hsla {
+    while luminance(c) > 0.183 && c.l > 0.05 {
+        c.l -= 0.02;
+    }
+    c
+}
+
+/// WCAG relative luminance.
+fn luminance(c: Hsla) -> f32 {
+    let Rgba { r, g, b, .. } = c.into();
+    let lin = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
 fn system(cx: &App) -> Mode {
@@ -1132,6 +1156,14 @@ fn hex(s: &str) -> Option<Hsla> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readable_darkens_only_pale_accents() {
+        let pale: Hsla = Rgba::try_from("#8FCBEF").unwrap().into();
+        assert!(luminance(readable(pale)) <= 0.183);
+        let fine: Hsla = Rgba::try_from("#0969DA").unwrap().into();
+        assert_eq!(readable(fine), fine);
+    }
 
     #[test]
     fn every_theme_builds() {
