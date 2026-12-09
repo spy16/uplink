@@ -4,6 +4,7 @@
 ![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
 ![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-8A63D2)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 One person, a crew of agents, and a board of what needs you. A native macOS app in Rust on
 [GPUI](https://www.gpui.rs), and a CLI that runs anywhere tmux does.
@@ -169,3 +170,7 @@ cargo fmt --all && cargo clippy --workspace --all-targets --no-deps -- -D warnin
 
 [DESIGN.md](DESIGN.md) is the design, [UNIT.md](UNIT.md) the unit file, [PLAN.md](PLAN.md) the build plan.
 Third-party notices: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## License
+
+[MIT](LICENSE).
