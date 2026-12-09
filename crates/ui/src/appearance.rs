@@ -50,7 +50,7 @@ const THEMES: [(&str, &str); 12] = [
 ];
 /// Themes of your own, under the home folder.
 const USER_THEMES: &str = "~/.uplink/themes";
-const FRAMES: [(&str, &str); 4] = [
+const FRAMES: [(&str, &str); 5] = [
     (
         "solid",
         include_str!("../assets/appearance/frame-solid.toml"),
@@ -67,6 +67,7 @@ const FRAMES: [(&str, &str); 4] = [
         "flush",
         include_str!("../assets/appearance/frame-flush.toml"),
     ),
+    ("rail", include_str!("../assets/appearance/frame-rail.toml")),
 ];
 const IMAGES: [(&str, &[u8]); 5] = [
     (
@@ -196,6 +197,58 @@ pub struct Layout {
     pub tab_bar_height: f32,
     pub tab_style: TabStyle,
     pub hint_bar_height: f32,
+    #[serde(default)]
+    pub sidebar: SidebarStyle,
+    #[serde(default)]
+    pub sidebar_side: Side,
+    /// The sidebar as a rail of icons.
+    #[serde(default = "rail_width")]
+    pub rail_width: f32,
+    /// Whether the sidebar sits on a panel or straight on the backdrop.
+    #[serde(default = "yes")]
+    pub sidebar_panel: bool,
+    #[serde(default)]
+    pub toolbar: Bar,
+    #[serde(default)]
+    pub status_bar: Bar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarStyle {
+    #[default]
+    Full,
+    Rail,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    Top,
+    #[default]
+    Bottom,
+}
+
+/// The toolbar or the status bar: whether it shows, where, on a panel or on
+/// the backdrop, and its slots left to right. A slot is `title`, `status`,
+/// `hints`, `workspace`, `plugins`, `plugin:<id>`, `palette`, `mode` or
+/// `spacer`; None keeps the bar's own.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Bar {
+    pub show: bool,
+    /// The status bar's: under the toolbar, or at the bottom.
+    pub position: Position,
+    pub panel: bool,
+    pub items: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -737,6 +790,17 @@ impl Color {
 
 // ===== trait impls =====
 
+impl Default for Bar {
+    fn default() -> Self {
+        Self {
+            show: true,
+            position: Position::Bottom,
+            panel: true,
+            items: None,
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for Color {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -1032,6 +1096,14 @@ fn set(a: Appearance, cx: &mut App) {
     kit.foreground = a.base.text.primary.0;
     kit.muted_foreground = a.base.text.tertiary.0;
     cx.set_global(Current(Rc::new(a)));
+}
+
+fn rail_width() -> f32 {
+    56.
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A theme's table: your own by that name, else a shipped one.

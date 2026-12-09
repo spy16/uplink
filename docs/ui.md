@@ -17,7 +17,7 @@ hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front
 
 [appearance]
 # theme = "nord"          # below; its keys under any set here
-frame = "solid"           # solid | tight | rounded | flush
+frame = "solid"           # solid | tight | rounded | flush | rail (icon rail, flat bars)
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
 backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
 # accent = "#FFC86B"      # over the backdrop's; required with images of your own
@@ -48,8 +48,13 @@ frame = "tight"
 [colors.surface]          # any key of palette-dark.toml / palette-light.toml
 card = "#2E3440"
 
-[layout]                  # any key of a frame's [layout]
+[layout]                  # any key of a frame's [layout], and:
 panel_gap = 4
+sidebar = "rail"          # full | rail (icons only)
+sidebar_side = "right"    # left | right
+sidebar_panel = false     # on the backdrop, no panel
+toolbar = { show = true, panel = false, items = ["title", "spacer", "status"] }
+status_bar = { position = "bottom", panel = true, items = ["hints", "spacer", "plugins", "palette"] }
 
 [radius]
 panel = 10
@@ -58,6 +63,13 @@ panel = 10
 foreground = "#ECEFF4"
 ansi = ["#3B4252", …]     # 16: ANSI 0–7, then the bright ones
 ```
+
+A bar's `items` are slots, left to right: `title` (the screen's title and subtitle),
+`status` (the screen's own), `hints` (its keys), `workspace`, `plugins` (what every
+plugin has under way), `plugin:<id>` (one plugin's: `units`, `reviews`, `schedules`,
+`notes`, `control`, `slack`), `palette` (⌘K), `mode` (light/dark, off under a theme)
+and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
+the toolbar.
 
 ## Code
 
