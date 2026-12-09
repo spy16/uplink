@@ -18,6 +18,7 @@ use gpui::{
 use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
 use uplink_api::Lane;
+use uplink_api::core::{config, theme};
 
 // ===== constants =====
 
@@ -630,6 +631,19 @@ pub fn init(config: &toml::Table, cx: &mut App) {
     );
 }
 
+/// The newest change to the config file or a theme file.
+pub fn stamp() -> Option<SystemTime> {
+    let themes = std::fs::read_dir(config::expand(Path::new(theme::DIR)))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path());
+    std::iter::once(config::base_path())
+        .chain(themes)
+        .filter_map(|p| p.metadata().ok()?.modified().ok())
+        .max()
+}
+
 /// Switches between light and dark, until the next start. A theme is one
 /// or the other.
 pub fn toggle_mode(cx: &mut App) {
@@ -1084,7 +1098,7 @@ fn yes() -> bool {
 
 /// A theme's table: your own by that name, else a shipped one.
 fn theme(id: &str) -> Option<toml::Table> {
-    toml::from_str(&uplink_api::core::theme::text(id)?)
+    toml::from_str(&theme::text(id)?)
         .inspect_err(|e| eprintln!("uplink: theme {id}: {e}"))
         .ok()
 }
@@ -1108,7 +1122,7 @@ mod tests {
     #[test]
     fn every_theme_builds() {
         let backdrops: Backdrops = toml::from_str(BACKDROPS).unwrap();
-        for (id, text) in uplink_api::core::theme::SHIPPED {
+        for (id, text) in theme::SHIPPED {
             let table: toml::Table = toml::from_str(text).unwrap();
             let settings: Settings = toml::Value::Table(table).try_into().unwrap();
             let mode = settings.mode.unwrap_or_else(|| panic!("{id}: no mode"));

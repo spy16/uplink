@@ -37,8 +37,6 @@ const ARG_KEYS: [&str; 7] = [
 pub struct Claude {
     command: String,
     args: Vec<String>,
-    /// Its TUI's theme, e.g. `dark-ansi`.
-    theme: Option<String>,
 }
 
 // ===== public API =====
@@ -48,12 +46,7 @@ impl Claude {
         Self {
             command: command.to_string(),
             args: args.to_vec(),
-            theme: None,
         }
-    }
-
-    pub fn themed(self, theme: Option<String>) -> Self {
-        Self { theme, ..self }
     }
 
     /// Where a unit's hook settings live. Gitignored: it names absolute paths
@@ -76,8 +69,9 @@ impl Agent for Claude {
                 start_hook(root, &format!("session --review {id}")),
             ),
         };
-        if let Some(theme) = &self.theme {
-            body["theme"] = theme.as_str().into();
+        if let Some(theme) = crate::theme::claude_tui(&crate::config::Config::load(None).appearance)
+        {
+            body["theme"] = theme.into();
         }
         let settings = Claude::settings_path(root, &folder);
         store::write(&settings, &format!("{body:#}\n"))?;

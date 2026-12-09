@@ -26,13 +26,13 @@ pub const SHIPPED: [(&str, &str); 12] = shipped![
     "solarized-light",
     "github-light",
 ];
-const OWN: &str = "~/.uplink/themes";
+pub const DIR: &str = "~/.uplink/themes";
 
 // ===== public API =====
 
 /// A theme's TOML: yours by that id, else a shipped one.
 pub fn text(id: &str) -> Option<String> {
-    let own = crate::config::expand(Path::new(OWN)).join(format!("{id}.toml"));
+    let own = crate::config::expand(Path::new(DIR)).join(format!("{id}.toml"));
     std::fs::read_to_string(own)
         .ok()
         .or_else(|| Some(SHIPPED.iter().find(|(t, _)| *t == id)?.1.to_string()))

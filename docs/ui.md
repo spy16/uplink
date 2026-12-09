@@ -74,6 +74,9 @@ the toolbar.
 Under a theme, Claude sessions Uplink starts use Claude's `dark-ansi` or `light-ansi` theme
 for the theme's mode, so the TUI draws with the theme's terminal colours.
 
+Uplink reloads the look within a second of a change to `~/.uplink/config.toml` or a file in
+`~/.uplink/themes/`. A running Claude session keeps its colours until it restarts.
+
 ## Code
 
 - `appearance.rs`: the tokens as types, and the `Appearance` global

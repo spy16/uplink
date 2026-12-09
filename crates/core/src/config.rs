@@ -214,7 +214,6 @@ impl Config {
                 &self.agent.kind,
                 self.agent.command.as_deref(),
                 &self.agent.args,
-                crate::theme::claude_tui(&self.appearance),
             ))
             .with_github(self.github.clone())
             .with_reviews(self.reviews.clone())
