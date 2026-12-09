@@ -36,6 +36,8 @@ actions!(
         ShowSession,
         NextPr,
         PrevPr,
+        Search,
+        ClearSearch,
     ]
 );
 
@@ -155,9 +157,9 @@ impl UiPlugin for ReviewsUi {
         watch(cx);
     }
 
-    fn open(&self, route: &Route, _: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
+    fn open(&self, route: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
         if route.path == "list" {
-            return Some(Box::new(cx.new(ReviewsScreen::new)));
+            return Some(Box::new(cx.new(|cx| ReviewsScreen::new(window, cx))));
         }
         let rest = route.path.strip_prefix("review/")?;
         let (id, key) = rest.split_once('/').unwrap_or((rest, ""));
@@ -213,6 +215,8 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("o", OpenOnGitHub, list),
             KeyBinding::new("r", Again, list),
             KeyBinding::new("x", Forget, list),
+            KeyBinding::new("/", Search, list),
+            KeyBinding::new("escape", ClearSearch, Some("ReviewsSearch > Input")),
             KeyBinding::new("s", Submit, pr),
             KeyBinding::new("shift-s", SubmitAll, pr),
             KeyBinding::new("a", Approve, pr),

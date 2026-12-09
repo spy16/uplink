@@ -1,17 +1,20 @@
 //! Every PR under review, one table row each, grouped by whose move it is.
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, SharedString, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
 use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, widgets};
 
-use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, review_route};
+use super::{
+    Again, ClearSearch, Forget, NewReview, OpenOnGitHub, OpenPr, Search, new_review, review_route,
+};
 use crate::api::{self, PrView, ReviewView, Section};
 
 /// Column widths; the title takes the rest.
@@ -32,25 +35,43 @@ const GAP: f32 = 12.;
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
     reviews: Vec<ReviewView>,
+    search: Entity<InputState>,
     loading: Task<()>,
     _events: Task<()>,
+    _search: Subscription,
 }
 
 struct Item(PrView);
 
 impl ReviewsScreen {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = cx.new(|cx| List::new(cx).plain());
         let events = ctx::subscribe(cx, |this, event, cx| {
             if super::shows(event, cx) {
                 this.reload(cx);
             }
         });
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search by repo, number, title or author   /")
+        });
+        let search_sub = cx.subscribe_in(
+            &search,
+            window,
+            |this: &mut Self, _, event, window, cx| match event {
+                InputEvent::Change => this.relist(cx),
+                InputEvent::PressEnter { .. } => {
+                    window.focus(&this.list.read(cx).focus_handle(), cx)
+                }
+                _ => {}
+            },
+        );
         let mut screen = Self {
             list,
             reviews: Vec::new(),
+            search,
             loading: Task::ready(()),
             _events: events,
+            _search: search_sub,
         };
         screen.reload(cx);
         screen
@@ -66,18 +87,28 @@ impl ReviewsScreen {
 
     fn show(&mut self, reviews: Vec<ReviewView>, cx: &mut Context<Self>) {
         self.reviews = reviews;
+        self.relist(cx);
+    }
+
+    /// The PRs the search finds, whole words first, by whose move it is.
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value().to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
         let lane = &appearance::get(cx).base.lane;
-        let section = |title: &str, color, of: Turn| ListSection {
-            title: title.to_string().into(),
-            color: Some(color),
-            aside: None,
-            foldable: false,
-            rows: self
+        let section = |title: &str, color, of: Turn| {
+            let mut rows: Vec<(bool, Item)> = self
                 .prs()
                 .filter(|p| turn(p) == of)
-                .cloned()
-                .map(Item)
-                .collect(),
+                .filter_map(|p| found(p, &terms).map(|whole| (!whole, Item(p.clone()))))
+                .collect();
+            rows.sort_by_key(|(far, _)| *far);
+            ListSection {
+                title: title.to_string().into(),
+                color: Some(color),
+                aside: None,
+                foldable: false,
+                rows: rows.into_iter().map(|(_, item)| item).collect(),
+            }
         };
         let sections = vec![
             section("Needs you", lane.needs_you.0, Turn::You),
@@ -99,6 +130,12 @@ impl ReviewsScreen {
 
     fn count(&self, s: Section) -> usize {
         self.prs().filter(|p| p.section() == s).count()
+    }
+
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.relist(cx);
+        window.focus(&self.list.read(cx).focus_handle(), cx);
     }
 
     fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +193,7 @@ impl Screen for ReviewsScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
+            Hint::new("/", "Search"),
             Hint::new("N", "Review PRs"),
             Hint::new("R", "Review again"),
             Hint::new("X", "Stop watching"),
@@ -182,6 +220,10 @@ impl Render for ReviewsScreen {
                 }
             }))
             .on_action(|_: &NewReview, w, cx| new_review(w, cx))
+            .on_action(cx.listener(|this, _: &Search, window, cx| {
+                this.search.update(cx, |s, cx| s.focus(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ClearSearch, w, cx| this.clear_search(w, cx)))
             .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| {
@@ -206,6 +248,18 @@ impl Render for ReviewsScreen {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
+                        .child(
+                            div().key_context("ReviewsSearch").p(px(8.)).child(
+                                div()
+                                    .h(px(30.))
+                                    .px(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(a.frame.radius.chip))
+                                    .bg(a.base.surface.well.alpha(0.5))
+                                    .child(Input::new(&self.search).appearance(false)),
+                            ),
+                        )
                         .child(header(&a))
                         .child(div().flex_1().min_h_0().child(self.list.clone())),
                 )
@@ -371,6 +425,35 @@ fn turn(p: &PrView) -> Turn {
         Section::Draft => Turn::You,
         Section::Submitted => Turn::Author,
     }
+}
+
+/// Whether each term is in one of the PR's fields, its letters in order, and
+/// if so whether each is there whole.
+fn found(p: &PrView, terms: &[&str]) -> Option<bool> {
+    let kinds = p
+        .draft
+        .as_ref()
+        .map(|d| d.kinds.join(" "))
+        .unwrap_or_default();
+    let fields = [&p.key, &p.title, &p.author, &kinds].map(|f| f.to_lowercase());
+    let mut whole = true;
+    for t in terms {
+        let t = t.trim_start_matches('#');
+        if fields.iter().any(|f| f.contains(t)) {
+            continue;
+        }
+        whole = false;
+        if !fields.iter().any(|f| scattered(t, f)) {
+            return None;
+        }
+    }
+    Some(whole)
+}
+
+/// Every character of `query`, in order, somewhere in `text`.
+fn scattered(query: &str, text: &str) -> bool {
+    let mut chars = text.chars();
+    query.chars().all(|q| chars.any(|c| c == q))
 }
 
 /// The column names, lined up with the rows under them.
