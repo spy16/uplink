@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Review};
 use uplink_api::core::{Workspace, spawn, time};
-use uplink_api::{Attach, Host, Kind, Lane, Mark, Plugin, Row, Target};
+use uplink_api::{Attach, Host, Kind, Lane, Locate, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
@@ -322,9 +322,17 @@ pub fn attach(host: &Host, ws: &str, id: &str) -> Result<Attach> {
     let w = host.core(ws)?;
     w.review_up(id)?;
     let space = w.space();
+    let review = id.to_string();
+    let locate: Locate = Arc::new(move |host, ws| {
+        let w = host.core(ws).ok()?;
+        let r = w.reviews().into_iter().find(|r| r.id == review)?;
+        w.agent().transcript(w.space(), w.root(), &r.session)
+    });
     Ok(Attach {
         argv: review::attach_argv(space, id),
         env: spawn::environment(&space.env).into_iter().collect(),
+        session: review::session(space, id),
+        transcript: w.agent().streams().then_some(locate),
     })
 }
 

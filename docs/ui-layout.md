@@ -174,7 +174,7 @@ on the right in secondary 12.
   accent line number.
   - Focused comment (J/K): border `accent.line` + 3px `accent.glow` ring. Dropped comment: whole card at 55%
     opacity, stays in place.
-- **Session**: the review's terminal.
+- **Session**: the review's session, as a stream or its terminal (see §11).
 
 **Verdict panel** (padding 18), about the focused PR: 40px state tile (a spinner while under way) →
 `Acts on` + PR pill, and `2 of 3` at the right on a review of several → title (`heading`) → one-line reason
@@ -244,7 +244,7 @@ Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pan
   - `tab_style = "pill"`: 30-high rounded tabs (`F.radius.button`); active = white .08 fill + 2px accent underline + accent icon.
   - `"segment"`: full-height cells divided by hairlines; active = terminal-coloured fill + 2px accent line on top.
   - Right side meta (mono 12, tertiary): Agent → "agent stopped · 120×38"; Shell → folder icon (accent) + cwd + grid size.
-- **Agent**: the real terminal grid (`B.type.terminal`, padding 14/18), surface `terminal`. When the agent is not running:
+- **Agent**: the session as a **stream** or its **terminal** (see §11). When the agent is not running:
   centred message + accent **Resume agent ⌘↵** button (38 high, accent glow + 4px accent.soft ring).
 - **Shell**: a terminal grid that **starts with cwd = the unit's folder**. Prompt `ws-cli/<unit> ❯` (dir in accent, ❯ ok green),
   block caret in accent. The cwd is also shown in the tab bar meta.
@@ -278,3 +278,29 @@ Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pan
 | disabled / dropped | 55% opacity, layout unchanged |
 
 Only one place looks "live" at a time: the focused pane carries the accent; everything else falls back to neutral.
+
+## 11. Agent sessions
+
+A unit's Agent tab, control and a review's Session tab show a Claude session the same way: as a **stream**
+drawn from its transcript, or as its **terminal**. Both stay attached; `⌘T` or the segmented
+**Stream | Terminal** control (top right, card surface, `⌘T` keycap) flips between them. A session opens on
+the stream unless `[agent] view = "terminal"`. Codex sessions have only the terminal.
+
+- Surface `reading`; the conversation in one column, max 780, 14 between entries, pinned to the bottom while
+  it grows.
+- **You**: right-aligned bubble, max 85%, `accent.soft` fill + `accent.line` border, radius `F.radius.panel`.
+- **Claude**: GitHub-flavoured Markdown at `body`, line 1.6. Fenced `callout`, `status`, `tasks` and
+  `mermaid` blocks are drawn as widgets (the `uplink-markdown` skill teaches agents them).
+- **Thinking**: a tertiary italic "Thinking" row with a chevron; opens to the text behind a 2px hairline rule.
+- **Tool**: a card (`fill.inset_card`, hairline border, danger border when failed): icon, name, its most telling
+  argument in mono, then a spinner, a check or a `failed` pill, and a chevron. Open: Bash's command, an edit as a
+  diff (− danger, + ok on 8% tints), and the output in a well, 320 high at most. A todo list shows its items always.
+- **Note**: a slash command, a compaction or an interruption — tertiary meta after an 18px rule.
+- **Dock**, above the composer, for what Claude waits on:
+  - an open question: each question's options as rows (radio, or checkbox for several), **Answer** sends the
+    picks as the dialog's keys;
+  - a permission prompt (a unit whose hooks say it is asking): the pane's last 18 lines, **Allow** (1) and
+    **Deny** (Esc).
+  - Both have **Answer in terminal ⌘T** at the right.
+- **Composer**: a well, radius `F.radius.panel`, growing to 10 lines. ↵ sends (as a paste, so it queues while
+  Claude works), ⇧↵ is a new line.

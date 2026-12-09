@@ -15,7 +15,7 @@ use uplink_api::Host;
 use uplink_api::core::review::Comment;
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
-use uplink_ui::terminal::Terminal;
+use uplink_ui::stream::AgentPane;
 use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
@@ -46,7 +46,7 @@ pub struct ReviewScreen {
     comments_scroll: ScrollHandle,
     tab: Tab,
     /// The review's session, attached once the tab is shown.
-    terminal: Option<Entity<Terminal>>,
+    terminal: Option<Entity<AgentPane>>,
     focus_handle: FocusHandle,
     /// What is on its way to GitHub or the session, and the PRs it is for.
     busy: Option<(Act, Vec<String>)>,
@@ -236,10 +236,10 @@ impl ReviewScreen {
                 move |host, ws| api::attach(host, ws, &id),
                 move |a, window, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        match Terminal::spawn("review", &a.argv, &a.env, None, cx) {
+                        match AgentPane::spawn("review", a, window, cx) {
                             Ok(t) => {
                                 if this.tab == Tab::Session {
-                                    window.focus(&t.read(cx).focus_handle(), cx);
+                                    window.focus(&t.read(cx).focus_handle(cx), cx);
                                 }
                                 this.terminal = Some(t);
                             }
@@ -251,7 +251,7 @@ impl ReviewScreen {
             );
         }
         let focus = match (tab, &self.terminal) {
-            (Tab::Session, Some(t)) => t.read(cx).focus_handle(),
+            (Tab::Session, Some(t)) => t.read(cx).focus_handle(cx),
             _ => self.focus_handle.clone(),
         };
         window.focus(&focus, cx);
@@ -1232,7 +1232,7 @@ impl Screen for ReviewScreen {
 impl Focusable for ReviewScreen {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (self.tab, &self.terminal) {
-            (Tab::Session, Some(t)) => t.read(cx).focus_handle(),
+            (Tab::Session, Some(t)) => t.read(cx).focus_handle(cx),
             _ => self.focus_handle.clone(),
         }
     }

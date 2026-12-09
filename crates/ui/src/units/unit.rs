@@ -1,4 +1,4 @@
-//! One unit: a strip of where it stands, then its agent's terminal, its
+//! One unit: a strip of where it stands, then its agent's session, its
 //! brief and tasks, and a shell in its folder, a tab each.
 
 use gpui::{
@@ -12,6 +12,7 @@ use uplink_api::{TaskView, Turn, UnitPr, UnitView};
 
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
+use crate::stream::AgentPane;
 use crate::terminal::Terminal;
 use crate::{Hint, Screen, ctx, fmt, widgets};
 
@@ -35,7 +36,7 @@ enum Tab {
 pub struct UnitScreen {
     slug: String,
     view: Option<UnitView>,
-    agent: Option<Entity<Terminal>>,
+    agent: Option<Entity<AgentPane>>,
     shell: Option<Entity<Terminal>>,
     tab: Tab,
     /// The highlighted task on the brief, by index.
@@ -96,10 +97,14 @@ impl UnitScreen {
                 match view {
                     Ok(view) => {
                         if view.live && this.agent.is_none() {
-                            this.attach(cx);
+                            this.attach(window, cx);
                             if this.tab == Tab::Agent && this.focus_handle.is_focused(window) {
                                 this.set_tab(Tab::Agent, window, cx);
                             }
+                        }
+                        if let Some(agent) = &this.agent {
+                            let asking = view.turn == Turn::Asking;
+                            agent.update(cx, |p, cx| p.set_asking(asking, cx));
                         }
                         this.view = Some(view);
                     }
@@ -110,13 +115,13 @@ impl UnitScreen {
         );
     }
 
-    fn attach(&mut self, cx: &mut Context<Self>) {
+    fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = ctx::host(cx);
         let Ok(units) = host.units(&ctx::workspace(cx)) else {
             return;
         };
         let attach = units.attach(&self.slug);
-        match Terminal::spawn(&self.slug, &attach.argv, &attach.env, None, cx) {
+        match AgentPane::spawn(&self.slug, attach, window, cx) {
             Ok(t) => {
                 self.agent = Some(t);
                 self.error = None;
@@ -164,7 +169,7 @@ impl UnitScreen {
             self.open_shell(cx);
         }
         let focus = match tab {
-            Tab::Agent => self.agent.as_ref().map(|t| t.read(cx).focus_handle()),
+            Tab::Agent => self.agent.as_ref().map(|t| t.read(cx).focus_handle(cx)),
             Tab::Shell => self.shell.as_ref().map(|t| t.read(cx).focus_handle()),
             Tab::Brief => Some(self.brief_focus.clone()),
         };
@@ -515,14 +520,12 @@ impl Screen for UnitScreen {
 
 impl Focusable for UnitScreen {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        let terminal = match self.tab {
-            Tab::Agent => &self.agent,
-            Tab::Shell => &self.shell,
-            Tab::Brief => return self.brief_focus.clone(),
+        let focus = match self.tab {
+            Tab::Agent => self.agent.as_ref().map(|t| t.read(cx).focus_handle(cx)),
+            Tab::Shell => self.shell.as_ref().map(|t| t.read(cx).focus_handle()),
+            Tab::Brief => Some(self.brief_focus.clone()),
         };
-        terminal
-            .as_ref()
-            .map_or_else(|| self.focus_handle.clone(), |t| t.read(cx).focus_handle())
+        focus.unwrap_or_else(|| self.focus_handle.clone())
     }
 }
 

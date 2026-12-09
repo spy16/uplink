@@ -1,8 +1,10 @@
 use anyhow::Result;
+use std::sync::Arc;
 use uplink_api::core::Workspace;
 use uplink_api::core::control::{self, Source};
 use uplink_api::core::{session, spawn};
-use uplink_api::{Attach, Host, Plugin};
+
+use uplink_api::{Attach, Host, Locate, Plugin};
 
 pub const ID: &str = "control";
 
@@ -31,10 +33,17 @@ pub fn live(host: &Host, ws: &str) -> bool {
 }
 
 pub fn attach(host: &Host, ws: &str) -> Result<Attach> {
-    let space = host.core(ws)?.space();
+    let w = host.core(ws)?;
+    let space = w.space();
+    let locate: Locate = Arc::new(|host, ws| {
+        let w = host.core(ws).ok()?;
+        control::transcript(w.root(), w.space(), &**w.agent())
+    });
     Ok(Attach {
         argv: control::attach_argv(space),
         env: spawn::environment(&space.env).into_iter().collect(),
+        session: control::session(space),
+        transcript: w.agent().streams().then_some(locate),
     })
 }
 

@@ -60,6 +60,11 @@ pub trait Agent: Send + Sync {
     /// Where it finds a workspace's skills, relative to the root.
     fn skills_dir(&self) -> &'static str;
 
+    /// Whether its transcript reads as [`crate::transcript`] does.
+    fn streams(&self) -> bool {
+        false
+    }
+
     /// Whether conversation `id` has been written at all: a session started
     /// and stopped before anyone typed leaves nothing to resume.
     fn exists(&self, space: &Space, dir: &Path, id: &str) -> bool {

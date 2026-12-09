@@ -32,6 +32,8 @@ pub const PREFIX: &str = "uplink-";
 pub const SOCKET: &str = "uplink";
 /// How long to let a fresh pane settle before typing into it anyway.
 const READY_POLL: Duration = Duration::from_millis(250);
+/// Between keys pressed one after another.
+const KEY_GAP: Duration = Duration::from_millis(120);
 
 // ===== public types =====
 
@@ -214,11 +216,7 @@ pub fn send_to(session: &str, text: &str) -> std::result::Result<(), String> {
     use std::io::Write;
 
     let pane = pane(session);
-    let mode = tmux(&["display-message", "-p", "-t", &pane, "#{pane_in_mode}"])
-        .map_err(|e| e.to_string())?;
-    if String::from_utf8_lossy(&mode.stdout).trim() == "1" {
-        let _ = tmux(&["send-keys", "-t", &pane, "-X", "cancel"]);
-    }
+    leave_copy_mode(&pane)?;
 
     // Named per session so two sends to different sessions cannot trade text.
     let buffer = format!("{session}-send");
@@ -245,6 +243,31 @@ pub fn send_to(session: &str, text: &str) -> std::result::Result<(), String> {
         return Err(String::from_utf8_lossy(&enter.stderr).trim().to_string());
     }
     Ok(())
+}
+
+/// Presses `keys` (tmux key names) in a session, apart: a TUI reads keys
+/// that arrive together as one input.
+pub fn press(session: &str, keys: &[String]) -> std::result::Result<(), String> {
+    let pane = pane(session);
+    leave_copy_mode(&pane)?;
+    for (i, key) in keys.iter().enumerate() {
+        if i > 0 {
+            std::thread::sleep(KEY_GAP);
+        }
+        let out = tmux(&["send-keys", "-t", &pane, key]).map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+    }
+    Ok(())
+}
+
+/// What a session's pane shows now, as text.
+pub fn screen(session: &str) -> Option<String> {
+    let out = tmux(&["capture-pane", "-p", "-t", &pane(session)]).ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// A fresh conversation id: random v4, so uplink can name a session before the
@@ -355,6 +378,16 @@ fn exact(session: &str) -> String {
 
 fn pane(session: &str) -> String {
     format!("={session}:")
+}
+
+/// A pane scrolled back reads send-keys as copy-mode commands.
+fn leave_copy_mode(pane: &str) -> std::result::Result<(), String> {
+    let mode = tmux(&["display-message", "-p", "-t", pane, "#{pane_in_mode}"])
+        .map_err(|e| e.to_string())?;
+    if String::from_utf8_lossy(&mode.stdout).trim() == "1" {
+        let _ = tmux(&["send-keys", "-t", pane, "-X", "cancel"]);
+    }
+    Ok(())
 }
 
 fn tmux(args: &[&str]) -> Result<std::process::Output> {

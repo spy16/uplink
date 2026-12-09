@@ -15,6 +15,7 @@ mod prompt;
 mod screen;
 mod shell;
 mod slow;
+pub mod stream;
 pub mod terminal;
 mod units;
 pub mod widgets;
@@ -47,14 +48,20 @@ actions!(uplink, [Quit]);
 gpui_kit::assets::icon_assets!(
     Icons,
     [
+        Brain,
+        Circle,
+        CircleDot,
         Clock,
+        FilePen,
         GitPullRequest,
         Image,
         Keyboard,
+        ListTodo,
         Lock,
         MessageSquare,
         SquarePen,
         Terminal,
+        Wrench,
         X
     ]
 );
@@ -118,6 +125,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         plugin.install(cx);
     }
     cx.bind_keys(terminal::bindings());
+    cx.bind_keys(stream::bindings());
     if let Some(chord) = &ctx::host(cx).config().hotkey {
         hotkey::install(chord, cx);
     }

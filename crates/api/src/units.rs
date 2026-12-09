@@ -1,14 +1,15 @@
 //! The core: units, their tasks, and their agent sessions.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use uplink_core::queue::{self, Entry};
 use uplink_core::{Actor, Phase, Unit, Workspace, control, review, session, spawn, time, when};
 
 use crate::{
-    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Mark, Resource, ResourceKind, Row,
-    Section, Target, TaskView, Turn, UnitPr, UnitView,
+    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Locate, Mark, Resource, ResourceKind,
+    Row, Section, Target, TaskView, Turn, UnitPr, UnitView,
 };
 
 /// How far below a unit's folder its Markdown files are looked for.
@@ -233,9 +234,17 @@ impl<'a> Units<'a> {
 
     pub fn attach(&self, slug: &str) -> Attach {
         let space = self.ws.space();
+        let owner = slug.to_string();
+        let locate: Locate = Arc::new(move |host, ws| {
+            let w = host.core(ws).ok()?;
+            let u = w.unit(&owner).ok()?;
+            w.agent().transcript(w.space(), &u.path, u.session()?)
+        });
         Attach {
             argv: session::attach_argv(space, slug),
             env: spawn::environment(&space.env).into_iter().collect(),
+            session: session::name(space, slug),
+            transcript: self.ws.agent().streams().then_some(locate),
         }
     }
 

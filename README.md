@@ -48,6 +48,7 @@ The agent is Claude Code unless a workspace's `.uplink/config.toml` (or the base
 kind = "codex"                         # claude (default) or codex
 command = "/opt/homebrew/bin/codex"    # optional: else the kind's name on PATH
 args = ["--search"]                    # optional: before anything uplink adds
+view = "terminal"                      # the app opens sessions on: stream (default) or terminal
 ```
 
 A Codex workspace gets `AGENTS.md` and `.agents/skills/`, and its account comes from `CODEX_HOME` in `env`. Codex runs with `sandbox_mode = "workspace-write"` so a unit's checkouts are writable; `-s …` in `args` overrides it. On the first session Codex asks you to trust the workspace folder and uplink's hooks — once per Codex account, as every session's hook commands are the same.

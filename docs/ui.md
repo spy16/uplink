@@ -36,6 +36,10 @@ scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 - `list.rs`: sections as panels, labelled groups of rows in one, rows with
   the selection treatment.
 - `shell.rs`: backdrop, scrim, sidebar, toolbar, status bar.
+- `stream/`: an agent session as a conversation from its transcript (`mod.rs`),
+  the fence widgets (`fences.rs`), and `AgentPane`, the stream and the
+  terminal with ⌘T between them (`pane.rs`). The transcript is read in
+  `uplink_core::transcript`.
 
 `surface.terminal` is the terminal panes' background, and follows the mode
 with them; `surface.well` is an inset well (code excerpts, fields).

@@ -102,6 +102,10 @@ impl Agent for Claude {
         true
     }
 
+    fn streams(&self) -> bool {
+        true
+    }
+
     fn transcript(&self, space: &Space, dir: &Path, id: &str) -> Option<PathBuf> {
         Some(
             self.transcripts(space)?
