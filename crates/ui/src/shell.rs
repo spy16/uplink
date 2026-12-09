@@ -477,27 +477,10 @@ impl Shell {
             Which::Toolbar => l.toolbar_mode == ToolbarMode::Panel && bar.panel,
             Which::Status => bar.panel,
         };
-        // On the art, each item carries its own backing so the art needs no shade.
-        let backed = !panel && a.fill.is_none();
         let slots: Vec<AnyElement> = names
             .iter()
             .enumerate()
-            .flat_map(|(i, name)| {
-                let el = self.slot(name, (which, i), cx)?;
-                Some(match backed && name != "spacer" {
-                    true => div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .px(px(10.))
-                        .py(px(3.))
-                        .rounded(px(a.frame.radius.button))
-                        .bg(a.base.surface.toolbar.0.alpha(0.9))
-                        .child(el)
-                        .into_any_element(),
-                    false => el,
-                })
-            })
+            .flat_map(|(i, name)| self.slot(name, (which, i), cx))
             .collect();
         let lights = which == Which::Toolbar
             && !(self.sidebar && l.sidebar == SidebarStyle::Full && l.sidebar_side == Side::Left);
