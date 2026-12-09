@@ -5,9 +5,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, Global, IntoElement,
-    KeyBinding, MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity,
-    Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    IntoElement, KeyBinding, MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription,
+    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -15,6 +16,7 @@ use crate::appearance::{
     self, Band, Mode, NavActive, Position, Side, SidebarStyle, Surface, TitleLayout, ToolbarMode,
 };
 use crate::browser::Browser;
+use crate::help::Help;
 use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, widgets};
 
 actions!(
@@ -176,6 +178,19 @@ impl Shell {
             screen.focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// The keys overlay, for the screen on show.
+    fn keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hints = self
+            .screen
+            .as_ref()
+            .map(|s| s.hints(cx))
+            .unwrap_or_default();
+        let help = cx.new(|cx| Help::new(hints, cx));
+        let focus = help.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.set_overlay(Some(help.into()), window, cx);
     }
 
     fn next_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,7 +482,7 @@ impl Shell {
         }
         let defaults: &[&str] = match which {
             Which::Toolbar => &["title", "spacer", "status"],
-            Which::Status => &["hints", "spacer", "plugins", "palette"],
+            Which::Status => &["workspace", "spacer", "plugins", "palette"],
         };
         let names: Vec<String> = bar
             .items
@@ -876,6 +891,13 @@ pub fn refresh_pages(cx: &mut App) {
 pub fn overlay(view: AnyView, window: &mut Window, cx: &mut App) {
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
         shell.update(cx, |shell, cx| shell.set_overlay(Some(view), window, cx));
+    }
+}
+
+/// The keys overlay, for the screen on show.
+pub fn keys(window: &mut Window, cx: &mut App) {
+    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+        shell.update(cx, |shell, cx| shell.keys(window, cx));
     }
 }
 

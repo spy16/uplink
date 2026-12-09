@@ -25,7 +25,7 @@ tab_bar_height = 46
 tab_style = "pill"           # "pill" = rounded tab chips | "segment" = full-height cells split by hairlines
 hint_bar_height = 30
 sidebar_panel = false
-status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
+status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "palette"] }
 
 [radius]
 panel = 14                   # cards, sidebar, hint bar, terminal pane

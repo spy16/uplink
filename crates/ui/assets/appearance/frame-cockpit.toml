@@ -26,7 +26,7 @@ tab_style = "segment"
 hint_bar_height = 34
 sidebar = "rail"
 rail_width = 44
-status_bar = { position = "top", items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
+status_bar = { position = "top", items = ["workspace", "reviews.stats", "spacer", "palette"] }
 
 [radius]
 panel = 0

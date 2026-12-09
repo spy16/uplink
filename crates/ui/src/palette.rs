@@ -71,6 +71,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .icon(gpui_kit::assets::IconName::Image),
         );
     }
+    all.push(
+        Command::new("Help", "Keyboard shortcuts", crate::shell::keys)
+            .icon(gpui_kit::assets::IconName::Keyboard),
+    );
     let current = appearance::get(cx).theme().map(str::to_string);
     for (id, name) in uplink_api::core::theme::all() {
         let on = current.as_deref() == Some(id.as_str());

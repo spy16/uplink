@@ -7,6 +7,7 @@ mod boards;
 mod browser;
 pub mod ctx;
 pub mod fmt;
+mod help;
 mod hotkey;
 pub mod list;
 mod palette;

@@ -25,7 +25,7 @@ tab_bar_height = 42
 tab_style = "pill"
 hint_bar_height = 38
 sidebar_side = "right"
-status_bar = { position = "top", items = ["workspace", "reviews.stats", "spacer", "hints", "palette"] }
+status_bar = { position = "top", items = ["workspace", "reviews.stats", "spacer", "palette"] }
 
 [radius]
 panel = 8
