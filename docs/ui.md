@@ -32,7 +32,7 @@ scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
   tile, busy button.
 - `list.rs`: sections as panels, labelled groups of rows in one, rows with
   the selection treatment.
-- `shell.rs`: backdrop, scrim, sidebar, toolbar, hint bar.
+- `shell.rs`: backdrop, scrim, sidebar, toolbar, status bar.
 
 Frame styles differ by the enums in `[layout]` (`separator`, `nav_active`,
 `toolbar_mode`, `toolbar_title_layout`, `tab_style`); branch on those, never on

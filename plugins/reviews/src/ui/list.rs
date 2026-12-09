@@ -1,16 +1,33 @@
-//! Every review, with its PRs and where each one's round stands.
+//! Every PR under review, one table row each, grouped by whose move it is.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, SharedString, Task, Window, div,
     prelude::*, px,
 };
 use gpui_kit::assets::IconName;
-use uplink_ui::appearance::{self, Surface};
+use gpui_kit::component::Icon;
+use uplink_api::core::time;
+use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection};
-use uplink_ui::{Hint, Screen, Span, ctx, navigate, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, widgets};
 
 use super::{Again, Forget, NewReview, OpenOnGitHub, OpenPr, new_review, review_route};
 use crate::api::{self, PrView, ReviewView, Section};
+
+/// Column widths; the title takes the rest.
+const STATE: f32 = 18.;
+const PR: f32 = 84.;
+const AUTHOR: f32 = 116.;
+const KIND: f32 = 84.;
+const BLOCKING: f32 = 56.;
+const NITS: f32 = 36.;
+const ROUND: f32 = 40.;
+const CHECKS: f32 = 22.;
+const SIZE: f32 = 84.;
+const SINCE: f32 = 36.;
+/// From the list's edge to a row's content: its margin, border and padding.
+const INSET: f32 = 17.;
+const GAP: f32 = 12.;
 
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
@@ -23,7 +40,7 @@ struct Item(PrView);
 
 impl ReviewsScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let list = cx.new(List::new);
+        let list = cx.new(|cx| List::new(cx).plain());
         let events = ctx::subscribe(cx, |this, event, cx| {
             if super::shows(event, cx) {
                 this.reload(cx);
@@ -49,22 +66,24 @@ impl ReviewsScreen {
 
     fn show(&mut self, reviews: Vec<ReviewView>, cx: &mut Context<Self>) {
         self.reviews = reviews;
-        let a = appearance::get(cx);
-        let sections = self
-            .reviews
-            .iter()
-            .map(|r| ListSection {
-                title: r.title().into(),
-                color: Some(if r.live {
-                    a.base.lane.working.0
-                } else {
-                    a.base.text.tertiary.0
-                }),
-                aside: Some(aside(r).into()),
-                foldable: false,
-                rows: r.prs.iter().cloned().map(Item).collect(),
-            })
-            .collect();
+        let lane = &appearance::get(cx).base.lane;
+        let section = |title: &str, color, of: Turn| ListSection {
+            title: title.to_string().into(),
+            color: Some(color),
+            aside: None,
+            foldable: false,
+            rows: self
+                .prs()
+                .filter(|p| turn(p) == of)
+                .cloned()
+                .map(Item)
+                .collect(),
+        };
+        let sections = vec![
+            section("Needs you", lane.needs_you.0, Turn::You),
+            section("Reviewing", lane.working.0, Turn::Agent),
+            section("With authors", lane.owed.0, Turn::Author),
+        ];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
         cx.notify();
     }
@@ -170,15 +189,27 @@ impl Render for ReviewsScreen {
                     cx.open_url(&url);
                 }
             }))
-            .when(self.reviews.is_empty(), |el| {
+            .map(|el| {
+                if self.reviews.is_empty() {
+                    return el.child(
+                        widgets::panel(Surface::Card, cx)
+                            .p(px(18.))
+                            .text_color(a.base.text.secondary.0)
+                            .child(
+                                "No reviews open. Press N, or paste a PR link in ⌘K, to start one.",
+                            ),
+                    );
+                }
                 el.child(
                     widgets::panel(Surface::Card, cx)
-                        .p(px(18.))
-                        .text_color(a.base.text.secondary.0)
-                        .child("No reviews open. Press N, or paste a PR link in ⌘K, to start one."),
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(header(&a))
+                        .child(div().flex_1().min_h_0().child(self.list.clone())),
                 )
             })
-            .child(self.list.clone())
     }
 }
 
@@ -194,112 +225,202 @@ impl Row for Item {
         let p = &self.0;
         let s = &a.base.status;
         let types = &a.base.text_style;
-        let (icon, color) = match p.section() {
-            Section::Reviewing => (IconName::LoaderCircle, s.working.color.0),
-            _ if p.redraft().is_some() => (IconName::LoaderCircle, s.working.color.0),
-            Section::Submitted => (IconName::Clock, a.base.lane.owed.0),
-            Section::Draft if p.draft.as_ref().is_some_and(|d| d.blocking()) => {
-                (IconName::CircleAlert, s.warn.color.0)
+        let quiet = a.base.text.tertiary.0;
+        let draft = p.draft.as_ref();
+        let state = match turn(p) {
+            Turn::Agent => widgets::spinner(
+                SharedString::from(format!("spin-{}", p.key)),
+                s.working.color.0,
+                14.,
+                cx,
+            ),
+            Turn::You if draft.is_some_and(|d| d.blocking()) => {
+                icon(IconName::CircleAlert, s.warn.color.0, &a)
             }
-            Section::Draft => (IconName::CircleCheck, s.ok.color.0),
+            Turn::You => icon(IconName::CircleCheck, s.ok.color.0, &a),
+            Turn::Author => icon(IconName::Clock, a.base.lane.owed.0, &a),
         };
-        div()
-            .px(px(10.))
+        let severity =
+            |of: &str| draft.map_or(0, |d| d.kept().filter(|c| c.severity == of).count());
+        let blocking = severity("blocking");
+        let since = match turn(p) {
+            Turn::Agent => p.redraft(),
+            Turn::You => draft.map(|d| d.at.as_str()),
+            Turn::Author => draft.and_then(|d| d.submitted.as_deref()),
+        };
+        let checks = match p.checks.as_deref() {
+            Some("passing") => Some(icon(IconName::CircleCheck, s.ok.color.0, &a)),
+            Some("failing") => Some(icon(IconName::CircleAlert, s.danger.color.0, &a)),
+            Some("pending") => Some(icon(IconName::Clock, quiet, &a)),
+            _ => None,
+        };
+        cells()
             .h(px(a.base.rows.review.height))
-            .py(px(a.base.rows.review.padding_y))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(widgets::tile(icon, color, 24., cx))
+            .child(div().w(px(STATE)).flex_shrink_0().child(state))
+            .child(
+                a.text(cell(PR), &types.mono_meta)
+                    .text_color(a.base.text.secondary.0)
+                    .child(api::short(&p.key).to_string()),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
+                    .items_baseline()
+                    .gap(px(10.))
                     .child(
                         a.text(div(), &types.row_title)
                             .min_w_0()
                             .truncate()
                             .child(p.title.clone()),
                     )
-                    .child(
-                        a.text(div(), &types.meta)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(a.base.text.secondary.0)
-                            .child(facts(p)),
+                    .when_some(
+                        p.raised.clone().filter(|_| turn(p) == Turn::You),
+                        |el, why| {
+                            el.child(
+                                a.text(div(), &types.meta)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(a.base.lane.needs_you.0)
+                                    .child(why),
+                            )
+                        },
                     ),
             )
             .child(
-                a.text(div(), &types.mono_meta)
-                    .w(px(92.))
-                    .flex()
-                    .justify_end()
-                    .text_color(a.base.text.tertiary.0)
-                    .child(api::short(&p.key).to_string()),
+                a.text(cell(AUTHOR), &types.meta)
+                    .text_color(a.base.text.secondary.0)
+                    .child(p.author.clone()),
             )
             .child(
-                a.text(div(), &types.mono_meta)
-                    .w(px(96.))
-                    .flex()
-                    .justify_end()
-                    .gap(px(6.))
+                a.text(cell(KIND), &types.meta)
+                    .text_color(a.base.text.secondary.0)
+                    .child(draft.map(|d| d.kinds.join(", ")).unwrap_or_default()),
+            )
+            .child(
+                a.text(cell(BLOCKING).flex().justify_end(), &types.mono_meta)
+                    .text_color(if blocking > 0 {
+                        s.danger.color.0
+                    } else {
+                        quiet
+                    })
+                    .child(count(draft.map(|_| blocking))),
+            )
+            .child(
+                a.text(cell(NITS).flex().justify_end(), &types.mono_meta)
+                    .text_color(a.base.text.secondary.0)
+                    .child(count(draft.map(|_| severity("nit")))),
+            )
+            .child(
+                a.text(cell(ROUND).flex().justify_end(), &types.mono_meta)
+                    .text_color(if p.round >= p.max_rounds {
+                        s.warn.color.0
+                    } else {
+                        a.base.text.secondary.0
+                    })
+                    .child(format!("{}/{}", p.round, p.max_rounds)),
+            )
+            .child(cell(CHECKS).flex().justify_center().children(checks))
+            .child(
+                a.text(
+                    cell(SIZE).flex().justify_end().gap(px(6.)),
+                    &types.mono_meta,
+                )
+                .child(
+                    div()
+                        .text_color(s.ok.color.0)
+                        .child(format!("+{}", p.additions)),
+                )
+                .child(
+                    div()
+                        .text_color(s.danger.color.0)
+                        .child(format!("−{}", p.deletions)),
+                ),
+            )
+            .child(
+                a.text(cell(SINCE).flex().justify_end(), &types.mono_meta)
+                    .text_color(quiet)
                     .child(
-                        div()
-                            .text_color(s.ok.color.0)
-                            .child(format!("+{}", p.additions)),
-                    )
-                    .child(
-                        div()
-                            .text_color(s.danger.color.0)
-                            .child(format!("−{}", p.deletions)),
+                        since
+                            .and_then(time::from_rfc3339)
+                            .map(fmt::ago)
+                            .unwrap_or_default(),
                     ),
             )
             .into_any_element()
     }
 }
 
-/// The meta line: who wrote it, the round, and what the round waits on.
-fn facts(p: &PrView) -> String {
-    let mut parts = Vec::new();
-    if !p.author.is_empty() {
-        parts.push(format!("by {}", p.author));
-    }
-    parts.push(format!("round {}", p.round));
-    let comments = |n: usize| format!("{n} comment{}", if n == 1 { "" } else { "s" });
-    parts.push(match (p.section(), &p.draft) {
-        (Section::Reviewing, _) => "no draft yet".into(),
-        _ if p.redraft().is_some() => "new draft asked for".into(),
-        (Section::Draft, Some(d)) if p.stale() => format!(
-            "{} · new commits since {}",
-            comments(d.comments.len()),
-            &d.head[..d.head.len().min(7)]
-        ),
-        (Section::Draft, Some(d)) => comments(d.comments.len()),
-        (Section::Submitted, _) if p.round >= p.max_rounds => "last round".into(),
-        (Section::Submitted, _) if p.unresolved > 0 => format!(
-            "{} open thread{}",
-            p.unresolved,
-            if p.unresolved == 1 { "" } else { "s" }
-        ),
-        (Section::Submitted, _) => "waiting on the author".into(),
-        (Section::Draft, None) => String::new(),
-    });
-    parts.retain(|s| !s.is_empty());
-    parts.join(" · ")
+/// Whose move a PR waits on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// A draft you have not submitted.
+    You,
+    /// Its session is drafting.
+    Agent,
+    /// Submitted; the author is next.
+    Author,
 }
 
-/// The session's state and your note, on the review's heading.
-fn aside(r: &ReviewView) -> String {
-    let live = if r.live {
-        "session live"
-    } else {
-        "session asleep"
+fn turn(p: &PrView) -> Turn {
+    match p.section() {
+        _ if p.redraft().is_some() => Turn::Agent,
+        Section::Reviewing => Turn::Agent,
+        Section::Draft => Turn::You,
+        Section::Submitted => Turn::Author,
+    }
+}
+
+/// The column names, lined up with the rows under them.
+fn header(a: &Appearance) -> Div {
+    let label = &a.base.text_style.label;
+    let name = |w: Option<f32>, text: &str, right: bool| {
+        a.text(w.map_or_else(|| div().flex_1().min_w_0(), cell), label)
+            .when(right, |el| el.flex().justify_end())
+            .child(label.case(text))
     };
-    match r.note.lines().next() {
-        Some(note) if !note.trim().is_empty() => format!("{live} · {note}"),
-        _ => live.to_string(),
+    cells()
+        .h(px(32.))
+        .mx(px(INSET - 10.))
+        .text_color(a.base.text.tertiary.0)
+        .border_b_1()
+        .border_color(a.frame.panel.hairline.0)
+        .child(div().w(px(STATE)).flex_shrink_0())
+        .child(name(Some(PR), "PR", false))
+        .child(name(None, "Title", false))
+        .child(name(Some(AUTHOR), "Author", false))
+        .child(name(Some(KIND), "Type", false))
+        .child(name(Some(BLOCKING), "Block", true))
+        .child(name(Some(NITS), "Nits", true))
+        .child(name(Some(ROUND), "Rnd", true))
+        .child(name(Some(CHECKS), "CI", false))
+        .child(name(Some(SIZE), "Size", true))
+        .child(name(Some(SINCE), "Age", true))
+}
+
+/// A row of cells, padded as the list pads its rows.
+fn cells() -> Div {
+    div().px(px(10.)).flex().items_center().gap(px(GAP))
+}
+
+fn cell(width: f32) -> Div {
+    div().w(px(width)).flex_shrink_0().min_w_0().truncate()
+}
+
+fn icon(name: IconName, color: gpui::Hsla, a: &Appearance) -> AnyElement {
+    Icon::new(name)
+        .size(px(a.base.icon.size_small))
+        .text_color(color)
+        .into_any_element()
+}
+
+/// A finding count; blank before there is a draft.
+fn count(n: Option<usize>) -> String {
+    match n {
+        Some(0) => "–".into(),
+        Some(n) => n.to_string(),
+        None => String::new(),
     }
 }
