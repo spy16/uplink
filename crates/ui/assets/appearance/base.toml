@@ -21,6 +21,7 @@ mono_meta   = { size = 12,   weight = 500, line = 1.35, tracking = 0, family = "
 code        = { size = 12.5, weight = 400, line_px = 21, family = "mono" }   # code excerpts
 terminal    = { size = 13,   weight = 400, line_px = 21, family = "mono" }
 prose       = { size = 15.5, weight = 400, line = 1.7 }                     # note preview body
+stream      = { size = 15.5, weight = 400, line = 1.6 }                     # stream view messages and composer
 editor      = { size = 14.5, weight = 400, line_px = 27, family = "mono" }  # markdown editor
 keycap      = { size = 11,   weight = 500, family = "mono" }
 

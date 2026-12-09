@@ -382,6 +382,7 @@ pub struct TypeScale {
     pub code: TextStyle,
     pub terminal: TextStyle,
     pub prose: TextStyle,
+    pub stream: TextStyle,
     pub editor: TextStyle,
     pub keycap: TextStyle,
 }

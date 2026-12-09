@@ -7,6 +7,7 @@ mod pane;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -71,6 +72,8 @@ pub struct Stream {
     list: ListState,
     /// Thinking and tool entries opened, by index.
     open: HashSet<usize>,
+    /// Finished runs of steps opened, by their first index.
+    runs: HashSet<usize>,
     composer: Entity<TextareaState>,
     /// The open question's id, and the options picked for each of its
     /// questions.
@@ -125,6 +128,7 @@ impl Stream {
             transcript,
             list,
             open: HashSet::new(),
+            runs: HashSet::new(),
             composer,
             picks: None,
             asking: false,
@@ -258,20 +262,42 @@ impl Stream {
     }
 
     fn render_entry(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let entry = self
-            .transcript
-            .lock()
-            .ok()
-            .and_then(|t| t.as_ref()?.entries.get(ix).cloned());
+        let (entry, folded) = {
+            let guard = self.transcript.lock().ok();
+            let entries = guard
+                .as_ref()
+                .and_then(|g| g.as_ref())
+                .map_or(&[][..], |t| &t.entries[..]);
+            let run = run(entries, ix);
+            let live = run.end == entries.len() && self.since.is_some();
+            let folded = (run.len() > 1 && !live).then(|| {
+                (
+                    run.clone(),
+                    self.runs.contains(&run.start),
+                    (ix == run.start).then(|| entries[run.clone()].to_vec()),
+                )
+            });
+            (entries.get(ix).cloned(), folded)
+        };
         let a = appearance::get(cx);
+        let mut head = None;
+        if let Some((run, opened, steps)) = folded {
+            match steps {
+                Some(steps) => head = Some(self.steps(run, opened, &steps, &a, cx)),
+                None if !opened => return div().into_any_element(),
+                None => {}
+            }
+            if !opened {
+                return frame(head.expect("the run's first entry"));
+            }
+        }
         let body = match entry {
             Some(Entry::You(text, pictures)) => {
                 let images = pictures.iter().map(|p| self.picture(p)).collect();
                 you(text, images, &a)
             }
             Some(Entry::Says(text)) => a
-                .text(div(), &a.base.text_style.body)
-                .line_height(relative(1.6))
+                .text(div(), &a.base.text_style.stream)
                 .child(fences::markdown(
                     SharedString::from(format!("says-{ix}")),
                     text,
@@ -282,14 +308,91 @@ impl Stream {
             Some(Entry::Note(text)) => note(text, &a),
             None => div().into_any_element(),
         };
-        div()
-            .w_full()
+        frame(match head {
+            Some(head) => div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(head)
+                .child(body)
+                .into_any_element(),
+            None => body,
+        })
+    }
+
+    /// A finished run of steps as one line: how many, of what.
+    fn steps(
+        &self,
+        run: Range<usize>,
+        opened: bool,
+        steps: &[Entry],
+        a: &Appearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut tools: Vec<(String, usize)> = Vec::new();
+        let (mut thoughts, mut failed) = (0, 0);
+        for step in steps {
+            match step {
+                Entry::Tool(t) => {
+                    failed += t.result.as_ref().is_some_and(|o| !o.ok) as usize;
+                    match tools.iter_mut().find(|(n, _)| *n == t.name) {
+                        Some((_, n)) => *n += 1,
+                        None => tools.push((t.name.clone(), 1)),
+                    }
+                }
+                _ => thoughts += 1,
+            }
+        }
+        let mut parts: Vec<String> = tools
+            .into_iter()
+            .map(|(name, n)| match n {
+                1 => name,
+                n => format!("{name} ×{n}"),
+            })
+            .collect();
+        match thoughts {
+            0 => {}
+            1 => parts.push("1 thought".into()),
+            n => parts.push(format!("{n} thoughts")),
+        }
+        let start = run.start;
+        a.text(div(), &a.base.text_style.meta)
+            .id(SharedString::from(format!("steps-{start}")))
             .flex()
-            .justify_center()
-            .px(px(20.))
-            .pb(px(14.))
-            .child(div().w_full().max_w(px(MEASURE)).child(body))
+            .items_center()
+            .gap(px(8.))
+            .py(px(2.))
+            .text_color(a.base.text.tertiary.0)
+            .cursor_pointer()
+            .hover(|el| el.text_color(a.base.text.secondary.0))
+            .child(
+                Icon::new(if opened {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(px(a.base.icon.size_small)),
+            )
+            .child(format!("{} steps", run.len()))
+            .child(div().min_w_0().truncate().child(parts.join(" · ")))
+            .when(failed > 0, |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(a.base.status.danger.color.0)
+                        .child(format!("{failed} failed")),
+                )
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.fold(run.clone(), cx)))
             .into_any_element()
+    }
+
+    fn fold(&mut self, run: Range<usize>, cx: &mut Context<Self>) {
+        if !self.runs.remove(&run.start) {
+            self.runs.insert(run.start);
+        }
+        self.list.splice(run.clone(), run.len());
+        cx.notify();
     }
 
     fn picture(&mut self, p: &Picture) -> Arc<Image> {
@@ -346,7 +449,7 @@ impl Stream {
                         .border_l_2()
                         .border_color(a.frame.panel.hairline.0)
                         .text_color(a.base.text.secondary.0)
-                        .text_size(px(13.5))
+                        .text_size(px(a.base.text_style.stream.size))
                         .line_height(relative(1.55))
                         .child(text),
                 )
@@ -597,7 +700,7 @@ impl Stream {
                 el.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
             })
             .child(
-                a.text(div(), &a.base.text_style.body)
+                a.text(div(), &a.base.text_style.stream)
                     .child(Textarea::new(&self.composer).appearance(false)),
             )
             .child(
@@ -666,6 +769,7 @@ impl Render for Stream {
             .size_full()
             .flex()
             .flex_col()
+            .text_size(px(a.base.text_style.stream.size))
             .bg(a.surface(appearance::Surface::Reading))
             .when(!a.hairline(), |el| {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
@@ -729,7 +833,7 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, screen, queued, since, agents) = cx
+            let (first, count, tail, screen, queued, since, agents) = cx
                 .background_executor()
                 .spawn(async move {
                     let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
@@ -754,7 +858,16 @@ fn poll(
                         }
                         None => guard.as_mut().and_then(|t| t.read().ok().flatten()),
                     };
-                    let count = guard.as_ref().map_or(0, |t| t.entries.len());
+                    let entries = guard.as_ref().map_or(&[][..], |t| &t.entries[..]);
+                    let count = entries.len();
+                    // A run of steps that grows or ends folds anew, from its start.
+                    let first = first.map(|f| match f.checked_sub(1) {
+                        Some(last) => run(entries, last).start.min(f),
+                        None => f,
+                    });
+                    let tail = count
+                        .checked_sub(1)
+                        .map_or(0, |last| run(entries, last).start);
                     let (queued, since) = guard
                         .as_ref()
                         .map(|t| (t.queued.clone(), t.since))
@@ -766,7 +879,8 @@ fn poll(
                     (
                         first,
                         count,
-                        screen.map(|s| tail(&s)),
+                        tail,
+                        screen.map(|s| self::tail(&s)),
                         queued,
                         since,
                         agents,
@@ -779,6 +893,11 @@ fn poll(
                     let first = first.min(shown);
                     s.list.splice(first..shown, count - first);
                     cx.notify();
+                }
+                if s.since != since {
+                    let shown = s.list.item_count();
+                    let tail = tail.min(shown);
+                    s.list.splice(tail..shown, shown - tail);
                 }
                 if s.screen != screen || s.queued != queued || s.since != since {
                     s.screen = screen;
@@ -1037,6 +1156,39 @@ fn disclosure(id: SharedString, open: bool, a: &Appearance) -> gpui::Stateful<Di
 }
 
 /// A tool's icon and its most telling argument.
+/// An entry in the stream's column, spaced from the next.
+fn frame(body: AnyElement) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .px(px(20.))
+        .pb(px(14.))
+        .child(div().w_full().max_w(px(MEASURE)).child(body))
+        .into_any_element()
+}
+
+/// Thoughts and tool calls: what an agent does between what it says.
+fn step(entry: &Entry) -> bool {
+    matches!(entry, Entry::Thinking(_) | Entry::Tool(_))
+}
+
+/// The run of steps `ix` is in, or `ix` alone when it is not a step.
+fn run(entries: &[Entry], ix: usize) -> Range<usize> {
+    if !entries.get(ix).is_some_and(step) {
+        return ix..ix + 1;
+    }
+    let start = entries[..ix]
+        .iter()
+        .rposition(|e| !step(e))
+        .map_or(0, |i| i + 1);
+    let end = entries[ix..]
+        .iter()
+        .position(|e| !step(e))
+        .map_or(entries.len(), |i| ix + i);
+    start..end
+}
+
 fn summary(tool: &Tool) -> (IconName, String) {
     let icon = match tool.name.as_str() {
         "Bash" => IconName::Terminal,
@@ -1357,5 +1509,34 @@ fn home(s: &str) -> String {
     match std::env::var("HOME") {
         Ok(h) if !h.is_empty() => s.replace(&h, "~"),
         _ => s.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_span_the_steps_between_messages() {
+        let tool = || {
+            Entry::Tool(Tool {
+                id: String::new(),
+                name: "Bash".into(),
+                input: Value::Null,
+                result: None,
+            })
+        };
+        let e = vec![
+            Entry::Says("a".into()),
+            Entry::Thinking("t".into()),
+            tool(),
+            tool(),
+            Entry::Says("b".into()),
+            tool(),
+        ];
+        assert_eq!(run(&e, 0), 0..1);
+        assert_eq!(run(&e, 1), 1..4);
+        assert_eq!(run(&e, 3), 1..4);
+        assert_eq!(run(&e, 5), 5..6);
     }
 }
