@@ -93,6 +93,8 @@ pub struct AgentConfig {
     pub command: Option<String>,
     /// Passed before anything uplink adds.
     pub args: Vec<String>,
+    /// What a session opens on in the app: `stream` or `terminal`.
+    pub view: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -173,6 +175,7 @@ impl Default for AgentConfig {
             kind: "claude".into(),
             command: None,
             args: Vec::new(),
+            view: "stream".into(),
         }
     }
 }

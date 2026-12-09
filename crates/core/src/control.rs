@@ -115,6 +115,14 @@ pub fn activity(root: &Path, space: &Space, agent: &dyn Agent) -> Option<String>
         .flatten()
 }
 
+/// Where control's conversation is written.
+pub fn transcript(root: &Path, space: &Space, agent: &dyn Agent) -> Option<PathBuf> {
+    let id = read(root).session;
+    (!id.is_empty())
+        .then(|| agent.transcript(space, root, &id))
+        .flatten()
+}
+
 pub fn attach_argv(space: &Space) -> Vec<String> {
     session::attach_argv_at(&session(space))
 }

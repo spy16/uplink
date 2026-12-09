@@ -25,6 +25,10 @@ const SKILLS: &[(&str, &str)] = &[
         "uplink-note",
         include_str!("../assets/workspace/skills/uplink-note/SKILL.md"),
     ),
+    (
+        "uplink-markdown",
+        include_str!("../assets/workspace/skills/uplink-markdown/SKILL.md"),
+    ),
 ];
 
 // ===== public API =====

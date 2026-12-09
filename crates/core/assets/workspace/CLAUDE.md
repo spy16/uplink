@@ -90,6 +90,7 @@ uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|of
 | open or update a PR | `uplink-pr` |
 | act on a `[github · …]` message | `uplink-pr-feedback` |
 | keep a finding | `uplink-note` |
+| reply with a verdict, checks, a plan or a flow | `uplink-markdown` |
 | act on a `[slack · …]` message, or page the person | `uplink-slack` |
 
 ## Voice

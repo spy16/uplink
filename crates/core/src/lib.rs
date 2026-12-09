@@ -33,6 +33,7 @@ pub mod skills;
 pub mod spawn;
 pub mod store;
 pub mod time;
+pub mod transcript;
 pub mod unit;
 pub mod when;
 pub mod workspace;

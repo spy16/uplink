@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_kit::component::IconName;
 use uplink_ui::appearance::{self, Surface};
-use uplink_ui::terminal::Terminal;
+use uplink_ui::stream::AgentPane;
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, widgets,
 };
@@ -18,7 +18,7 @@ actions!(control, [OpenControl]);
 pub struct ControlUi;
 
 struct ControlScreen {
-    terminal: Option<Entity<Terminal>>,
+    terminal: Option<Entity<AgentPane>>,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
     _starting: Task<()>,
@@ -102,9 +102,9 @@ impl ControlScreen {
             cx,
             |host, ws| api::up(host, ws).and_then(|_| api::attach(host, ws)),
             |this, attach, window, cx| {
-                match attach.and_then(|a| Terminal::spawn("control", &a.argv, &a.env, None, cx)) {
+                match attach.and_then(|a| AgentPane::spawn("control", a, window, cx)) {
                     Ok(t) => {
-                        window.focus(&t.read(cx).focus_handle(), cx);
+                        window.focus(&t.read(cx).focus_handle(cx), cx);
                         this.terminal = Some(t);
                     }
                     Err(e) => this.error = Some(format!("{e:#}").into()),
@@ -145,7 +145,7 @@ impl Screen for ControlScreen {
 impl Focusable for ControlScreen {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.terminal {
-            Some(t) => t.read(cx).focus_handle(),
+            Some(t) => t.read(cx).focus_handle(cx),
             None => self.focus_handle.clone(),
         }
     }

@@ -1,6 +1,9 @@
 //! What the host shows, as plain data.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::Host;
 
 pub use uplink_core::Mark;
 
@@ -157,11 +160,20 @@ pub struct CheckoutView {
 }
 
 /// How to attach a terminal to a session: run `argv` with `env` set.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Attach {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The tmux session's name.
+    pub session: String,
+    /// Where its conversation is written, when the agent's transcript reads
+    /// as a stream.
+    pub transcript: Option<Locate>,
 }
+
+/// Finds a session's transcript in a workspace, asked again as `/clear`
+/// moves the session to a new conversation.
+pub type Locate = Arc<dyn Fn(&Host, &str) -> Option<PathBuf> + Send + Sync>;
 
 impl Lane {
     pub const ALL: [Lane; 5] = [
