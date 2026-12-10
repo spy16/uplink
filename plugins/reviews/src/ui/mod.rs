@@ -60,6 +60,8 @@ struct Counts {
     auto: bool,
     /// Reviews the loop picked up whose session is up.
     auto_live: usize,
+    /// The loop stopped picking up PRs: too many drafts wait on you.
+    full: bool,
 }
 
 impl Global for Pulse {}
@@ -121,6 +123,7 @@ impl UiPlugin for ReviewsUi {
             pinned: false,
             badge: counts(cx).map(|c| c.waiting),
             live: counts(cx).map(|c| !c.working.is_empty()),
+            alert: counts(cx).is_some_and(|c| c.full),
         }]
     }
 
@@ -145,7 +148,14 @@ impl UiPlugin for ReviewsUi {
                 route: list_route(),
             }),
         }
-        if c.waiting > 0 {
+        if c.full {
+            out.push(Status {
+                text: "Review backlog full".into(),
+                color: a.base.status.danger.color.0,
+                working: false,
+                route: list_route(),
+            });
+        } else if c.waiting > 0 {
             out.push(Status {
                 text: match c.waiting {
                     1 => "1 draft needs you".into(),
@@ -274,7 +284,10 @@ fn watch(cx: &mut App) {
                 let counted = cx
                     .background_executor()
                     .spawn(async move {
-                        api::list(&h, &name).map(|r| count(&r, api::auto_on(&h, &name)))
+                        api::list(&h, &name).map(|r| Counts {
+                            full: api::backlog_full(&h, &name),
+                            ..count(&r, api::auto_on(&h, &name))
+                        })
                     })
                     .await;
                 let Ok(counted) = counted else { continue };
@@ -348,9 +361,11 @@ fn stats(cx: &App) -> Option<AnyElement> {
             ))
         }),
         (c.submitted > 0).then(|| part(None, format!("{} with authors", c.submitted))),
-        c.auto.then(|| match c.auto_live {
-            0 => part(Some(a.base.status.ok.color.0), "auto".into()),
-            n => part(Some(working), format!("auto · {n}")),
+        c.auto.then(|| match (c.full, c.auto_live) {
+            (true, _) => part(Some(a.base.status.danger.color.0), "backlog full".into())
+                .text_color(a.base.status.danger.color.0),
+            (false, 0) => part(Some(a.base.status.ok.color.0), "auto".into()),
+            (false, n) => part(Some(working), format!("auto · {n}")),
         }),
     ];
     let mut parts: Vec<_> = parts.into_iter().flatten().collect();

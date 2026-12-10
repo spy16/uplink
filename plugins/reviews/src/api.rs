@@ -234,6 +234,11 @@ pub fn auto_on(host: &Host, ws: &str) -> bool {
     host.core(ws).is_ok_and(|w| w.auto().is_some())
 }
 
+/// Whether the review loop stopped picking up PRs for drafts waiting on you.
+pub fn backlog_full(host: &Host, ws: &str) -> bool {
+    host.core(ws).is_ok_and(|w| w.backlog_full())
+}
+
 pub fn list(host: &Host, ws: &str) -> Result<Vec<ReviewView>> {
     Ok(views(host.core(ws)?))
 }

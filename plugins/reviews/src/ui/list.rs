@@ -231,6 +231,24 @@ impl Render for ReviewsScreen {
                     cx.open_url(&url);
                 }
             }))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .when(super::counts(cx).is_some_and(|c| c.full), |el| {
+                let danger = a.base.status.danger;
+                el.child(
+                    a.text(div(), &a.base.text_style.meta)
+                        .px(px(14.))
+                        .py(px(9.))
+                        .rounded(px(a.frame.radius.panel))
+                        .bg(a.tint(danger))
+                        .text_color(danger.color.0)
+                        .child(
+                            "Backlog full: the review loop picks up no more PRs until you \
+                             send or drop some of the drafts that wait on you.",
+                        ),
+                )
+            })
             .map(|el| {
                 if self.reviews.is_empty() {
                     return el.child(
@@ -244,7 +262,8 @@ impl Render for ReviewsScreen {
                 }
                 el.child(
                     widgets::panel(Surface::Card, cx)
-                        .size_full()
+                        .flex_1()
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .overflow_hidden()

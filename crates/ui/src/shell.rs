@@ -303,13 +303,17 @@ impl Shell {
                         el.child(widgets::live_dot(SharedString::from(id), cx))
                     })
                     .child(div().flex_1().child(page.title.clone()))
-                    .when_some(page.badge.filter(|&n| n > 0), |el, n| {
+                    .when_some(page.badge.filter(|&n| n > 0 || page.alert), |el, n| {
                         el.child(
                             div()
                                 .px(px(6.))
                                 .rounded_full()
-                                .bg(a.accent.accent)
-                                .text_color(a.accent.ink)
+                                .map(|el| match page.alert {
+                                    true => el
+                                        .bg(a.base.status.danger.color.0)
+                                        .text_color(gpui::white()),
+                                    false => el.bg(a.accent.accent).text_color(a.accent.ink),
+                                })
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(n.to_string()),
@@ -787,7 +791,7 @@ impl Shell {
                         }),
                 )
                 .when(
-                    page.badge.is_some_and(|n| n > 0) || page.live == Some(true),
+                    page.badge.is_some_and(|n| n > 0) || page.live == Some(true) || page.alert,
                     |el| {
                         el.child(
                             div()
@@ -796,7 +800,10 @@ impl Shell {
                                 .right(px(5.))
                                 .size(px(7.))
                                 .rounded_full()
-                                .bg(a.accent.accent),
+                                .bg(match page.alert {
+                                    true => a.base.status.danger.color.0,
+                                    false => a.accent.accent,
+                                }),
                         )
                     },
                 )

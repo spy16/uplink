@@ -52,6 +52,7 @@ impl UiPlugin for NotesUi {
             pinned: false,
             badge: None,
             live: None,
+            alert: false,
         }]
     }
 
