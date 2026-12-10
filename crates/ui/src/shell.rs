@@ -468,9 +468,25 @@ impl Shell {
             .child(rows(pinned))
         })
         .child(div().flex_1())
-        .when(!a.themed(), |el| {
-            el.child(div().px(px(margin)).flex().child(mode_button("mode", &a)))
-        })
+        .child(
+            div()
+                .pl(px(left.min(right) + inner))
+                .pr(px(margin))
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(widgets::logo(18., cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(a.base.text.secondary.0)
+                        .child("Uplink"),
+                )
+                .when(!a.themed(), |el| el.child(mode_button("mode", &a))),
+        )
     }
 
     /// The sidebar, the bars, the screen and the browser, where the layout
@@ -955,6 +971,7 @@ impl Shell {
         })
         .py(px(8.))
         .child(div().flex_1())
+        .child(div().py(px(6.)).child(widgets::logo(20., cx)))
         .children(mode)
     }
 }
