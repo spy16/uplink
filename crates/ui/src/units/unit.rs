@@ -1,14 +1,13 @@
-//! One unit: a strip of where it stands, then its agent's session, its
-//! brief and tasks, and a shell in its folder, a tab each.
+//! One unit: a strip of where it stands, then its agent's session and a
+//! shell in its folder, a tab each. Its brief shows in the side pane.
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, Task, Window, actions, div, point, prelude::*, px, relative,
+    SharedString, Task, Window, actions, div, point, prelude::*, px,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use gpui_kit::component::text::TextView;
-use uplink_api::{TaskView, Turn, UnitPr, UnitView};
+use uplink_api::{Turn, UnitPr, UnitView};
 
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
@@ -16,20 +15,11 @@ use crate::stream::AgentPane;
 use crate::terminal::Terminal;
 use crate::{Hint, Screen, ctx, fmt, widgets};
 
-actions!(
-    unit,
-    [
-        StartAgent, AgentTab, BriefTab, ShellTab, NextTask, PrevTask, ToggleTask, AddTask
-    ]
-);
-
-/// The brief's column.
-const MEASURE: f32 = 680.;
+actions!(unit, [StartAgent, AgentTab, ShellTab]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Agent,
-    Brief,
     Shell,
 }
 
@@ -39,11 +29,8 @@ pub struct UnitScreen {
     agent: Option<Entity<AgentPane>>,
     shell: Option<Entity<Terminal>>,
     tab: Tab,
-    /// The highlighted task on the brief, by index.
-    task: Option<usize>,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
-    brief_focus: FocusHandle,
     loading: Task<()>,
     _events: Task<()>,
 }
@@ -61,10 +48,8 @@ impl UnitScreen {
             agent: None,
             shell: None,
             tab: Tab::Agent,
-            task: None,
             error: None,
             focus_handle: cx.focus_handle(),
-            brief_focus: cx.focus_handle(),
             loading: Task::ready(()),
             _events: events,
         };
@@ -171,45 +156,15 @@ impl UnitScreen {
         let focus = match tab {
             Tab::Agent => self.agent.as_ref().map(|t| t.read(cx).focus_handle(cx)),
             Tab::Shell => self.shell.as_ref().map(|t| t.read(cx).focus_handle()),
-            Tab::Brief => Some(self.brief_focus.clone()),
         };
         window.focus(&focus.unwrap_or_else(|| self.focus_handle.clone()), cx);
         cx.notify();
-    }
-
-    fn step_task(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.view.as_ref().map_or(0, |v| v.tasks.len());
-        if n == 0 {
-            return;
-        }
-        self.task = Some(match self.task {
-            Some(at) => (at as isize + delta).clamp(0, n as isize - 1) as usize,
-            None => 0,
-        });
-        cx.notify();
-    }
-
-    fn toggle_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(task) = self
-            .task
-            .and_then(|at| self.view.as_ref()?.tasks.get(at).cloned())
-        else {
-            return;
-        };
-        let slug = self.slug.clone();
-        ctx::act(
-            window,
-            cx,
-            move |host, ws| host.units(ws)?.set_done(&slug, task.index, !task.done),
-            |_, _, _| {},
-        );
     }
 
     fn render_tabs(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let l = &a.frame.layout;
         let hairline = a.frame.panel.hairline.0;
         let segment = l.tab_style == TabStyle::Segment;
-        let (done, total) = view.progress;
         let tab = |id: &'static str,
                    which: Tab,
                    icon: IconName,
@@ -282,31 +237,17 @@ impl UnitScreen {
                 .then(|| widgets::live_dot("tab-live", cx).into_any_element()),
             cx,
         );
-        let brief = tab(
-            "tab-brief",
-            Tab::Brief,
-            IconName::FileText,
-            "Brief",
-            "⌃2",
-            (total > 0).then(|| {
-                a.text(div(), &a.base.text_style.mono_meta)
-                    .text_color(a.base.text.tertiary.0)
-                    .child(format!("{done}/{total}"))
-                    .into_any_element()
-            }),
-            cx,
-        );
         let shell = tab(
             "tab-shell",
             Tab::Shell,
             IconName::SquareTerminal,
             "Shell",
-            "⌃3",
+            "⌃2",
             None,
             cx,
         );
         let meta = match self.tab {
-            Tab::Agent | Tab::Brief => None,
+            Tab::Agent => None,
             Tab::Shell => Some(
                 div()
                     .flex()
@@ -329,7 +270,6 @@ impl UnitScreen {
             .border_b_1()
             .border_color(hairline)
             .child(agent)
-            .child(brief)
             .child(shell)
             .child(div().flex_1().min_w(px(16.)))
             .children(meta.map(|m| {
@@ -385,92 +325,6 @@ impl UnitScreen {
             .child(button)
             .into_any_element()
     }
-
-    fn render_brief(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {
-        let label = &a.base.text_style.label;
-        let (done, total) = view.progress;
-        let next = view.tasks.iter().find(|t| !t.done);
-        let yours = next.is_some_and(|t| t.who == "you");
-        let progress = match next {
-            Some(t) => format!(
-                "{done} of {total} done · next is {}",
-                if yours {
-                    "yours".into()
-                } else {
-                    format!("@{}", t.who)
-                }
-            ),
-            None => format!("{done} of {total} done"),
-        };
-        let rows = view.tasks.iter().enumerate().map(|(i, t)| {
-            let is_next = next.is_some_and(|n| n.index == t.index);
-            task_row(t, is_next && t.who == "you", self.task == Some(i), a, cx)
-        });
-        div()
-            .id("brief")
-            .key_context("UnitBrief")
-            .track_focus(&self.brief_focus)
-            .size_full()
-            .overflow_y_scroll()
-            .bg(a.surface(Surface::Reading))
-            .on_action(cx.listener(|this, _: &NextTask, _, cx| this.step_task(1, cx)))
-            .on_action(cx.listener(|this, _: &PrevTask, _, cx| this.step_task(-1, cx)))
-            .on_action(cx.listener(|this, _: &ToggleTask, w, cx| this.toggle_task(w, cx)))
-            .on_action(
-                cx.listener(|this, _: &AddTask, w, cx| {
-                    commands::add_task(this.slug.clone(), w, cx)
-                }),
-            )
-            .flex()
-            .justify_center()
-            .items_start()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(MEASURE))
-                    .px(px(24.))
-                    .pt(px(36.))
-                    .pb(px(32.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(
-                        a.text(div(), &a.base.text_style.display)
-                            .text_size(px(28.))
-                            .child(view.title.clone()),
-                    )
-                    .when(total > 0, |el| {
-                        el.child(
-                            a.text(div(), &a.base.text_style.mono_meta)
-                                .text_color(a.base.text.secondary.0)
-                                .child(progress),
-                        )
-                    })
-                    .when(!view.above_tasks.is_empty(), |el| {
-                        el.child(
-                            a.text(div(), &a.base.text_style.prose)
-                                .pt(px(8.))
-                                .child(TextView::markdown("above-md", view.above_tasks.clone())),
-                        )
-                    })
-                    .child(
-                        a.text(div(), label)
-                            .pt(px(18.))
-                            .text_color(a.base.text.tertiary.0)
-                            .child(label.case("Tasks")),
-                    )
-                    .child(div().flex().flex_col().gap(px(2.)).children(rows))
-                    .child(div().pt(px(6.)).child(widgets::hint("T", "Add task", cx)))
-                    .when(!view.below_tasks.is_empty(), |el| {
-                        el.child(
-                            a.text(div(), &a.base.text_style.prose)
-                                .pt(px(18.))
-                                .child(TextView::markdown("below-md", view.below_tasks.clone())),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
 }
 
 impl Screen for UnitScreen {
@@ -490,18 +344,9 @@ impl Screen for UnitScreen {
         Some(status(view, &appearance::get(cx)).into_any_element())
     }
 
-    /// None on a terminal: its keys go to the program, and the tabs show
-    /// their own.
+    /// None: a terminal's keys go to the program, and the tabs show their own.
     fn hints(&self) -> Vec<Hint> {
-        match self.tab {
-            Tab::Agent | Tab::Shell => Vec::new(),
-            Tab::Brief => vec![
-                Hint::new("J K", "Move"),
-                Hint::new("Space", "Done"),
-                Hint::new("T", "Add task"),
-                Hint::new("⌃1 ⌃2 ⌃3", "Agent · Brief · Shell"),
-            ],
-        }
+        Vec::new()
     }
 
     fn unit(&self, _: &App) -> Option<String> {
@@ -523,7 +368,6 @@ impl Focusable for UnitScreen {
         let focus = match self.tab {
             Tab::Agent => self.agent.as_ref().map(|t| t.read(cx).focus_handle(cx)),
             Tab::Shell => self.shell.as_ref().map(|t| t.read(cx).focus_handle()),
-            Tab::Brief => Some(self.brief_focus.clone()),
         };
         focus.unwrap_or_else(|| self.focus_handle.clone())
     }
@@ -538,7 +382,6 @@ impl Render for UnitScreen {
             .size_full()
             .on_action(cx.listener(|this, _: &StartAgent, window, cx| this.start(window, cx)))
             .on_action(cx.listener(|this, _: &AgentTab, w, cx| this.set_tab(Tab::Agent, w, cx)))
-            .on_action(cx.listener(|this, _: &BriefTab, w, cx| this.set_tab(Tab::Brief, w, cx)))
             .on_action(cx.listener(|this, _: &ShellTab, w, cx| this.set_tab(Tab::Shell, w, cx)));
         let Some(view) = self.view.clone() else {
             return root.child(
@@ -550,7 +393,6 @@ impl Render for UnitScreen {
         };
         let body = match self.tab {
             Tab::Agent => self.render_agent(&view, &a, cx),
-            Tab::Brief => self.render_brief(&view, &a, cx),
             Tab::Shell => div()
                 .size_full()
                 .children(self.shell.clone())
@@ -690,42 +532,6 @@ fn pr_command(pr: &UnitPr) -> crate::Command {
     })
     .icon(IconName::GitPullRequest)
     .aside(pr.state.clone().unwrap_or_else(|| "unknown".into()))
-}
-
-fn task_row(t: &TaskView, mine: bool, at: bool, a: &Appearance, cx: &App) -> Div {
-    div()
-        .py(px(a.base.rows.task_row.padding_y))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .rounded(px(a.frame.radius.control))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .when(mine, |el| el.bg(a.accent.soft).border_color(a.accent.line))
-        .when(at, |el| {
-            el.border_color(a.accent.line).shadow(vec![BoxShadow {
-                color: a.accent.glow,
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: px(3.),
-                inset: false,
-            }])
-        })
-        .child(widgets::checkbox(t.done, 17., cx))
-        .child(widgets::owner(&t.who, a))
-        .children(t.mark.filter(|_| !t.done).map(|m| widgets::mark(m, cx)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(15.))
-                .line_height(relative(1.5))
-                .when(t.done, |el| {
-                    el.line_through().text_color(a.base.text.tertiary.0)
-                })
-                .child(t.what.clone()),
-        )
 }
 
 /// `path` with the home directory as `~`.

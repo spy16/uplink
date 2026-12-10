@@ -204,9 +204,10 @@ impl Palette {
     }
 }
 
-/// A link of the unit's, opened in the browser pane.
+/// A link of the unit's.
 fn link(r: Resource) -> Command {
     let (group, icon) = match r.kind {
+        ResourceKind::Page => ("Page", IconName::BookOpen),
         ResourceKind::Artifact => ("Artifact", IconName::Globe),
         ResourceKind::Markdown => ("Markdown", IconName::FileText),
         ResourceKind::Pr => ("PR", IconName::GitPullRequest),

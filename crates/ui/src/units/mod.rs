@@ -116,14 +116,7 @@ impl UiPlugin for Core {
             KeyBinding::new("cmd-shift-j", NextOnYou, None),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
             KeyBinding::new("ctrl-1", unit::AgentTab, Some("Unit")),
-            KeyBinding::new("ctrl-2", unit::BriefTab, Some("Unit")),
-            KeyBinding::new("ctrl-3", unit::ShellTab, Some("Unit")),
-            KeyBinding::new("j", unit::NextTask, Some("UnitBrief")),
-            KeyBinding::new("k", unit::PrevTask, Some("UnitBrief")),
-            KeyBinding::new("down", unit::NextTask, Some("UnitBrief")),
-            KeyBinding::new("up", unit::PrevTask, Some("UnitBrief")),
-            KeyBinding::new("space", unit::ToggleTask, Some("UnitBrief")),
-            KeyBinding::new("t", unit::AddTask, Some("UnitBrief")),
+            KeyBinding::new("ctrl-2", unit::ShellTab, Some("Unit")),
         ]
     }
 }

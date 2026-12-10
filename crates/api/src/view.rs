@@ -133,7 +133,7 @@ pub struct UnitPr {
     pub state: Option<String>,
 }
 
-/// Something a unit links to, to open in the browser pane.
+/// Something a unit links to: a file opens in the pane, a URL in the browser.
 #[derive(Debug, Clone)]
 pub struct Resource {
     pub kind: ResourceKind,
@@ -146,6 +146,8 @@ pub struct Resource {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceKind {
+    /// An HTML page the unit wrote, to show in the pane.
+    Page,
     Artifact,
     Markdown,
     Pr,

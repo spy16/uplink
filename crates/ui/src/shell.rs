@@ -2,14 +2,14 @@
 //! an overlay slot (palette, prompts). It knows plugins only through
 //! [`UiPlugin`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
-    IntoElement, KeyBinding, MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription,
-    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
-    px, relative,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
+    SharedString, Stateful, Subscription, WeakEntity, Window, actions, div, img, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -47,8 +47,13 @@ const TRAFFIC_LIGHTS_HEIGHT: f32 = 14.;
 const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 /// An icon's hit area in the rail.
 const RAIL_BUTTON: f32 = 34.;
-/// The browser pane's share of the window's width.
+/// The browser pane's share of the window's width, at first and at most.
 const BROWSER_WIDTH: f32 = 0.42;
+const BROWSER_MAX: f32 = 0.8;
+/// The narrowest the browser pane drags to.
+const BROWSER_MIN: f32 = 320.;
+/// The width of the grip on the browser pane's left edge.
+const GRIP: f32 = 8.;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
@@ -61,8 +66,15 @@ pub struct Shell {
     left: HashMap<String, Route>,
     sidebar: bool,
     overlay: Option<AnyView>,
-    browser: Entity<Browser>,
-    browsing: bool,
+    /// Each workspace's browser pane, from when it is first opened.
+    panes: HashMap<SharedString, Entity<Browser>>,
+    /// The workspaces whose pane is open.
+    browsing: HashSet<SharedString>,
+    /// The browser pane's share of the window's width.
+    browser_width: f32,
+    /// While the pane's edge is dragged: where the drag began, and the
+    /// pane's width then.
+    resizing: Option<(Pixels, Pixels)>,
     focus_handle: FocusHandle,
     _front: Subscription,
     _system: Subscription,
@@ -108,8 +120,10 @@ impl Shell {
             left: HashMap::new(),
             sidebar: true,
             overlay: None,
-            browser: cx.new(|cx| Browser::new(window, cx)),
-            browsing: false,
+            panes: HashMap::new(),
+            browsing: HashSet::new(),
+            browser_width: BROWSER_WIDTH,
+            resizing: None,
             focus_handle: cx.focus_handle(),
             _front: front,
             _system: system,
@@ -168,7 +182,31 @@ impl Shell {
         screen.focus(window, cx);
         self.screen = Some(screen);
         self.route = Some(route);
+        self.follow(window, cx);
         cx.notify();
+    }
+
+    /// Shows the brief of the unit on show in the workspace's open pane,
+    /// unless the pane shows a page of its own.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = ctx::workspace(cx);
+        if !self.browsing.contains(&workspace) {
+            return;
+        }
+        let Some(slug) = self.screen.as_ref().and_then(|s| s.unit(cx)) else {
+            return;
+        };
+        let Some(root) = ctx::host(cx)
+            .workspaces()
+            .into_iter()
+            .find(|w| *w.name == *workspace)
+            .map(|w| w.root)
+        else {
+            return;
+        };
+        let brief = root.join("units").join(slug).join("README.md");
+        self.pane(window, cx)
+            .update(cx, |b, cx| b.brief(&brief, window, cx));
     }
 
     fn open_page(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -217,6 +255,15 @@ impl Shell {
 
     /// Shows workspace `name` on the screen you last left it on; else the
     /// page on show, if it has one; else its first page.
+    /// The workspace's browser pane, made on first use.
+    fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Browser> {
+        let workspace = ctx::workspace(cx);
+        self.panes
+            .entry(workspace.clone())
+            .or_insert_with(|| cx.new(|cx| Browser::new(workspace, window, cx)))
+            .clone()
+    }
+
     fn switch_to(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(route) = self.route.clone() {
             self.left.insert(ctx::workspace(cx).to_string(), route);
@@ -429,7 +476,12 @@ impl Shell {
     /// The sidebar, the bars, the screen and the browser, where the layout
     /// puts them. A rail runs under a toolbar and over a status bar that span
     /// the window; a full sidebar runs the window's height beside them.
-    fn render_frame(&self, content: Option<AnyView>, cx: &mut Context<Self>) -> Div {
+    fn render_frame(
+        &self,
+        content: Option<AnyView>,
+        window: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
         let rail = l.sidebar != SidebarStyle::Full;
@@ -451,12 +503,36 @@ impl Shell {
             Position::Top => (status, None),
             Position::Bottom => (None, status),
         };
-        let browser = self.browsing.then(|| {
+        let workspace = ctx::workspace(cx);
+        let pane = self
+            .panes
+            .get(&workspace)
+            .filter(|_| self.browsing.contains(&workspace));
+        let browser = pane.map(|pane| {
+            let width = window * self.browser_width;
             div()
-                .w(relative(BROWSER_WIDTH))
+                .relative()
+                .w(width)
                 .flex_shrink_0()
                 .h_full()
-                .child(self.browser.clone())
+                .child(pane.clone())
+                .child(
+                    div()
+                        .id("browser-grip")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(-(l.panel_gap + GRIP) / 2.))
+                        .w(px(GRIP))
+                        .cursor_col_resize()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                this.resizing = Some((e.position.x, width));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
         });
         let column = |el: Div| el.flex().flex_col().gap(px(l.panel_gap));
         let screen = div().flex_1().min_h_0().children(content);
@@ -922,10 +998,16 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
 
 /// Shows `url` in the browser pane, opening the pane.
 pub fn browse(url: &str, window: &mut Window, cx: &mut App) {
+    if !url.starts_with("file://") {
+        cx.open_url(url);
+        return;
+    }
     if let Some(shell) = cx.global::<Nav>().0.upgrade() {
         shell.update(cx, |shell, cx| {
-            shell.browsing = true;
-            shell.browser.update(cx, |b, cx| b.open(url, window, cx));
+            shell
+                .pane(window, cx)
+                .update(cx, |b, cx| b.open(url, window, cx));
+            shell.browsing.insert(ctx::workspace(cx));
             cx.notify();
         });
     }
@@ -981,11 +1063,14 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let content = self.screen.as_ref().map(|s| s.view());
-        let shown = self.browsing && self.overlay.is_none();
-        self.browser.update(cx, |b, _| b.show(shown));
+        let workspace = ctx::workspace(cx);
+        let open = self.browsing.contains(&workspace) && self.overlay.is_none();
+        for (name, pane) in &self.panes {
+            pane.update(cx, |b, _| b.show(open && *name == workspace));
+        }
         let scrim = a.base.surface.scrim;
         let band = |angle: f32, b: &Band| {
             div().absolute().bg(linear_gradient(
@@ -1003,7 +1088,31 @@ impl Render for Shell {
             .text_color(a.base.text.primary.0)
             .font_family(a.font.clone())
             .text_size(px(a.base.text_style.body.size))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.browser.read(cx).release()))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                for pane in this.panes.values() {
+                    pane.read(cx).release();
+                }
+            }))
+            .when(self.resizing.is_some(), |el| {
+                el.cursor_col_resize()
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                        let Some((from, width)) = this.resizing else {
+                            return;
+                        };
+                        let full = window.viewport_size().width;
+                        let width = (width + from - e.position.x)
+                            .clamp(px(BROWSER_MIN), full * BROWSER_MAX);
+                        this.browser_width = width / full;
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.resizing = None;
+                            cx.notify();
+                        }),
+                    )
+            })
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
                 cx.notify();
@@ -1016,8 +1125,13 @@ impl Render for Shell {
                 cx.listener(|this, _: &Dismiss, window, cx| this.set_overlay(None, window, cx)),
             )
             .on_action(|_: &ToggleMode, _, cx| appearance::toggle_mode(cx))
-            .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
-                this.browsing = !this.browsing;
+            .on_action(cx.listener(|this, _: &ToggleBrowser, window, cx| {
+                this.pane(window, cx);
+                let workspace = ctx::workspace(cx);
+                if !this.browsing.remove(&workspace) {
+                    this.browsing.insert(workspace);
+                    this.follow(window, cx);
+                }
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Page1, window, cx| this.open_page(0, window, cx)))
@@ -1066,7 +1180,7 @@ impl Render for Shell {
                         .w(px(s.band_left.length)),
                 )
             })
-            .child(self.render_frame(content, cx))
+            .child(self.render_frame(content, window.viewport_size().width, cx))
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(
                     div()
