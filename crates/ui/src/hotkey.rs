@@ -30,20 +30,8 @@ pub fn install(chord: &str, cx: &mut App) {
         // The chord stays registered while the manager lives.
         let _manager = manager;
         while rx.recv().await.is_ok() {
-            cx.update(toggle);
+            cx.update(crate::dock::toggle);
         }
     })
     .detach();
-}
-
-fn toggle(cx: &mut App) {
-    let front = cx.windows().into_iter().any(|w| {
-        w.update(cx, |_, window, _| window.is_window_active())
-            .unwrap_or(false)
-    });
-    if front {
-        cx.hide();
-    } else {
-        cx.activate(true);
-    }
 }

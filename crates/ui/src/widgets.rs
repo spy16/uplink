@@ -241,6 +241,29 @@ pub fn mark(mark: Mark, cx: &App) -> Div {
     pill(mark.label(), status.color.0, a.tint(status), cx).flex_shrink_0()
 }
 
+/// The Uplink rings, `size` px square: `assets/icon/menubar.svg` in the
+/// theme's text and accent colours.
+pub fn logo(size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    let unit = size / 24.;
+    let ring = |x: f32, y: f32, color: Hsla| {
+        div()
+            .absolute()
+            .left(px(x * unit))
+            .top(px(y * unit))
+            .size(px(12. * unit))
+            .rounded_full()
+            .border(px(2. * unit))
+            .border_color(color)
+    };
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(ring(3.5, 8.5, a.base.text.primary.0))
+        .child(ring(8.5, 3.5, a.accent.accent))
+}
+
 /// `@who` as a chip: the accent for you, a tint each for the agent and for
 /// anyone else.
 pub fn owner(who: &str, a: &Appearance) -> Div {

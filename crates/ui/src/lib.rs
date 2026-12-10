@@ -6,6 +6,7 @@ pub mod appearance;
 mod boards;
 mod browser;
 pub mod ctx;
+mod dock;
 pub mod fmt;
 mod help;
 mod hotkey;
@@ -135,6 +136,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     if let Some(chord) = &ctx::host(cx).config().hotkey {
         hotkey::install(chord, cx);
     }
+    dock::install(cx);
     cx.set_menus([Menu::new("Uplink").items([
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),

@@ -1,12 +1,21 @@
-# Uplink
+<p align="center">
+  <img src="crates/ui/assets/icon/app.svg" width="128" alt="">
+</p>
 
-[![CI](https://github.com/spy16/uplink/actions/workflows/ci.yml/badge.svg)](https://github.com/spy16/uplink/actions/workflows/ci.yml)
-![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust)
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
-![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-8A63D2)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<h1 align="center">Uplink</h1>
 
-One person, a crew of agents, and a board of what needs you. A native macOS app in Rust on
+<p align="center"><b>One person, a crew of agents, and a board of what needs you.</b></p>
+
+<p align="center">
+  <a href="https://github.com/spy16/uplink/actions/workflows/ci.yml"><img src="https://github.com/spy16/uplink/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust" alt="Rust 1.89+">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-8A63D2" alt="Agents">
+  <img src="https://img.shields.io/badge/slopware-d97757" alt="slopware">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+</p>
+
+A native macOS app in Rust on
 [GPUI](https://www.gpui.rs), and a CLI that runs anywhere tmux does.
 
 - **Units**: one piece of work, one agent session, one Markdown file. The board shows whose turn each one is.
