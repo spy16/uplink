@@ -108,11 +108,14 @@ the frame's id.
 - **Floating toolbar title.** It has no text shadow, because GPUI cannot
   draw one. The scrim band carries it.
 - **Toolbar.** It has no search field; ⌘K opens the palette.
-- **Browser pane.** ⌘⇧B shows a web view at the window's right; drag its left
-  edge to resize it, until the app quits. In ⌘K, `@`
-  lists the unit's artifacts, Markdown files and PRs, and ↵ opens one there.
-  The view draws above GPUI: it hides while an overlay is open, and it covers
-  any toast below it.
+- **Browser pane.** ⌘⇧B shows a web view at the window's right, one per
+  workspace, showing only that workspace's files; web links open in the
+  browser. Drag its left edge to resize it. In ⌘K, `@` lists the unit's pages
+  (its `.html` files), artifacts, Markdown files and PRs; ↵ opens a file in
+  the pane, a URL in the browser. A page reloads when its file changes and
+  calls uplink through `window.uplink` (the `uplink-page` skill). The view
+  draws above GPUI: it hides while an overlay is open, and it covers any toast
+  below it.
 - **Pre-reviewing.** Every queued PR is listed; the list has no "N more
   queued" footer.
 - **Data the app does not have.** Design-doc chips, avatar images,

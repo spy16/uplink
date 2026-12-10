@@ -96,8 +96,8 @@ impl<'a> Units<'a> {
         })
     }
 
-    /// What the unit links to: the artifacts its agent published, its
-    /// Markdown files and the ones its README links, and its PRs.
+    /// What the unit links to: its pages, the artifacts its agent published,
+    /// its Markdown files and the ones its README links, and its PRs.
     pub fn resources(&self, slug: &str) -> Result<Vec<Resource>> {
         let u = self.ws.unit(slug)?;
         let agent = self.ws.agent();
@@ -106,15 +106,27 @@ impl<'a> Units<'a> {
             .and_then(|id| agent.transcript(self.ws.space(), &u.path, id))
             .map(|t| agent.artifacts(&t))
             .unwrap_or_default();
-        let mut out: Vec<Resource> = artifacts
+        let mut pages = Vec::new();
+        walk(&u.path, MARKDOWN_DEPTH, "html", &mut pages);
+        let mut out: Vec<Resource> = pages
             .into_iter()
-            .map(|(title, url)| Resource {
-                kind: ResourceKind::Artifact,
-                title,
-                url,
+            .map(|path| Resource {
+                kind: ResourceKind::Page,
+                title: path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+                url: format!("file://{}", path.display()),
                 aside: None,
             })
             .collect();
+        out.extend(artifacts.into_iter().map(|(title, url)| Resource {
+            kind: ResourceKind::Artifact,
+            title,
+            url,
+            aside: None,
+        }));
         let root = std::fs::canonicalize(self.ws.root())?;
         out.extend(markdown(&u.path).into_iter().map(|path| {
             Resource {
@@ -387,7 +399,7 @@ impl<'a> Units<'a> {
 fn markdown(dir: &Path) -> Vec<PathBuf> {
     let readme = dir.join("README.md");
     let mut out = vec![readme.clone()];
-    walk(dir, MARKDOWN_DEPTH, &mut out);
+    walk(dir, MARKDOWN_DEPTH, "md", &mut out);
     let links = std::fs::read_to_string(&readme).unwrap_or_default();
     for target in links
         .split("](")
@@ -408,9 +420,9 @@ fn markdown(dir: &Path) -> Vec<PathBuf> {
     seen
 }
 
-/// Every `.md` file under `dir`, hidden folders left out, `depth` levels
+/// Every `.<ext>` file under `dir`, hidden folders left out, `depth` levels
 /// down.
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, depth: usize, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -424,8 +436,8 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() && depth > 0 {
-            walk(&path, depth - 1, out);
-        } else if path.extension().is_some_and(|e| e == "md") {
+            walk(&path, depth - 1, ext, out);
+        } else if path.extension().is_some_and(|e| e == ext) {
             out.push(path);
         }
     }

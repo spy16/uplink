@@ -1,21 +1,26 @@
 //! The browser pane: a native web view docked at the window's right, beside
-//! the screen. It draws above everything GPUI draws, so the shell hides it
-//! while an overlay is up, and it holds the keyboard until it is given back
-//! with [`Browser::release`].
+//! the screen, showing one workspace's files. Web links open in the browser.
+//! Pages call uplink through `window.uplink` ([`BRIDGE`]). It draws above
+//! everything GPUI draws, so the shell hides it while an overlay is up, and
+//! it holds the keyboard until it is given back with [`Browser::release`].
 
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use anyhow::Context as _;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Focusable, Hsla, Pixels, SharedString, Stateful, Task,
-    Window, canvas, div, prelude::*, px,
+    App, Bounds, Context, Div, Hsla, Pixels, SharedString, Stateful, Task, Window, canvas, div,
+    prelude::*, px,
 };
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use serde_json::{Value, json};
+use uplink_api::Host;
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::http::{Request, Response, StatusCode, header::CONTENT_TYPE};
+use wry::http::{Response, StatusCode, header::CONTENT_TYPE};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
 use crate::appearance::{self, Surface};
@@ -37,25 +42,44 @@ const PATH: &AsciiSet = &CONTROLS
     .add(b'{')
     .add(b'}');
 const BAR_HEIGHT: f32 = 38.;
-/// Safari's: Google's sign-in refuses a web view's own.
-const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 \
-                          (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
+/// How often the page's file is checked for a change.
+const WATCH: Duration = Duration::from_secs(1);
+/// Where a page's calls into uplink go: see [`bridge`].
+const API: &str = "/api/";
+/// `window.uplink` in every page: the bridge, for the unit the page is in.
+const BRIDGE: &str = r#"window.uplink = (() => {
+  const slug = (decodeURI(location.pathname).match(/\/units\/([^/]+)\//) || [])[1];
+  const call = async (path, body) => {
+    const r = await fetch("/api/units/" + slug + path,
+      body === undefined ? {} : { method: "POST", body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(await r.text());
+    return r.json();
+  };
+  return {
+    slug,
+    unit: () => call(""),
+    tick: (index, done = true) => call("/tasks/" + index, { done }),
+    send: (text) => call("/send", { text }),
+  };
+})();"#;
 
 pub struct Browser {
+    /// The workspace whose files it shows.
+    workspace: SharedString,
     view: Option<WebView>,
     url: SharedString,
-    /// The address field: the page's URL, or one typed to go to.
-    address: Entity<InputState>,
     shown: bool,
     /// Where the view was last put, in window coordinates.
     placed: Cell<Bounds<Pixels>>,
+    /// The page's file and when it last changed, to reload it on a change.
+    file: Option<(PathBuf, Option<SystemTime>)>,
     tx: async_channel::Sender<Nav>,
     _nav: Task<()>,
-    _address: gpui::Subscription,
+    _watch: Task<()>,
 }
 
 impl Browser {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(workspace: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (tx, rx) = async_channel::unbounded();
         let nav = cx.spawn_in(window, async move |this, cx| {
             while let Ok(nav) = rx.recv().await {
@@ -67,37 +91,28 @@ impl Browser {
                 }
             }
         });
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("Address"));
-        let typed = cx.subscribe_in(
-            &address,
-            window,
-            |this: &mut Self, input, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    let url = input.read(cx).value().trim().to_string();
-                    if !url.is_empty() {
-                        let url = if url.contains("://") {
-                            url
-                        } else {
-                            format!("https://{url}")
-                        };
-                        this.open(&url, window, cx);
-                    }
+        let watch = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WATCH).await;
+                if this.update(cx, |this, _| this.watch()).is_err() {
+                    break;
                 }
-            },
-        );
+            }
+        });
         Self {
+            workspace,
             view: None,
             url: SharedString::default(),
-            address,
             shown: true,
             placed: Cell::default(),
+            file: None,
             tx,
             _nav: nav,
-            _address: typed,
+            _watch: watch,
         }
     }
 
-    /// Loads `url`; a `file://` one is served from the workspace.
+    /// Loads a `file://` URL from the workspace.
     pub fn open(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         let url = served(url);
         match &self.view {
@@ -110,7 +125,6 @@ impl Browser {
                 Err(e) => crate::report(Err(e.into()), window, cx),
             },
         }
-        self.set_url(url, window, cx);
     }
 
     /// Hides the view or brings it back; it keeps its page and history.
@@ -134,40 +148,67 @@ impl Browser {
         }
     }
 
-    fn build(&self, url: &str, window: &Window, cx: &App) -> wry::Result<WebView> {
-        let roots: Vec<PathBuf> = ctx::host(cx)
+    fn build(&self, url: &str, window: &Window, cx: &mut Context<Self>) -> wry::Result<WebView> {
+        let host = ctx::host(cx);
+        let root = host
             .workspaces()
-            .iter()
-            .filter_map(|w| std::fs::canonicalize(&w.root).ok())
-            .collect();
+            .into_iter()
+            .find(|w| *w.name == *self.workspace)
+            .and_then(|w| std::fs::canonicalize(&w.root).ok());
+        let workspace = self.workspace.to_string();
         let style = style(cx);
-        let (loaded, opened) = (self.tx.clone(), self.tx.clone());
+        let (opened, outside) = (self.tx.clone(), self.tx.clone());
+        let loaded = self.tx.clone();
         WebViewBuilder::new()
             .with_url(url)
-            .with_user_agent(USER_AGENT)
             .with_focused(false)
             .with_back_forward_navigation_gestures(true)
-            .with_custom_protocol(SCHEME.into(), move |_, req| serve(&roots, &style, &req))
+            .with_initialization_script(BRIDGE)
+            .with_asynchronous_custom_protocol(SCHEME.into(), move |_, req, responder| {
+                let path = percent_decode_str(req.uri().path())
+                    .decode_utf8_lossy()
+                    .into_owned();
+                match path.strip_prefix(API) {
+                    Some(call) => {
+                        let (host, workspace, call) =
+                            (host.clone(), workspace.clone(), call.to_string());
+                        std::thread::spawn(move || {
+                            responder.respond(bridge(&host, &workspace, &call, req.body()))
+                        });
+                    }
+                    None => responder.respond(serve(root.as_deref(), &style, &path)),
+                }
+            })
+            .with_navigation_handler(move |url| {
+                let local = !web(&url);
+                if !local {
+                    let _ = outside.try_send(Nav::Open(url));
+                }
+                local
+            })
             .with_on_page_load_handler(move |event, url| {
                 if matches!(event, PageLoadEvent::Finished) {
                     let _ = loaded.try_send(Nav::Loaded(url));
                 }
             })
-            // A sized window is a sign-in popup that reports back to its
-            // opener; a link's new tab opens here instead.
-            .with_new_window_req_handler(move |url, features| {
-                if features.size.is_some() {
-                    return NewWindowResponse::Allow;
-                }
+            .with_new_window_req_handler(move |url, _| {
                 let _ = opened.try_send(Nav::Open(url));
                 NewWindowResponse::Deny
             })
             .build_as_child(window)
     }
 
-    fn apply(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply(&mut self, nav: Nav, _: &mut Window, cx: &mut Context<Self>) {
         match nav {
-            Nav::Loaded(url) => self.set_url(url, window, cx),
+            Nav::Loaded(url) => {
+                self.file = file(&url).map(|path| {
+                    let changed = modified(&path);
+                    (path, changed)
+                });
+                self.url = url.into();
+                cx.notify();
+            }
+            Nav::Open(url) if web(&url) => cx.open_url(&url),
             Nav::Open(url) => {
                 if let Some(view) = &self.view {
                     let _ = view.load_url(&url);
@@ -176,15 +217,16 @@ impl Browser {
         }
     }
 
-    /// Shows `url` in the address field, unless you are typing there.
-    fn set_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let typing = self.address.read(cx).focus_handle(cx).is_focused(window);
-        if !typing {
-            self.address
-                .update(cx, |a, cx| a.set_value(url.clone(), window, cx));
+    /// Reloads the page when its file changed.
+    fn watch(&mut self) {
+        let (Some((path, seen)), Some(view)) = (&mut self.file, &self.view) else {
+            return;
+        };
+        let now = modified(path);
+        if now != *seen {
+            *seen = now;
+            let _ = view.reload();
         }
-        self.url = url.into();
-        cx.notify();
     }
 
     fn place(&self, bounds: Bounds<Pixels>) {
@@ -230,8 +272,15 @@ impl Browser {
                     .flex_1()
                     .min_w_0()
                     .px(px(6.))
+                    .truncate()
                     .text_color(a.base.text.secondary.0)
-                    .child(Input::new(&self.address).appearance(false)),
+                    .child(
+                        self.file
+                            .as_ref()
+                            .and_then(|(p, _)| p.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
             )
             .child(
                 tool("browser-outside", IconName::ExternalLink, cx).on_click(cx.listener(
@@ -288,7 +337,7 @@ impl Render for Browser {
 /// What the view tells the pane, from its own callbacks.
 enum Nav {
     Loaded(String),
-    /// A link asked for a new window; it opens here instead.
+    /// A link to open: a workspace file here, a web page in the browser.
     Open(String),
 }
 
@@ -320,6 +369,23 @@ fn served(url: &str) -> String {
     }
 }
 
+/// Whether `url` is a web page, for the browser.
+fn web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// The workspace file `url` shows, when it shows one.
+fn file(url: &str) -> Option<PathBuf> {
+    let path = url.strip_prefix(LOCAL)?;
+    Some(PathBuf::from(
+        &*percent_decode_str(path).decode_utf8_lossy(),
+    ))
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 /// `url` as the default browser opens it.
 fn outside(url: &str) -> String {
     match url.strip_prefix(LOCAL) {
@@ -328,12 +394,11 @@ fn outside(url: &str) -> String {
     }
 }
 
-/// A file under one of `roots`: Markdown as a page, anything else as it is.
-fn serve(roots: &[PathBuf], style: &str, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let path = PathBuf::from(&*percent_decode_str(req.uri().path()).decode_utf8_lossy());
-    let file = std::fs::canonicalize(&path)
+/// A file under `root`: Markdown as a page, anything else as it is.
+fn serve(root: Option<&Path>, style: &str, path: &str) -> Response<Cow<'static, [u8]>> {
+    let file = std::fs::canonicalize(path)
         .ok()
-        .filter(|p| roots.iter().any(|r| p.starts_with(r)))
+        .filter(|p| root.is_some_and(|r| p.starts_with(r)))
         .and_then(|p| Some((std::fs::read(&p).ok()?, p)));
     let Some((bytes, path)) = file else {
         return respond(StatusCode::NOT_FOUND, "text/plain", b"Not found".to_vec());
@@ -349,6 +414,65 @@ fn serve(roots: &[PathBuf], style: &str, req: &Request<Vec<u8>>) -> Response<Cow
             page(&path, &String::from_utf8_lossy(&bytes), style).into_bytes(),
         ),
         ext => respond(StatusCode::OK, mime(ext), bytes),
+    }
+}
+
+/// A page's call into uplink, `call` after [`API`]: `units/<slug>` reads the
+/// unit; `units/<slug>/tasks/<index>` with `{"done": bool}` ticks a task;
+/// `units/<slug>/send` with `{"text": "…"}` types at its agent's prompt.
+fn bridge(host: &Host, workspace: &str, call: &str, body: &[u8]) -> Response<Cow<'static, [u8]>> {
+    let reply = || -> anyhow::Result<Value> {
+        let units = host.units(workspace)?;
+        let body: Value = match body {
+            [] => Value::Null,
+            b => serde_json::from_slice(b)?,
+        };
+        match call.split('/').collect::<Vec<_>>()[..] {
+            ["units", slug] => {
+                let u = units.unit(slug)?;
+                Ok(json!({
+                    "slug": u.slug,
+                    "title": u.title,
+                    "live": u.live,
+                    "next": u.next,
+                    "tasks": u.tasks.iter().map(|t| json!({
+                        "index": t.index,
+                        "who": t.who,
+                        "what": t.what,
+                        "done": t.done,
+                    })).collect::<Vec<_>>(),
+                    "prs": u.prs.iter().map(|p| json!({
+                        "label": p.label,
+                        "url": p.url,
+                        "title": p.title,
+                        "state": p.state,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ["units", slug, "tasks", index] => {
+                let done = body["done"].as_bool().unwrap_or(true);
+                units.set_done(slug, index.parse()?, done)?;
+                Ok(Value::Null)
+            }
+            ["units", slug, "send"] => {
+                let text = body["text"].as_str().context("send needs text")?;
+                units.send(slug, text)?;
+                Ok(Value::Null)
+            }
+            _ => anyhow::bail!("no call {call}"),
+        }
+    };
+    match reply() {
+        Ok(v) => respond(
+            StatusCode::OK,
+            "application/json",
+            v.to_string().into_bytes(),
+        ),
+        Err(e) => respond(
+            StatusCode::BAD_REQUEST,
+            "text/plain",
+            e.to_string().into_bytes(),
+        ),
     }
 }
 
