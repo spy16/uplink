@@ -403,7 +403,13 @@ impl Shell {
             el.border_r_1().border_color(a.frame.panel.hairline.0)
         })
         .when(l.sidebar_side == Side::Left, |el| {
-            el.child(drag_area(div().h(px(TRAFFIC_LIGHTS_ROW)).flex_shrink_0()))
+            el.child(drag_area(
+                div()
+                    .h(px(TRAFFIC_LIGHTS_ROW))
+                    .flex_shrink_0()
+                    .pl(px(margin + TRAFFIC_LIGHTS_WIDTH - 14.))
+                    .child(brand(cx)),
+            ))
         })
         .child(
             div().px(px(margin)).pb(px(10.)).child(
@@ -468,25 +474,9 @@ impl Shell {
             .child(rows(pinned))
         })
         .child(div().flex_1())
-        .child(
-            div()
-                .pl(px(left.min(right) + inner))
-                .pr(px(margin))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(widgets::logo(18., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(a.base.text.secondary.0)
-                        .child("Uplink"),
-                )
-                .when(!a.themed(), |el| el.child(mode_button("mode", &a))),
-        )
+        .when(!a.themed(), |el| {
+            el.child(div().px(px(margin)).flex().child(mode_button("mode", &a)))
+        })
     }
 
     /// The sidebar, the bars, the screen and the browser, where the layout
@@ -651,7 +641,9 @@ impl Shell {
                 .flex()
                 .items_center()
                 .px(px(l.panel_padding_x))
-                .when(lights, |el| el.pl(px(TRAFFIC_LIGHTS_WIDTH)))
+                .when(lights, |el| {
+                    el.pl(px(TRAFFIC_LIGHTS_WIDTH)).child(brand(cx))
+                })
                 .overflow_hidden()
                 .children(slots)
                 .when(docked, |el| {
@@ -971,7 +963,6 @@ impl Shell {
         })
         .py(px(8.))
         .child(div().flex_1())
-        .child(div().py(px(6.)).child(widgets::logo(20., cx)))
         .children(mode)
     }
 }
@@ -981,6 +972,25 @@ impl Shell {
 enum Which {
     Toolbar,
     Status,
+}
+
+/// The rings and the name, beside the traffic lights.
+fn brand(cx: &App) -> Div {
+    let a = appearance::get(cx);
+    div()
+        .h(px(TRAFFIC_LIGHTS_HEIGHT + 4.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(7.))
+        .child(widgets::logo(16., cx))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(a.base.text.secondary.0)
+                .child("Uplink"),
+        )
 }
 
 /// Light or dark, flipped until restart.
