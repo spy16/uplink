@@ -182,7 +182,31 @@ impl Shell {
         screen.focus(window, cx);
         self.screen = Some(screen);
         self.route = Some(route);
+        self.follow(window, cx);
         cx.notify();
+    }
+
+    /// Shows the brief of the unit on show in the workspace's open pane,
+    /// unless the pane shows a page of its own.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = ctx::workspace(cx);
+        if !self.browsing.contains(&workspace) {
+            return;
+        }
+        let Some(slug) = self.screen.as_ref().and_then(|s| s.unit(cx)) else {
+            return;
+        };
+        let Some(root) = ctx::host(cx)
+            .workspaces()
+            .into_iter()
+            .find(|w| *w.name == *workspace)
+            .map(|w| w.root)
+        else {
+            return;
+        };
+        let brief = root.join("units").join(slug).join("README.md");
+        self.pane(window, cx)
+            .update(cx, |b, cx| b.brief(&brief, window, cx));
     }
 
     fn open_page(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1106,6 +1130,7 @@ impl Render for Shell {
                 let workspace = ctx::workspace(cx);
                 if !this.browsing.remove(&workspace) {
                     this.browsing.insert(workspace);
+                    this.follow(window, cx);
                 }
                 cx.notify();
             }))

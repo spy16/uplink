@@ -239,8 +239,8 @@ Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pan
 
 - Status strip: "Your turn" pill (warn tint, glowing dot) · pips (16×5) + "1 of 3" · "Next" + `@you` tag + next task (500) · spacer ·
   agent state ("agent offline", grey dot / working blue when live).
-- **Tab bar** (`F.layout.tab_bar_height`, bottom hairline): **Agent ⌃1 · Brief ⌃2 · Shell ⌃3**.
-  Each tab: 14px icon, label, extra (Agent = 6px state dot; Brief = "1/3" mono), small keycap.
+- **Tab bar** (`F.layout.tab_bar_height`, bottom hairline): **Agent ⌃1 · Shell ⌃2**. The brief, the
+  unit's README in full, shows in the side pane. Each tab: 14px icon, label, extra (Agent = 6px state dot), small keycap.
   - `tab_style = "pill"`: 30-high rounded tabs (`F.radius.button`); active = white .08 fill + 2px accent underline + accent icon.
   - `"segment"`: full-height cells divided by hairlines; active = terminal-coloured fill + 2px accent line on top.
   - Right side meta (mono 12, tertiary): Agent → "agent stopped · 120×38"; Shell → folder icon (accent) + cwd + grid size.
@@ -248,13 +248,7 @@ Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pan
   centred message + accent **Resume agent ⌘↵** button (38 high, accent glow + 4px accent.soft ring).
 - **Shell**: a terminal grid that **starts with cwd = the unit's folder**. Prompt `ws-cli/<unit> ❯` (dir in accent, ❯ ok green),
   block caret in accent. The cwd is also shown in the tab bar meta.
-- **Brief**: surface `reading`; column max 680, top 36: title `display` 28, "1 of 3 done · next is yours" mono, "TASKS" label,
-  task rows (checkbox 17, `@owner` tag, text 15/1.5; done = struck, tertiary). The next task for you = `accent.soft` + `accent.line`.
-  "T Add task" hint under the list.
-- Tab shortcuts are **Control+1/2/3** (no ⌘[ ] combos on this page). Hints change with the tab:
-  - Agent: `⌨ Typing goes to the agent · ⌘↵ Start · ⌃1 ⌃2 ⌃3 Agent · Brief · Shell · ⌘K Commands`
-  - Shell: `⌨ Typing goes to the shell · ⌃1 ⌃2 ⌃3 … · ⌘K Commands`
-  - Brief: `J K Move · Space Done · T Add task · ⌃1 ⌃2 ⌃3 … · ⌘K Commands`
+- Tab shortcuts are **Control+1/2** (no ⌘[ ] combos on this page).
 
 ## 9. Prompt (small modal over any screen)
 

@@ -128,10 +128,14 @@ impl<'a> Units<'a> {
             aside: None,
         }));
         let root = std::fs::canonicalize(self.ws.root())?;
+        let readme = std::fs::canonicalize(u.path.join("README.md")).ok();
         out.extend(markdown(&u.path).into_iter().map(|path| {
             Resource {
                 kind: ResourceKind::Markdown,
-                title: heading(&path),
+                title: match Some(&path) == readme.as_ref() {
+                    true => "Brief".into(),
+                    false => heading(&path),
+                },
                 url: format!("file://{}", path.display()),
                 aside: path
                     .parent()

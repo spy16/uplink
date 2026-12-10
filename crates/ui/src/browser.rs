@@ -127,6 +127,19 @@ impl Browser {
         }
     }
 
+    /// Shows `brief`, a unit's README, unless the pane shows a page other
+    /// than a brief.
+    pub fn brief(&mut self, brief: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(brief) = std::fs::canonicalize(brief) else {
+            return;
+        };
+        let showing = self.file.as_ref().map(|(p, _)| p.as_path());
+        let other = showing.is_some_and(|p| p != brief && !is_brief(p));
+        if !other && showing != Some(brief.as_path()) {
+            self.open(&format!("file://{}", brief.display()), window, cx);
+        }
+    }
+
     /// Hides the view or brings it back; it keeps its page and history.
     pub fn show(&mut self, shown: bool) {
         if shown != self.shown {
@@ -380,6 +393,16 @@ fn file(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(
         &*percent_decode_str(path).decode_utf8_lossy(),
     ))
+}
+
+/// Whether `path` is a unit's README: `units/<slug>/README.md`.
+fn is_brief(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == "README.md")
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "units")
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
