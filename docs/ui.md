@@ -14,6 +14,7 @@ when the app starts.
 
 ```toml
 hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front; off when unset
+                          # the menu bar icon does the same; hidden, Uplink leaves the Dock and ⌘Tab
 
 [appearance]
 # theme = "nord"          # below; its keys under any set here
