@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
-    IntoElement, KeyBinding, MouseButton, ObjectFit, Pixels, SharedString, Stateful, Subscription,
-    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
-    px, relative,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
+    SharedString, Stateful, Subscription, WeakEntity, Window, actions, div, img, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -47,8 +47,13 @@ const TRAFFIC_LIGHTS_HEIGHT: f32 = 14.;
 const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 /// An icon's hit area in the rail.
 const RAIL_BUTTON: f32 = 34.;
-/// The browser pane's share of the window's width.
+/// The browser pane's share of the window's width, at first and at most.
 const BROWSER_WIDTH: f32 = 0.42;
+const BROWSER_MAX: f32 = 0.8;
+/// The narrowest the browser pane drags to.
+const BROWSER_MIN: f32 = 320.;
+/// The width of the grip on the browser pane's left edge.
+const GRIP: f32 = 8.;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
@@ -63,6 +68,11 @@ pub struct Shell {
     overlay: Option<AnyView>,
     browser: Entity<Browser>,
     browsing: bool,
+    /// The browser pane's share of the window's width.
+    browser_width: f32,
+    /// While the pane's edge is dragged: where the drag began, and the
+    /// pane's width then.
+    resizing: Option<(Pixels, Pixels)>,
     focus_handle: FocusHandle,
     _front: Subscription,
     _system: Subscription,
@@ -110,6 +120,8 @@ impl Shell {
             overlay: None,
             browser: cx.new(|cx| Browser::new(window, cx)),
             browsing: false,
+            browser_width: BROWSER_WIDTH,
+            resizing: None,
             focus_handle: cx.focus_handle(),
             _front: front,
             _system: system,
@@ -429,7 +441,12 @@ impl Shell {
     /// The sidebar, the bars, the screen and the browser, where the layout
     /// puts them. A rail runs under a toolbar and over a status bar that span
     /// the window; a full sidebar runs the window's height beside them.
-    fn render_frame(&self, content: Option<AnyView>, cx: &mut Context<Self>) -> Div {
+    fn render_frame(
+        &self,
+        content: Option<AnyView>,
+        window: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
         let rail = l.sidebar != SidebarStyle::Full;
@@ -452,11 +469,30 @@ impl Shell {
             Position::Bottom => (None, status),
         };
         let browser = self.browsing.then(|| {
+            let width = window * self.browser_width;
             div()
-                .w(relative(BROWSER_WIDTH))
+                .relative()
+                .w(width)
                 .flex_shrink_0()
                 .h_full()
                 .child(self.browser.clone())
+                .child(
+                    div()
+                        .id("browser-grip")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(-(l.panel_gap + GRIP) / 2.))
+                        .w(px(GRIP))
+                        .cursor_col_resize()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                this.resizing = Some((e.position.x, width));
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
         });
         let column = |el: Div| el.flex().flex_col().gap(px(l.panel_gap));
         let screen = div().flex_1().min_h_0().children(content);
@@ -981,7 +1017,7 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let content = self.screen.as_ref().map(|s| s.view());
         let shown = self.browsing && self.overlay.is_none();
@@ -1004,6 +1040,26 @@ impl Render for Shell {
             .font_family(a.font.clone())
             .text_size(px(a.base.text_style.body.size))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.browser.read(cx).release()))
+            .when(self.resizing.is_some(), |el| {
+                el.cursor_col_resize()
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                        let Some((from, width)) = this.resizing else {
+                            return;
+                        };
+                        let full = window.viewport_size().width;
+                        let width = (width + from - e.position.x)
+                            .clamp(px(BROWSER_MIN), full * BROWSER_MAX);
+                        this.browser_width = width / full;
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.resizing = None;
+                            cx.notify();
+                        }),
+                    )
+            })
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
                 cx.notify();
@@ -1066,7 +1122,7 @@ impl Render for Shell {
                         .w(px(s.band_left.length)),
                 )
             })
-            .child(self.render_frame(content, cx))
+            .child(self.render_frame(content, window.viewport_size().width, cx))
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(
                     div()

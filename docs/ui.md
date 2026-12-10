@@ -108,7 +108,8 @@ the frame's id.
 - **Floating toolbar title.** It has no text shadow, because GPUI cannot
   draw one. The scrim band carries it.
 - **Toolbar.** It has no search field; ⌘K opens the palette.
-- **Browser pane.** ⌘⇧B shows a web view at the window's right. In ⌘K, `@`
+- **Browser pane.** ⌘⇧B shows a web view at the window's right; drag its left
+  edge to resize it, until the app quits. In ⌘K, `@`
   lists the unit's artifacts, Markdown files and PRs, and ↵ opens one there.
   The view draws above GPUI: it hides while an overlay is open, and it covers
   any toast below it.
