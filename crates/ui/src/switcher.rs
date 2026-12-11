@@ -2,8 +2,8 @@
 //! letting go of ⌃ opens the one picked.
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, KeyBinding, ModifiersChangedEvent, Window, actions, div,
-    prelude::*, px,
+    App, Context, FocusHandle, Focusable, KeyBinding, ModifiersChangedEvent, ScrollHandle, Window,
+    actions, div, prelude::*, px,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -17,14 +17,19 @@ use crate::{boards, dismiss, overlay, units, widgets};
 
 actions!(switcher, [Open, Next, Prev, Pick]);
 
-const WIDTH: f32 = 520.;
-const ITEM_HEIGHT: f32 = 46.;
+const WIDTH: f32 = 560.;
+/// Fixed, so it stays put as you Tab through it.
+const HEIGHT: f32 = 360.;
+/// Kept clear above and below it in a short window.
+const MARGIN: f32 = 48.;
+const ITEM_HEIGHT: f32 = 44.;
 
 // ===== public API =====
 
 pub struct Switcher {
     rows: Vec<Row>,
     selected: usize,
+    scroll: ScrollHandle,
     focus: FocusHandle,
 }
 
@@ -48,12 +53,13 @@ pub fn open(window: &mut Window, cx: &mut App) {
         .iter()
         .filter(|s| s.lane == Lane::YourTurn)
         .flat_map(|s| s.rows.iter())
-        .filter(|r| Some(&r.id) != here.as_ref())
+        .filter(|r| r.kind == Kind::Unit && Some(&r.id) != here.as_ref())
         .cloned()
         .collect();
     let view = cx.new(|cx| Switcher {
         rows,
         selected: 0,
+        scroll: ScrollHandle::new(),
         focus: cx.focus_handle(),
     });
     let focus = view.read(cx).focus.clone();
@@ -66,6 +72,7 @@ impl Switcher {
         let n = self.rows.len() as isize;
         if n > 0 {
             self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
+            self.scroll.scroll_to_item(self.selected);
             cx.notify();
         }
     }
@@ -92,8 +99,9 @@ impl Focusable for Switcher {
 }
 
 impl Render for Switcher {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
+        let height = (window.viewport_size().height - px(2. * MARGIN)).min(px(HEIGHT));
         let types = &a.base.text_style;
         let rows = self.rows.iter().enumerate().map(|(i, r)| {
             let selected = i == self.selected;
@@ -105,6 +113,7 @@ impl Render for Switcher {
             };
             div()
                 .id(i)
+                .flex_shrink_0()
                 .h(px(ITEM_HEIGHT))
                 .px(px(10.))
                 .flex()
@@ -133,7 +142,7 @@ impl Render for Switcher {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().text_size(px(14.)).child(r.title.clone()))
+                        .child(div().truncate().text_size(px(13.5)).child(r.title.clone()))
                         .child(
                             a.text(div(), &types.meta)
                                 .truncate()
@@ -162,10 +171,11 @@ impl Render for Switcher {
                 widgets::panel(Surface::Overlay, cx)
                     .rounded(px(a.frame.radius.button.max(6.)))
                     .w(px(WIDTH))
+                    .h(height)
                     .p(px(6.))
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .overflow_hidden()
                     .child(
                         a.text(div(), &types.label)
                             .px(px(10.))
@@ -173,7 +183,17 @@ impl Render for Switcher {
                             .text_color(a.base.text.tertiary.0)
                             .child(types.label.case("On you")),
                     )
-                    .children(rows)
+                    .child(
+                        div()
+                            .id("switcher-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    )
                     .when(self.rows.is_empty(), |el| {
                         el.child(
                             div()
