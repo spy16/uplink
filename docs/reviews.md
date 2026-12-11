@@ -111,7 +111,7 @@ was asked.
 
 | Key | Does |
 | --- | --- |
-| 1 2 3 · ⌃1 ⌃2 ⌃3 | the Summary, Comments and Session tabs; the ⌃ keys work inside the terminal |
+| ⌃1 ⌃2 ⌃3 | the Summary, Comments and Session tabs, also inside the terminal |
 | T | the Session tab: the review's terminal, started if it is down |
 | [ ] | focus the previous or next PR, and scroll to it |
 | J K · Space | move through comments, across PRs · keep or drop one |
