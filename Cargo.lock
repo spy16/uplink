@@ -7765,6 +7765,7 @@ dependencies = [
  "uplink-reviews",
  "uplink-schedules",
  "uplink-slack",
+ "uplink-sync",
  "uplink-ui",
 ]
 
@@ -7856,6 +7857,15 @@ dependencies = [
  "slack-morphism",
  "tokio",
  "uplink-api",
+]
+
+[[package]]
+name = "uplink-sync"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "uplink-api",
+ "uplink-ui",
 ]
 
 [[package]]
