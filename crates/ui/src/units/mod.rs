@@ -112,7 +112,7 @@ impl UiPlugin for Core {
             KeyBinding::new("left", LeftSide, Some("Board && !Input")),
             KeyBinding::new("l", RightSide, Some("Board && !Input")),
             KeyBinding::new("right", RightSide, Some("Board && !Input")),
-            KeyBinding::new("cmd-n", NewUnit, None),
+            KeyBinding::new("cmd-n", NewUnit, Some("Shell")),
             KeyBinding::new("cmd-shift-j", NextOnYou, None),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
             KeyBinding::new("ctrl-1", unit::AgentTab, Some("Unit")),
@@ -138,11 +138,8 @@ fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Comma
                 Kind::Ready => AnyIcon::CircleCheck,
                 Kind::Failed => AnyIcon::TriangleAlert,
             };
-            let command = Command::new(group, row.title, move |window, cx| match &target {
-                Target::Unit(slug) => navigate(unit_route(slug), window, cx),
-                Target::Plugin { plugin, key } => {
-                    navigate(Route::new(plugin, key.clone()), window, cx)
-                }
+            let command = Command::new(group, row.title, move |window, cx| {
+                open_target(&target, window, cx)
             })
             .icon(icon);
             if row.lane == Lane::Deferred {
@@ -162,10 +159,16 @@ fn next_on_you(window: &mut Window, cx: &mut App) {
         .find(|s| s.lane == Lane::YourTurn)
         .and_then(|s| s.rows.first())
         .map(|r| r.target.clone());
-    match next {
-        Some(Target::Unit(slug)) => navigate(unit_route(&slug), window, cx),
-        Some(Target::Plugin { plugin, key }) => navigate(Route::new(plugin, key), window, cx),
-        None => {}
+    if let Some(target) = next {
+        open_target(&target, window, cx);
+    }
+}
+
+/// Shows a board row's item.
+pub fn open_target(target: &Target, window: &mut Window, cx: &mut App) {
+    match target {
+        Target::Unit(slug) => navigate(unit_route(slug), window, cx),
+        Target::Plugin { plugin, key } => navigate(Route::new(plugin, key.clone()), window, cx),
     }
 }
 

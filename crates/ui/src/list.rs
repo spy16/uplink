@@ -17,7 +17,10 @@ use gpui_kit::component::Icon;
 use crate::appearance::{self, Surface};
 use crate::widgets;
 
-actions!(list, [SelectNext, SelectPrev, SelectFirst, SelectLast]);
+actions!(
+    list,
+    [SelectNext, SelectPrev, SelectFirst, SelectLast, ToList]
+);
 
 pub trait Row: 'static {
     type Id: Clone + PartialEq + 'static;
@@ -161,7 +164,7 @@ impl<R: Row> List<R> {
     }
 
     /// Move `delta` rows; from nothing, start at an end.
-    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+    pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let ids = self.ids();
         if ids.is_empty() {
             return;
@@ -350,9 +353,12 @@ impl<R: Row> Focusable for List<R> {
 }
 
 /// j/k and arrows move, g/G jump; bare letters stay out of text fields.
+/// In a list's search box, keyed `Search`, the arrows and ⌃N ⌃P move the
+/// list and Escape goes back to it; the screen forwards both.
 pub fn bindings() -> Vec<gpui::KeyBinding> {
     use gpui::KeyBinding;
     let keys = Some("List && !Input");
+    let search = Some("Search > Input");
     vec![
         KeyBinding::new("j", SelectNext, keys),
         KeyBinding::new("k", SelectPrev, keys),
@@ -360,6 +366,11 @@ pub fn bindings() -> Vec<gpui::KeyBinding> {
         KeyBinding::new("up", SelectPrev, keys),
         KeyBinding::new("g", SelectFirst, keys),
         KeyBinding::new("shift-g", SelectLast, keys),
+        KeyBinding::new("down", SelectNext, search),
+        KeyBinding::new("up", SelectPrev, search),
+        KeyBinding::new("ctrl-n", SelectNext, search),
+        KeyBinding::new("ctrl-p", SelectPrev, search),
+        KeyBinding::new("escape", ToList, search),
     ]
 }
 

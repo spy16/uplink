@@ -71,9 +71,6 @@ pub struct Config {
     pub git: Git,
     /// Plugins switched on or off by id; one left out keeps its own default.
     pub plugins: BTreeMap<String, bool>,
-    /// Chord bindings, layered over the shipped ones. Kept as a raw table
-    /// because its shape is contexts all the way down, not a fixed record.
-    pub keys: toml::Table,
     /// How the app looks; the app reads it, so its shape lives there.
     pub appearance: toml::Table,
     /// A chord, `cmd-shift-u`, that shows or hides the app from any app.
@@ -287,11 +284,6 @@ impl Config {
             .unwrap_or(DEFAULT_TICK_MS)
             .max(MIN_TICK_MS);
         std::time::Duration::from_millis(ms as u64)
-    }
-
-    /// The effective keymap: what is shipped, with `[keys]` layered over it.
-    pub fn keymap(&self) -> crate::keymap::Keymap {
-        crate::keymap::Keymap::load(&self.keys)
     }
 
     /// The uplink-md vocabulary, falling back to its defaults for any list left

@@ -138,7 +138,6 @@ impl Shell {
         vec![
             KeyBinding::new("cmd-k", OpenPalette, None),
             KeyBinding::new("cmd-b", ToggleSidebar, None),
-            KeyBinding::new("cmd-\\", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("cmd-shift-b", ToggleBrowser, None),

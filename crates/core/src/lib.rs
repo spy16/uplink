@@ -24,7 +24,6 @@ pub mod feedback;
 pub mod git;
 pub mod github;
 pub mod http;
-pub mod keymap;
 pub mod note;
 pub mod queue;
 pub mod review;

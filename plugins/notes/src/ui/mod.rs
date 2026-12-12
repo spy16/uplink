@@ -8,7 +8,7 @@ use gpui::{
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName};
 use uplink_ui::appearance::{self, Surface};
-use uplink_ui::list::{List, Row, Section};
+use uplink_ui::list::{List, Row, Section, SelectNext, SelectPrev, ToList};
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, report,
     widgets,
@@ -92,11 +92,12 @@ impl UiPlugin for NotesUi {
     fn bindings(&self) -> Vec<KeyBinding> {
         let list = Some("Notes && !Input");
         vec![
+            KeyBinding::new("cmd-n", NewNote, Some("Notes")),
+            KeyBinding::new("cmd-f", FocusFilter, Some("Notes")),
             KeyBinding::new("enter", Edit, list),
-            KeyBinding::new("n", NewNote, list),
             KeyBinding::new("o", OpenExternal, list),
             KeyBinding::new("/", FocusFilter, list),
-            KeyBinding::new("escape", ClearFilter, Some("NotesFilter > Input")),
+            KeyBinding::new("escape", ClearFilter, list),
             KeyBinding::new("cmd-e", TogglePreview, Some("Notes")),
             KeyBinding::new("cmd-s", Save, Some("NoteEditor")),
             KeyBinding::new("escape", Leave, Some("NoteEditor > Input")),
@@ -134,16 +135,17 @@ impl NotesScreen {
             }
         });
         let filter = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Filter by title, folder or text   /")
+            InputState::new(window, cx).placeholder("Filter by title, folder or text   ⌘F")
         });
         let filter_sub = cx.subscribe_in(
             &filter,
             window,
             |this: &mut Self, _, event, window, cx| match event {
-                InputEvent::Change => this.relist(cx),
-                InputEvent::PressEnter { .. } => {
-                    window.focus(&this.list.read(cx).focus_handle(), cx)
+                InputEvent::Change => {
+                    this.relist(cx);
+                    this.list.update(cx, |l, cx| l.select_first(cx));
                 }
+                InputEvent::PressEnter { .. } => this.edit(window, cx),
                 _ => {}
             },
         );
@@ -213,10 +215,14 @@ impl NotesScreen {
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
     }
 
+    /// Clears the filter; with none, lets Escape go on.
     fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter.read(cx).value().is_empty() {
+            cx.propagate();
+            return;
+        }
         self.filter.update(cx, |f, cx| f.set_value("", window, cx));
         self.relist(cx);
-        window.focus(&self.list.read(cx).focus_handle(), cx);
     }
 
     fn selected(&self, cx: &App) -> Option<NoteView> {
@@ -344,11 +350,11 @@ impl Screen for NotesScreen {
     fn hints(&self) -> Vec<Hint> {
         vec![
             Hint::new("J K", "Move"),
-            Hint::new("/", "Filter"),
+            Hint::new("⌘F", "Filter"),
             Hint::new("↵", "Edit"),
             Hint::new("ESC", "Back to list"),
             Hint::new("⌘E", "Preview"),
-            Hint::new("N", "New"),
+            Hint::new("⌘N", "New"),
             Hint::new("O", "Open in app"),
         ]
     }
@@ -477,7 +483,7 @@ impl Render for NotesScreen {
                 .p(px(24.))
                 .text_color(a.base.text.secondary.0)
                 .child(if self.notes.is_empty() {
-                    "No notes yet. N makes one."
+                    "No notes yet. ⌘N makes one."
                 } else {
                     "Select a note."
                 })
@@ -500,6 +506,15 @@ impl Render for NotesScreen {
             .on_action(
                 cx.listener(|this, _: &ClearFilter, window, cx| this.clear_filter(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.list.update(cx, |l, cx| l.step(1, cx))
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
+                this.list.update(cx, |l, cx| l.step(-1, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToList, window, cx| {
+                window.focus(&this.list.read(cx).focus_handle(), cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenExternal, _, cx| {
                 if let Some(note) = this.selected(cx) {
                     cx.open_url(&format!("file://{}", note.path.display()));
@@ -513,7 +528,7 @@ impl Render for NotesScreen {
                     .flex()
                     .flex_col()
                     .child(
-                        div().key_context("NotesFilter").p(px(8.)).child(
+                        div().key_context("Search").p(px(8.)).child(
                             div()
                                 .h(px(30.))
                                 .px(px(8.))

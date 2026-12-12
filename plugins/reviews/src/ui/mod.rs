@@ -178,6 +178,7 @@ impl UiPlugin for ReviewsUi {
 
     fn install(&self, cx: &mut App) {
         watch(cx);
+        cx.on_action(|_: &NewReview, cx| uplink_ui::in_window(cx, new_review));
     }
 
     fn open(&self, route: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
@@ -233,13 +234,15 @@ impl UiPlugin for ReviewsUi {
         let list = Some("Reviews && !Input");
         let pr = Some("Review && !Input && !Terminal");
         vec![
+            KeyBinding::new("cmd-n", NewReview, Some("Reviews")),
+            KeyBinding::new("cmd-n", NewReview, Some("Review")),
+            KeyBinding::new("cmd-f", Search, Some("Reviews")),
             KeyBinding::new("enter", OpenPr, list),
-            KeyBinding::new("n", NewReview, list),
             KeyBinding::new("o", OpenOnGitHub, list),
             KeyBinding::new("r", Again, list),
             KeyBinding::new("x", Forget, list),
             KeyBinding::new("/", Search, list),
-            KeyBinding::new("escape", ClearSearch, Some("ReviewsSearch > Input")),
+            KeyBinding::new("escape", ClearSearch, list),
             KeyBinding::new("s", Submit, pr),
             KeyBinding::new("shift-s", SubmitAll, pr),
             KeyBinding::new("a", Approve, pr),
@@ -249,10 +252,6 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("x", Forget, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
             KeyBinding::new("space", ToggleComment, pr),
-            KeyBinding::new("1", ShowSummary, pr),
-            KeyBinding::new("2", ShowComments, pr),
-            KeyBinding::new("3", ShowSession, pr),
-            KeyBinding::new("t", ShowSession, pr),
             KeyBinding::new("ctrl-1", ShowSummary, Some("Review")),
             KeyBinding::new("ctrl-2", ShowComments, Some("Review")),
             KeyBinding::new("ctrl-3", ShowSession, Some("Review")),
