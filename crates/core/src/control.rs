@@ -23,6 +23,8 @@ use crate::{Error, Result, store};
 /// Machine-local: which conversation control is, so a restart resumes it.
 const STATE: &str = "control.state.json";
 pub const INSTRUCTIONS: &str = "control.md";
+/// What `uplink send` takes in place of a slug to reach control.
+pub const NAME: &str = "control";
 const INSTRUCTIONS_BODY: &str = include_str!("../assets/workspace/control.md");
 
 // ===== public types =====

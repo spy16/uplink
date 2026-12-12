@@ -247,7 +247,12 @@ impl<'a> Units<'a> {
     }
 
     /// Types `text` at the agent's prompt, starting it if it is down.
+    /// Types `text` at a unit's agent, or at control's for [`control::NAME`].
     pub fn send(&self, slug: &str, text: &str) -> Result<()> {
+        if slug == control::NAME {
+            self.ws.tell_control(text, &control::Source::you())?;
+            return Ok(());
+        }
         self.ws.prompt(slug, text)?;
         self.changed(slug);
         Ok(())

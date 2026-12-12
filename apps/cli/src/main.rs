@@ -77,7 +77,7 @@ enum Cmd {
     Start { slug: String },
     /// Attach this terminal to a unit's agent.
     Attach { slug: String },
-    /// Type text at a unit's agent, starting it if it is down.
+    /// Type text at a unit's agent, or control's as `control`, starting it if it is down.
     Send { slug: String, text: Vec<String> },
     /// The bottom of a unit's agent pane.
     Peek {
