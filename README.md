@@ -73,11 +73,17 @@ schedules = true
 notes = true
 control = true
 slack = false                          # off unless switched on
+sync = true
 ```
 
 Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. A workspace's own
 `.uplink/config.toml` overrides the base file for that workspace; `[plugins] reviews = false` there switches a
 plugin off in that workspace only.
+
+A workspace that is a git clone can sync itself: set `[git] sync = "15m"` in its `.uplink/config.toml` and the app
+commits what `.gitignore` lets through, rebases on the upstream and pushes, on that interval. The status bar shows the
+last sync; click it to sync now. A rebase that conflicts is undone and the status turns red until you reconcile it by
+hand. `.cache/` is ignored, for anything that must not be committed.
 
 ### Agent
 

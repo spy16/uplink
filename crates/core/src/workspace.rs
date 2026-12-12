@@ -13,7 +13,7 @@ use uplink_md::{Actor, Config, Doc, Mark};
 use crate::agent::{self, Agent};
 use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
-use crate::config::{Github, Reviews};
+use crate::config::{Git, Github, Reviews};
 use crate::control::{self, Source};
 use crate::feedback::{self, Outbox};
 use crate::github::{self, Cache};
@@ -65,6 +65,7 @@ const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// are what an agent leaves in a unit's folder, and they carry whatever it
 /// was debugging.
 const IGNORED: &[&str] = &[
+    "/.cache/",
     "/.uplink/seen.json",
     "/.uplink/week.json",
     "/.uplink/sessions/",
@@ -89,6 +90,7 @@ pub struct Workspace {
     github: Github,
     /// `[reviews]`: the round limit and the review loop.
     reviews: Reviews,
+    git: Git,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -111,6 +113,7 @@ impl Workspace {
             agent: agent::from_config("claude", None, &[]),
             github: Github::default(),
             reviews: Reviews::default(),
+            git: Git::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
             plugins: BTreeMap::new(),
@@ -168,6 +171,22 @@ impl Workspace {
     pub fn with_reviews(mut self, reviews: Reviews) -> Self {
         self.reviews = reviews;
         self
+    }
+
+    pub fn with_git(mut self, git: Git) -> Self {
+        self.git = git;
+        self
+    }
+
+    /// How often `[git] sync` asks for a pass, in ms; `None` while off.
+    pub fn sync_every(&self) -> Option<i64> {
+        schedule::duration(self.git.sync.as_deref()?.trim())
+    }
+
+    /// Commits what changed, rebases on the upstream and pushes; how many
+    /// files it committed.
+    pub fn sync(&self) -> Result<usize> {
+        crate::git::sync(&self.root, &self.space.env)
     }
 
     pub fn auto(&self) -> Option<&Auto> {

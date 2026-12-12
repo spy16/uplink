@@ -63,6 +63,13 @@ Writer drops the first bucket after a gap: the aggregator keys on arrival, not e
 
 Closing a unit stops its agent and moves `units/<slug>/` to `closed/<slug>/`. Anything worth keeping in six months becomes a note the moment you know it is — see the `uplink-note` skill.
 
+## Files
+
+The workspace can sync itself to git: whatever `.gitignore` lets through is committed and pushed.
+
+- Scratch files, downloads, build output, anything large or generated: under `.cache/`, which is ignored.
+- A secret (a token, a key, an `.env`) never goes anywhere else in the workspace.
+
 ## Verbs
 
 ```sh

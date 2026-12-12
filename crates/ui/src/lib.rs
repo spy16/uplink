@@ -18,6 +18,7 @@ mod screen;
 mod shell;
 mod slow;
 pub mod stream;
+mod switcher;
 pub mod terminal;
 mod units;
 pub mod widgets;
@@ -124,10 +125,12 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     // App-wide, not on the shell: the palette reads the shell as it opens.
     cx.on_action(|_: &shell::OpenPalette, cx| in_window(cx, palette::open));
+    cx.on_action(|_: &switcher::Open, cx| in_window(cx, switcher::open));
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.bind_keys(Shell::bindings());
     cx.bind_keys(list::bindings());
     cx.bind_keys(palette::bindings());
+    cx.bind_keys(switcher::bindings());
     for plugin in all.iter() {
         cx.bind_keys(plugin.bindings());
         plugin.install(cx);

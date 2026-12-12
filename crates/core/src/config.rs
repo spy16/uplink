@@ -68,11 +68,9 @@ pub struct Config {
     /// The heading vocabulary this workspace's files are read with.
     pub headings: Headings,
     pub sched: Sched,
+    pub git: Git,
     /// Plugins switched on or off by id; one left out keeps its own default.
     pub plugins: BTreeMap<String, bool>,
-    /// Chord bindings, layered over the shipped ones. Kept as a raw table
-    /// because its shape is contexts all the way down, not a fixed record.
-    pub keys: toml::Table,
     /// How the app looks; the app reads it, so its shape lives there.
     pub appearance: toml::Table,
     /// A chord, `cmd-shift-u`, that shows or hides the app from any app.
@@ -131,6 +129,14 @@ pub struct Slack {
     pub bot_token: Option<String>,
     pub app_token: Option<String>,
     pub user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Git {
+    /// How often the app commits the workspace, rebases it on its upstream
+    /// and pushes it (`15m`). Off while absent.
+    pub sync: Option<String>,
 }
 
 /// How the app drives the schedule file.
@@ -217,6 +223,7 @@ impl Config {
             ))
             .with_github(self.github.clone())
             .with_reviews(self.reviews.clone())
+            .with_git(self.git.clone())
             .with_space(self.space(root))
             .with_clones(
                 self.paths
@@ -277,11 +284,6 @@ impl Config {
             .unwrap_or(DEFAULT_TICK_MS)
             .max(MIN_TICK_MS);
         std::time::Duration::from_millis(ms as u64)
-    }
-
-    /// The effective keymap: what is shipped, with `[keys]` layered over it.
-    pub fn keymap(&self) -> crate::keymap::Keymap {
-        crate::keymap::Keymap::load(&self.keys)
     }
 
     /// The uplink-md vocabulary, falling back to its defaults for any list left

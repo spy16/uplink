@@ -43,7 +43,9 @@ tile = 28                    # board row kind tile (22 in compact)
 # ---------------------------------------------------------------- accent
 # Each backdrop defines `accent` and `ink` (text on accent). Derive the rest:
 [accent_derive]
-soft_alpha = 0.14             # selected row fill, @you tag bg  (0.13–0.15 per backdrop)
+accent = "#FFC86B"            # when neither theme nor config sets one
+ink = "#2A1A00"               # text on accent fills
+soft_alpha = 0.14             # selected row fill, @you tag bg
 line_alpha = 0.52             # selected row border, focused field border
 glow_alpha = 0.10             # 3px outer ring on selected row, button glow
 

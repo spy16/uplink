@@ -1,0 +1,18 @@
+[package]
+name = "uplink-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui = { workspace = true, optional = true }
+uplink-api = { path = "../../crates/api" }
+uplink-ui = { path = "../../crates/ui", optional = true }
+
+[features]
+default = ["ui"]
+# The status bar slot; without it the crate is its backend alone, for the CLI.
+ui = ["dep:gpui", "dep:uplink-ui"]
+
+[lints]
+workspace = true

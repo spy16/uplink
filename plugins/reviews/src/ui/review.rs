@@ -1213,7 +1213,7 @@ impl Screen for ReviewScreen {
             Hint::new("A", format!("Approve {name}")),
             Hint::new("M", "Amend"),
             Hint::new("E", "Edit"),
-            Hint::new("1 2 3", "Tabs"),
+            Hint::new("⌃1 ⌃2 ⌃3", "Tabs"),
         ]);
         if self.prs().len() > 1 {
             out.push(Hint::new("[ ]", "PRs"));

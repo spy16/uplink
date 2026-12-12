@@ -138,7 +138,6 @@ impl Shell {
         vec![
             KeyBinding::new("cmd-k", OpenPalette, None),
             KeyBinding::new("cmd-b", ToggleSidebar, None),
-            KeyBinding::new("cmd-\\", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
@@ -751,7 +750,7 @@ impl Shell {
                     .child(
                         a.text(div(), &a.base.text_style.title)
                             .text_size(px(l.toolbar_title_size))
-                            .text_color(if floating && a.fill.is_none() {
+                            .text_color(if floating && !a.backdrops.is_empty() {
                                 a.base.text.chrome.0
                             } else {
                                 a.base.text.primary.0
@@ -1167,24 +1166,25 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Page4, window, cx| this.open_page(3, window, cx)))
             .on_action(cx.listener(|this, _: &Page5, window, cx| this.open_page(4, window, cx)))
             .on_action(cx.listener(|this, _: &Page6, window, cx| this.open_page(5, window, cx)))
-            .map(|el| match a.fill {
-                Some(fill) => el.bg(fill),
-                None => el
-                    .child(
-                        img(a.backdrop())
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
-                    ),
+            .map(|el| {
+                if a.backdrops.is_empty() {
+                    return el.bg(a.fill.unwrap_or(a.base.surface.scrim.0));
+                }
+                el.child(
+                    img(a.backdrop())
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(scrim.alpha((s.base_alpha + a.scrim_boost).clamp(0., 1.))),
+                )
             })
-            .when(s.bands && a.fill.is_none(), |el| {
+            .when(s.bands && !a.backdrops.is_empty(), |el| {
                 el.child(
                     band(180., &s.band_top)
                         .top_0()

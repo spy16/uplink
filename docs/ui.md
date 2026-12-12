@@ -1,6 +1,6 @@
 # The look
 
-A painted backdrop, with solid rounded panels over it, light or dark. The
+A plain window or your own images, with solid rounded panels over it, light or dark. The
 tokens ship in `crates/ui/assets/appearance/`: `base.toml` and a
 `frame-*.toml` for shapes, `palette-dark.toml` or `palette-light.toml` for
 every colour (its `[panel]` lands on the frame's). Every number and colour a
@@ -20,7 +20,7 @@ hotkey = "cmd-ctrl-u"     # shows Uplink from any app, or hides it when in front
 # theme = "nord"          # below; its keys under any set here
 frame = "solid"           # solid | tight | rounded | flush | rail | float | float-bottom | zen | glass | cockpit | dock
 # mode = "dark"           # light | dark; the system's when unset. ⌘⇧L or the sidebar's sun flips it until restart
-backdrop = "orbit"        # orbit | horizon | nebula | dusk | aurora | an image | a folder of them | "#RRGGBB"
+# backdrop = "~/Pictures/x" # a folder of images, an image, or "#RRGGBB"; a plain window without one
 # accent = "#FFC86B"      # over the backdrop's; required with images of your own
 # rotate_minutes = 30     # a folder turns over this often; 0 keeps one. ⌘K "Next backdrop" too
 density = "comfortable"   # comfortable | compact: board and reviews rows

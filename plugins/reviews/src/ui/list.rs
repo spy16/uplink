@@ -9,12 +9,10 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
-use uplink_ui::list::{List, Row, Section as ListSection};
+use uplink_ui::list::{List, Row, Section as ListSection, SelectNext, SelectPrev, ToList};
 use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, widgets};
 
-use super::{
-    Again, ClearSearch, Forget, NewReview, OpenOnGitHub, OpenPr, Search, new_review, review_route,
-};
+use super::{Again, ClearSearch, Forget, OpenOnGitHub, OpenPr, Search, review_route};
 use crate::api::{self, PrView, ReviewView, Section};
 
 /// Column widths; the title takes the rest.
@@ -52,16 +50,17 @@ impl ReviewsScreen {
             }
         });
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search by repo, number, title or author   /")
+            InputState::new(window, cx).placeholder("Search by repo, number, title or author   ⌘F")
         });
         let search_sub = cx.subscribe_in(
             &search,
             window,
             |this: &mut Self, _, event, window, cx| match event {
-                InputEvent::Change => this.relist(cx),
-                InputEvent::PressEnter { .. } => {
-                    window.focus(&this.list.read(cx).focus_handle(), cx)
+                InputEvent::Change => {
+                    this.relist(cx);
+                    this.list.update(cx, |l, cx| l.select_first(cx));
                 }
+                InputEvent::PressEnter { .. } => this.open_pr(window, cx),
                 _ => {}
             },
         );
@@ -132,10 +131,20 @@ impl ReviewsScreen {
         self.prs().filter(|p| p.section() == s).count()
     }
 
+    /// Clears the search; with none, lets Escape go on.
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.read(cx).value().is_empty() {
+            cx.propagate();
+            return;
+        }
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.relist(cx);
-        window.focus(&self.list.read(cx).focus_handle(), cx);
+    }
+
+    fn open_pr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.selected(cx) {
+            navigate(review_route(&p.review, Some(&p.key)), window, cx);
+        }
     }
 
     fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,8 +202,8 @@ impl Screen for ReviewsScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("/", "Search"),
-            Hint::new("N", "Review PRs"),
+            Hint::new("⌘F", "Search"),
+            Hint::new("⌘N", "Review PRs"),
             Hint::new("R", "Review again"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
@@ -214,12 +223,16 @@ impl Render for ReviewsScreen {
         div()
             .key_context("Reviews")
             .size_full()
-            .on_action(cx.listener(|this, _: &OpenPr, window, cx| {
-                if let Some(p) = this.selected(cx) {
-                    navigate(review_route(&p.review, Some(&p.key)), window, cx);
-                }
+            .on_action(cx.listener(|this, _: &OpenPr, w, cx| this.open_pr(w, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.list.update(cx, |l, cx| l.step(1, cx))
             }))
-            .on_action(|_: &NewReview, w, cx| new_review(w, cx))
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
+                this.list.update(cx, |l, cx| l.step(-1, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToList, window, cx| {
+                window.focus(&this.list.read(cx).focus_handle(), cx)
+            }))
             .on_action(cx.listener(|this, _: &Search, window, cx| {
                 this.search.update(cx, |s, cx| s.focus(window, cx))
             }))
@@ -256,7 +269,7 @@ impl Render for ReviewsScreen {
                             .p(px(18.))
                             .text_color(a.base.text.secondary.0)
                             .child(
-                                "No reviews open. Press N, or paste a PR link in ⌘K, to start one.",
+                                "No reviews open. Press ⌘N, or paste a PR link in ⌘K, to start one.",
                             ),
                     );
                 }
@@ -268,7 +281,7 @@ impl Render for ReviewsScreen {
                         .flex_col()
                         .overflow_hidden()
                         .child(
-                            div().key_context("ReviewsSearch").p(px(8.)).child(
+                            div().key_context("Search").p(px(8.)).child(
                                 div()
                                     .h(px(30.))
                                     .px(px(8.))
