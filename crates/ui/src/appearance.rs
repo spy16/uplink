@@ -1,4 +1,4 @@
-//! The look: a backdrop (art, your images or a plain fill) under a scrim, and
+//! The look: a backdrop (your images or a plain fill) under a scrim, and
 //! panels floating over it. Every number and colour a view paints with comes
 //! from here. The tokens ship in `assets/appearance/`: `base.toml` and a frame
 //! style for the shapes, a palette for the colours of the light or dark mode.
@@ -23,7 +23,6 @@ use uplink_api::core::{config, theme};
 // ===== constants =====
 
 const BASE: &str = include_str!("../assets/appearance/base.toml");
-const BACKDROPS: &str = include_str!("../assets/appearance/backdrops.toml");
 const DARK: &str = include_str!("../assets/appearance/palette-dark.toml");
 const LIGHT: &str = include_str!("../assets/appearance/palette-light.toml");
 /// Themes of your own, under the home folder.
@@ -62,28 +61,6 @@ const FRAMES: [(&str, &str); 11] = [
     (
         "float-bottom",
         include_str!("../assets/appearance/frame-float-bottom.toml"),
-    ),
-];
-const IMAGES: [(&str, &[u8]); 5] = [
-    (
-        "orbit",
-        include_bytes!("../assets/appearance/backdrops/orbit.jpg"),
-    ),
-    (
-        "horizon",
-        include_bytes!("../assets/appearance/backdrops/horizon.jpg"),
-    ),
-    (
-        "nebula",
-        include_bytes!("../assets/appearance/backdrops/nebula.jpg"),
-    ),
-    (
-        "dusk",
-        include_bytes!("../assets/appearance/backdrops/dusk.jpg"),
-    ),
-    (
-        "aurora",
-        include_bytes!("../assets/appearance/backdrops/aurora.jpg"),
     ),
 ];
 const DEFAULT_FRAME: &str = "solid";
@@ -510,6 +487,10 @@ pub struct Syntax {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AccentDerive {
+    pub accent: Hex,
+    pub ink: Hex,
+    pub soft_alpha: f32,
+    pub line_alpha: f32,
     pub glow_alpha: f32,
 }
 
@@ -608,8 +589,7 @@ pub fn init(config: &toml::Table, cx: &mut App) {
     });
     let mode = settings.mode.unwrap_or_else(|| system(cx));
     let (frame, base) = shapes(&settings, mode);
-    let backdrops: Backdrops = toml::from_str(BACKDROPS).expect("backdrops.toml");
-    let (images, fill, given) = backdrop(&settings, &backdrops, &base);
+    let (images, fill, given) = backdrop(&settings, &base);
     let rotate = (images.len() > 1)
         .then(|| settings.rotate_minutes.unwrap_or(DEFAULT_ROTATE_MINUTES))
         .filter(|&m| m > 0)
@@ -856,8 +836,8 @@ struct Settings {
     frame: Option<String>,
     /// `light` or `dark`; the system's when absent.
     mode: Option<Mode>,
-    /// An id from backdrops.toml, a path to an image, a folder of them, or a
-    /// `#RRGGBB` fill.
+    /// A folder of images, one image, or a `#RRGGBB` fill; without one the
+    /// window is the palette's scrim colour.
     backdrop: Option<String>,
     /// Over the backdrop's; required with an image of your own.
     accent: Option<String>,
@@ -884,64 +864,27 @@ struct TerminalColors {
     ansi: [Hex; 16],
 }
 
-#[derive(Deserialize)]
-struct Backdrops {
-    default: String,
-    backdrop: Vec<Backdrop>,
-}
-
-#[derive(Deserialize)]
-struct Backdrop {
-    id: String,
-    accent: Hex,
-    ink: Hex,
-    soft_alpha: f32,
-    line_alpha: f32,
-}
-
-/// The images or the fill, and their accent set: a shipped backdrop by id,
-/// an image file or a folder of them, or a colour. Config's accent and ink
-/// win over the backdrop's.
-fn backdrop(
-    settings: &Settings,
-    all: &Backdrops,
-    base: &Base,
-) -> (Vec<ImageSource>, Option<Hsla>, Accent) {
-    let shipped = |id: &str| all.backdrop.iter().find(|b| b.id == id);
-    let default = shipped(&all.default).expect("default backdrop");
-    let (want_accent, want_ink) = (
-        settings.accent.as_deref().and_then(hex),
-        settings.ink.as_deref().and_then(hex),
-    );
-    let accent = |b: &Backdrop, accent: Hsla| {
-        let accent = want_accent.unwrap_or(accent);
-        Accent {
-            accent,
-            soft: accent.alpha(b.soft_alpha),
-            line: accent.alpha(b.line_alpha),
-            glow: accent.alpha(base.accent_derive.glow_alpha),
-            ink: want_ink.unwrap_or(b.ink.0),
-        }
-    };
-    let embedded = |id: &str| {
-        let bytes = IMAGES.iter().find(|(i, _)| *i == id).map(|(_, b)| *b);
-        image(ImageFormat::Jpeg, bytes.unwrap_or(IMAGES[0].1).to_vec())
-    };
-    let fallback = || {
-        (
-            vec![embedded(&default.id)],
-            None,
-            accent(default, default.accent.0),
-        )
+/// The images or the fill, and the accent set: a folder of images, one
+/// image, or a `#RRGGBB` fill. Config's accent and ink win over base.toml's.
+fn backdrop(settings: &Settings, base: &Base) -> (Vec<ImageSource>, Option<Hsla>, Accent) {
+    let d = &base.accent_derive;
+    let accent = settings
+        .accent
+        .as_deref()
+        .and_then(hex)
+        .unwrap_or(d.accent.0);
+    let given = Accent {
+        accent,
+        soft: accent.alpha(d.soft_alpha),
+        line: accent.alpha(d.line_alpha),
+        glow: accent.alpha(d.glow_alpha),
+        ink: settings.ink.as_deref().and_then(hex).unwrap_or(d.ink.0),
     };
     let Some(want) = settings.backdrop.as_deref() else {
-        return fallback();
+        return (Vec::new(), None, given);
     };
-    if let Some(b) = shipped(want) {
-        return (vec![embedded(&b.id)], None, accent(b, b.accent.0));
-    }
     if let Some(fill) = hex(want) {
-        return (Vec::new(), Some(fill), accent(default, default.accent.0));
+        return (Vec::new(), Some(fill), given);
     }
     let path = uplink_api::core::config::expand(Path::new(want));
     let mut files: Vec<_> = match std::fs::read_dir(&path) {
@@ -969,9 +912,8 @@ fn backdrop(
         .collect();
     if images.is_empty() {
         eprintln!("uplink: no backdrop images at {}", path.display());
-        return fallback();
     }
-    (images, None, accent(default, default.accent.0))
+    (images, None, given)
 }
 
 /// The frame and the base tokens, with the mode's palette over them.
@@ -1180,13 +1122,12 @@ mod tests {
 
     #[test]
     fn every_theme_builds() {
-        let backdrops: Backdrops = toml::from_str(BACKDROPS).unwrap();
         for (id, text) in theme::SHIPPED {
             let table: toml::Table = toml::from_str(text).unwrap();
             let settings: Settings = toml::Value::Table(table).try_into().unwrap();
             let mode = settings.mode.unwrap_or_else(|| panic!("{id}: no mode"));
             let (_, base) = shapes(&settings, mode);
-            backdrop(&settings, &backdrops, &base);
+            backdrop(&settings, &base);
             assert!(
                 settings.terminal.is_some() || id.starts_with("uplink-"),
                 "{id}: no terminal colours"
