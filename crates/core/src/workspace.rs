@@ -42,6 +42,8 @@ pub const NOTES: &str = "notes";
 pub const INTERNAL: &str = ".uplink";
 /// The unit.
 pub const README: &str = "README.md";
+/// How many units can be pinned for one week.
+pub const WEEK_MAX: usize = 5;
 /// Written by `create` and checked by nothing else: it is what makes a
 /// directory a workspace. A bare `.uplink/` cannot be the test, because the
 /// machine-local config lives in `~/.uplink/` and that would make HOME a
@@ -52,6 +54,8 @@ const MARKER: &str = "workspace";
 const WORKING_KEYS: [&str; 3] = [unit::WORKING, unit::ASKING, unit::STARTING];
 /// Per-machine queue ordering.
 const SEEN: &str = "seen.json";
+/// The units pinned for this week, with when each was pinned.
+const WEEK: &str = "week.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
 const PRS_LOCK: &str = "prs.lock";
@@ -62,6 +66,7 @@ const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 /// was debugging.
 const IGNORED: &[&str] = &[
     "/.uplink/seen.json",
+    "/.uplink/week.json",
     "/.uplink/sessions/",
     "/.uplink/*.state.json",
     "/.uplink/*.lock",
@@ -935,6 +940,40 @@ impl Workspace {
 
     pub fn seen(&self) -> BTreeMap<String, i64> {
         store::read_map(&self.internal(SEEN))
+    }
+
+    /// The units pinned this week, in the order they were pinned. Pins from
+    /// before this Monday are over.
+    pub fn week(&self) -> Vec<String> {
+        let start = time::week_start_local(time::now_ms());
+        let mut pins: Vec<(String, i64)> = store::read_map(&self.internal(WEEK))
+            .into_iter()
+            .filter(|(_, at)| *at >= start)
+            .collect();
+        pins.sort_by_key(|(_, at)| *at);
+        pins.into_iter().map(|(slug, _)| slug).collect()
+    }
+
+    /// Pins a unit for this week, at most [`WEEK_MAX`], or unpins it.
+    pub fn set_week(&self, slug: &str, on: bool) -> Result<()> {
+        self.unit(slug)?;
+        let path = self.internal(WEEK);
+        let start = time::week_start_local(time::now_ms());
+        let mut map = store::read_map(&path);
+        map.retain(|_, at| *at >= start);
+        match on {
+            true if map.contains_key(slug) => return Ok(()),
+            true if map.len() >= WEEK_MAX => {
+                return Err(Error::WeekFull(WEEK_MAX));
+            }
+            true => {
+                map.insert(slug.to_string(), time::now_ms());
+            }
+            false => {
+                map.remove(slug);
+            }
+        }
+        store::write_map(&path, &map)
     }
 
     /// Every open unit in its lane. `live` answers whether a unit's session is

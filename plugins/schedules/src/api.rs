@@ -50,6 +50,7 @@ impl Plugin for Schedules {
                 fresh: false,
                 mark: None,
                 live: false,
+                week: false,
                 kind: Kind::Failed,
                 target: Target::Plugin {
                     plugin: ID,

@@ -144,3 +144,35 @@ pub fn weekday_local(ms: i64) -> i64 {
     // 1970-01-01 was a Thursday.
     ((ms + local_offset()).div_euclid(86_400_000) + 4).rem_euclid(7)
 }
+
+/// Monday 00:00 local of the week `ms` is in.
+pub fn week_start_local(ms: i64) -> i64 {
+    week_start(ms, local_offset())
+}
+
+fn week_start(ms: i64, offset: i64) -> i64 {
+    let day = (ms + offset).div_euclid(86_400_000);
+    // 1970-01-01 was a Thursday: day 3 counting from Monday.
+    let monday = day - (day + 3).rem_euclid(7);
+    monday * 86_400_000 - offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn week_starts_on_local_monday_midnight() {
+        let ist = 19_800_000;
+        let monday = from_rfc3339("2026-12-06T18:30:00Z").unwrap();
+        for at in [
+            "2026-12-06T18:30:00Z",
+            "2026-12-10T09:00:00Z",
+            "2026-12-13T18:29:59Z",
+        ] {
+            assert_eq!(week_start(from_rfc3339(at).unwrap(), ist), monday, "{at}");
+        }
+        let next = from_rfc3339("2026-12-13T18:30:00Z").unwrap();
+        assert_eq!(week_start(next, ist), next);
+    }
+}

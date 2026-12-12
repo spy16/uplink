@@ -31,6 +31,7 @@ impl<'a> Units<'a> {
     /// Every lane, the core's rows first, then what plugins add.
     pub fn board(&self) -> Board {
         let q = self.ws.board();
+        let week = self.ws.week();
         let mut sections: Vec<Section> = [
             (Lane::YourTurn, &q.on_you),
             (Lane::Working, &q.working),
@@ -41,7 +42,10 @@ impl<'a> Units<'a> {
         .into_iter()
         .map(|(lane, entries)| Section {
             lane,
-            rows: entries.iter().map(|e| self.row(e)).collect(),
+            rows: entries
+                .iter()
+                .map(|e| self.row(e, week.contains(&e.unit.slug)))
+                .collect(),
         })
         .collect();
         for plugin in self
@@ -215,6 +219,13 @@ impl<'a> Units<'a> {
         Ok(())
     }
 
+    /// Pins a unit for this week, or unpins it.
+    pub fn week(&self, slug: &str, on: bool) -> Result<()> {
+        self.ws.set_week(slug, on)?;
+        self.changed(slug);
+        Ok(())
+    }
+
     pub fn close(&self, slug: &str, conclusion: &str) -> Result<()> {
         self.ws.close(slug, conclusion)?;
         self.changed(slug);
@@ -321,7 +332,7 @@ impl<'a> Units<'a> {
         });
     }
 
-    fn row(&self, e: &Entry) -> Row {
+    fn row(&self, e: &Entry, week: bool) -> Row {
         let u = &e.unit;
         let turn = turn(u, e.turn == uplink_core::Turn::Agent);
         let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
@@ -367,6 +378,7 @@ impl<'a> Units<'a> {
             fresh: on_you && e.item.unread(),
             mark: e.item.mark,
             live: e.live,
+            week,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
         }

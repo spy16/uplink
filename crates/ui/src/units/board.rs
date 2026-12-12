@@ -1,6 +1,7 @@
-//! What needs you on the left; what is in motion on the right.
+//! Every unit in one list: the week's pins, then what is on you, then what
+//! is in motion. Review counts and the selected unit sit beside it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString,
@@ -8,44 +9,48 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target};
+use uplink_api::core::workspace::WEEK_MAX;
+use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target, UnitView};
 
 use super::{
-    AddTask, Close, Defer, LeftSide, NextFilter, Open, RightSide, Start, Surface, commands,
-    unit_route,
+    AddTask, Close, Defer, NextFilter, Open, Start, Surface, ToggleWeek, commands, unit_route,
 };
-use crate::appearance::{self, Density};
+use crate::appearance::{self, Density, Group, Stats, Surface as Panel};
 use crate::boards::Boards;
 use crate::list::{List, Row, Section};
-use crate::{Hint, Route, Screen, Span, boards, fmt, navigate, widgets};
+use crate::{Hint, Route, Screen, Span, boards, ctx, fmt, navigate, plugin_slot, widgets};
 
 /// The dot of a unit on you that you have not opened.
 const UNREAD_DOT: f32 = 8.;
 const DAY_MS: i64 = 86_400_000;
+const WEEK_MS: i64 = 7 * DAY_MS;
 /// Untouched this long, a row on you or owed is going stale, then rotting.
 const STALE_MS: i64 = 2 * DAY_MS;
 const ROTTING_MS: i64 = 5 * DAY_MS;
 /// The most characters of a title a section header quotes.
 const SHORT_TITLE: usize = 36;
+const STATS_WIDTH: f32 = 320.;
+const PREVIEW_WIDTH: f32 = 420.;
+const REVIEW_TILES: &str = "reviews.tiles";
 
 pub struct BoardScreen {
     this: WeakEntity<Self>,
-    /// Your turn.
-    left: Entity<List<BoardRow>>,
-    /// Reviews, working, owed and deferred.
-    right: Entity<List<BoardRow>>,
+    list: Entity<List<BoardRow>>,
     /// Which of Your turn's rows show.
     filter: Filter,
     /// How many of Your turn's rows each filter keeps.
     kept: [usize; FILTERS.len()],
-    /// The keys act on the right list.
-    on_right: bool,
+    /// How Your turn was split at the last reload.
+    group: Group,
     targets: HashMap<String, Target>,
+    /// Ids of the rows pinned for this week.
+    week: HashSet<String>,
     counts: [usize; 3],
     /// Rows on you that changed since you last opened them.
     fresh: usize,
-    _boards: Subscription,
-    _focus: [Subscription; 2],
+    /// The selected unit, while the preview shows.
+    preview: Option<UnitView>,
+    _subscriptions: [Subscription; 3],
 }
 
 struct BoardRow(ApiRow);
@@ -61,28 +66,30 @@ enum Filter {
 const FILTERS: [Filter; 4] = [Filter::All, Filter::Unread, Filter::You, Filter::Agent];
 
 impl BoardScreen {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let left = cx.new(List::new);
-        let right = cx.new(List::new);
-        let boards = cx.observe_global::<Boards>(|this, cx| this.reload(cx));
-        let focus = [(&left, false), (&right, true)].map(|(list, on_right)| {
-            cx.on_focus(&list.read(cx).focus_handle(), window, move |this, _, cx| {
-                this.on_right = on_right;
-                cx.notify();
-            })
-        });
+    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list = cx.new(List::new);
+        let subscriptions = [
+            cx.observe_global::<Boards>(|this, cx| this.reload(cx)),
+            appearance::observe(cx, |this, cx| {
+                if appearance::get(cx).board.group != this.group {
+                    this.reload(cx);
+                }
+                this.load_preview(cx);
+            }),
+            cx.observe(&list, |this, _, cx| this.load_preview(cx)),
+        ];
         let mut screen = Self {
             this: cx.entity().downgrade(),
-            left,
+            list,
             filter: Filter::All,
             kept: [0; FILTERS.len()],
-            right,
-            on_right: false,
+            group: Group::Lane,
             targets: HashMap::new(),
+            week: HashSet::new(),
             counts: [0; 3],
             fresh: 0,
-            _boards: boards,
-            _focus: focus,
+            preview: None,
+            _subscriptions: subscriptions,
         };
         screen.reload(cx);
         screen
@@ -91,59 +98,84 @@ impl BoardScreen {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let board = Board::clone(&boards::get(cx));
         self.counts = [Lane::YourTurn, Lane::Working, Lane::Owed].map(|l| count(&board, l));
-        self.fresh = board
-            .sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .filter(|r| r.fresh)
-            .count();
-        self.targets = board
-            .sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .map(|r| (r.id.clone(), r.target.clone()))
-            .collect();
-        let mut reviews = Vec::new();
-        let mut lanes: Vec<uplink_api::Section> = board
-            .sections
-            .into_iter()
-            .filter(|s| s.lane != Lane::Pinned)
-            .collect();
-        for lane in &mut lanes {
-            let (pr, rest) = std::mem::take(&mut lane.rows).into_iter().partition(review);
-            lane.rows = rest;
-            reviews.extend::<Vec<ApiRow>>(pr);
+        let rows = || board.sections.iter().flat_map(|s| &s.rows);
+        self.fresh = rows().filter(|r| r.fresh).count();
+        self.targets = rows().map(|r| (r.id.clone(), r.target.clone())).collect();
+        self.week = rows().filter(|r| r.week).map(|r| r.id.clone()).collect();
+        self.group = appearance::get(cx).board.group;
+
+        let mut week = Vec::new();
+        let mut yours = Vec::new();
+        let mut rest = Vec::new();
+        for s in board.sections {
+            let (pinned, rows): (Vec<ApiRow>, Vec<ApiRow>) = s
+                .rows
+                .into_iter()
+                .filter(|r| !review(r))
+                .partition(|r| r.week);
+            week.extend(pinned);
+            match s.lane {
+                Lane::Pinned => {}
+                Lane::YourTurn => yours = rows,
+                lane => rest.push((lane, rows)),
+            }
         }
-        if let Some(yours) = lanes.iter_mut().find(|s| s.lane == Lane::YourTurn) {
-            self.kept = FILTERS.map(|f| yours.rows.iter().filter(|r| f.keeps(r)).count());
-            let filter = self.filter;
-            yours.rows.retain(|r| filter.keeps(r));
-        }
-        let section = |s: uplink_api::Section| {
-            let deferred = s.lane == Lane::Deferred;
+        self.kept = FILTERS.map(|f| yours.iter().filter(|r| f.keeps(r)).count());
+        let filter = self.filter;
+        yours.retain(|r| filter.keeps(r));
+
+        let a = appearance::get(cx);
+        let lane = |lane: Lane, title: SharedString, rows: Vec<ApiRow>| {
+            let deferred = lane == Lane::Deferred;
             Section {
-                title: s.lane.title().into(),
-                color: Some(lane_color(s.lane, cx)),
-                aside: deferred.then(|| coming_back(&s.rows).into()),
+                title,
+                color: Some(a.lane(lane)),
+                aside: deferred.then(|| coming_back(&rows).into()),
                 foldable: deferred,
-                rows: s.rows.into_iter().map(BoardRow).collect(),
+                rows: rows.into_iter().map(BoardRow).collect(),
             }
         };
-        let (left, right): (Vec<_>, Vec<_>) =
-            lanes.into_iter().partition(|s| s.lane == Lane::YourTurn);
-        let left: Vec<_> = left.into_iter().map(section).collect();
-        let right = std::iter::once(Section {
-            title: "Reviews".into(),
-            color: Some(appearance::get(cx).base.lane.needs_you.0),
-            aside: None,
-            foldable: false,
-            rows: reviews.into_iter().map(BoardRow).collect(),
-        })
-        .chain(right.into_iter().map(section))
-        .collect();
-        self.left.update(cx, |list, cx| list.set_sections(left, cx));
-        self.right
-            .update(cx, |list, cx| list.set_sections(right, cx));
+        let mut sections = Vec::new();
+        if !week.is_empty() {
+            sections.push(Section {
+                title: "This week".into(),
+                color: Some(a.accent.accent),
+                aside: Some(format!("{} of {WEEK_MAX} · until Sunday", week.len()).into()),
+                foldable: false,
+                rows: week.into_iter().map(BoardRow).collect(),
+            });
+        }
+        match self.group {
+            Group::Lane => {
+                sections.push(lane(Lane::YourTurn, Lane::YourTurn.title().into(), yours))
+            }
+            Group::Age => sections.extend(
+                by_age(yours)
+                    .into_iter()
+                    .filter(|(_, rows)| !rows.is_empty())
+                    .map(|(title, rows)| lane(Lane::YourTurn, title.into(), rows)),
+            ),
+        }
+        sections.extend(
+            rest.into_iter()
+                .map(|(l, rows)| lane(l, l.title().into(), rows)),
+        );
+        self.list
+            .update(cx, |list, cx| list.set_sections(sections, cx));
+        self.load_preview(cx);
+        cx.notify();
+    }
+
+    /// Reads the selected unit again when the preview shows.
+    fn load_preview(&mut self, cx: &mut Context<Self>) {
+        let slug = appearance::get(cx)
+            .board
+            .preview
+            .then(|| self.selected_unit(cx))
+            .flatten();
+        let host = ctx::host(cx);
+        let ws = ctx::workspace(cx);
+        self.preview = slug.and_then(|slug| host.units(&ws).ok()?.unit(&slug).ok());
         cx.notify();
     }
 
@@ -157,30 +189,9 @@ impl BoardScreen {
         self.set_filter(FILTERS[(at + 1) % FILTERS.len()], cx);
     }
 
-    fn list(&self) -> &Entity<List<BoardRow>> {
-        if self.on_right {
-            &self.right
-        } else {
-            &self.left
-        }
-    }
-
-    /// Moves the keys to one list, selecting its first row if none is.
-    fn side(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.on_right = right;
-        let list = self.list().clone();
-        list.update(cx, |list, cx| {
-            if list.selected().is_none() {
-                list.select_first(cx);
-            }
-        });
-        window.focus(&list.read(cx).focus_handle(), cx);
-        cx.notify();
-    }
-
     /// The selected row's unit, if it is one.
     fn selected_unit(&self, cx: &App) -> Option<String> {
-        let id = self.list().read(cx).selected()?;
+        let id = self.list.read(cx).selected()?;
         match self.targets.get(id)? {
             Target::Unit(slug) => Some(slug.clone()),
             Target::Plugin { .. } => None,
@@ -199,8 +210,18 @@ impl BoardScreen {
         }
     }
 
+    /// Pins the selected unit for this week, or unpins it.
+    fn toggle_week(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self
+            .list
+            .read(cx)
+            .selected()
+            .is_some_and(|id| !self.week.contains(id));
+        self.on_unit(window, cx, |slug, w, cx| commands::week(&slug, on, w, cx));
+    }
+
     fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.list().read(cx).selected().cloned() else {
+        let Some(id) = self.list.read(cx).selected().cloned() else {
             return;
         };
         match self.targets.get(&id) {
@@ -211,20 +232,119 @@ impl BoardScreen {
             None => {}
         }
     }
+
+    /// The selected unit's open tasks and PRs.
+    fn render_preview(&self, cx: &App) -> AnyElement {
+        let a = appearance::get(cx);
+        let types = &a.base.text_style;
+        let text = &a.base.text;
+        let panel = widgets::panel(Panel::Card, cx)
+            .id("board-preview")
+            .w(px(PREVIEW_WIDTH))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .p(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(10.));
+        let Some(u) = &self.preview else {
+            return panel
+                .child(
+                    a.text(div(), &types.meta)
+                        .text_color(text.tertiary.0)
+                        .child("Select a unit"),
+                )
+                .into_any_element();
+        };
+        let (done, total) = u.progress;
+        let open = u.tasks.iter().filter(|t| !t.done).map(|t| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(widgets::checkbox(false, 14., cx).mt(px(2.)))
+                .child(
+                    a.text(div(), &types.body)
+                        .min_w_0()
+                        .text_color(text.primary.0)
+                        .child(format!("@{} {}", t.who, t.what)),
+                )
+        });
+        let prs = u.prs.iter().map(|p| {
+            a.text(div(), &types.meta)
+                .flex()
+                .gap(px(8.))
+                .child(div().text_color(text.primary.0).child(p.label.clone()))
+                .children(
+                    p.state
+                        .clone()
+                        .map(|s| div().text_color(text.tertiary.0).child(s)),
+                )
+                .children(p.title.clone().map(|t| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(text.secondary.0)
+                        .child(t)
+                }))
+        });
+        panel
+            .child(
+                a.text(div(), &types.heading)
+                    .text_color(text.primary.0)
+                    .child(u.title.clone()),
+            )
+            .child(
+                a.text(div(), &types.meta)
+                    .text_color(text.secondary.0)
+                    .child(format!("{done}/{total} done · {} open", total - done)),
+            )
+            .children(open)
+            .when(!u.prs.is_empty(), |el| {
+                el.child(
+                    a.text(div(), &types.label)
+                        .mt(px(6.))
+                        .text_color(text.tertiary.0)
+                        .child("PRs"),
+                )
+                .children(prs)
+            })
+            .into_any_element()
+    }
 }
 
-/// A row the reviews plugin adds: it goes to the right, under Reviews.
+/// A row the reviews plugin adds: its counts show as tiles, not rows.
 fn review(r: &ApiRow) -> bool {
     r.kind == Kind::Pr && matches!(r.target, Target::Plugin { .. })
 }
 
-/// A lane's rows, less reviews, which have their own section and badge.
+/// A lane's rows, less reviews.
 pub(super) fn count(board: &Board, lane: Lane) -> usize {
     board
         .sections
         .iter()
         .find(|s| s.lane == lane)
         .map_or(0, |s| s.rows.iter().filter(|r| !review(r)).count())
+}
+
+/// Your turn split by how long each row has waited, oldest first.
+fn by_age(rows: Vec<ApiRow>) -> [(&'static str, Vec<ApiRow>); 3] {
+    let now = now_ms();
+    let mut out = [
+        ("Your turn · over a week", Vec::new()),
+        ("Your turn · 1 to 7 days", Vec::new()),
+        ("Your turn · today", Vec::new()),
+    ];
+    for r in rows {
+        let at = match now - r.since.unwrap_or(now) {
+            idle if idle >= WEEK_MS => 0,
+            idle if idle >= DAY_MS => 1,
+            _ => 2,
+        };
+        out[at].1.push(r);
+    }
+    out
 }
 
 impl Filter {
@@ -355,7 +475,7 @@ impl Screen for BoardScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("H L", "Side"),
+            Hint::new("P", "This week"),
             Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
             Hint::new("T", "Add task"),
@@ -367,30 +487,57 @@ impl Screen for BoardScreen {
     }
 
     fn commands(&self, cx: &App) -> Vec<crate::Command> {
-        self.selected_unit(cx)
-            .map(|slug| commands::for_unit(&slug))
-            .unwrap_or_default()
+        let Some(slug) = self.selected_unit(cx) else {
+            return Vec::new();
+        };
+        let on = !self.week.contains(&format!("unit:{slug}"));
+        let title = if on {
+            "Pin for this week"
+        } else {
+            "Unpin from this week"
+        };
+        let pin = slug.clone();
+        let mut out = commands::for_unit(&slug);
+        out.push(
+            crate::Command::new("This unit", title, move |w, cx| {
+                commands::week(&pin, on, w, cx)
+            })
+            .key("P")
+            .icon(IconName::Pin),
+        );
+        out
     }
 }
 
 impl Focusable for BoardScreen {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.list().read(cx).focus_handle()
+        self.list.read(cx).focus_handle()
     }
 }
 
 impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let gap = appearance::get(cx).frame.layout.panel_gap;
+        let a = appearance::get(cx);
+        let gap = a.frame.layout.panel_gap;
+        let layout = a.board;
+        let tiles = |stats: Stats, cx: &App| {
+            (layout.stats == stats)
+                .then(|| plugin_slot(REVIEW_TILES, cx))
+                .flatten()
+                .map(|t| widgets::panel(Panel::Card, cx).p(px(14.)).child(t))
+        };
+        let top = tiles(Stats::Top, cx);
+        let column = tiles(Stats::Column, cx).map(|t| t.w(px(STATS_WIDTH)).flex_shrink_0());
+        let preview = layout.preview.then(|| self.render_preview(cx));
         div()
             .key_context("Board")
             .size_full()
             .flex()
+            .flex_col()
             .gap(px(gap))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
             .on_action(cx.listener(|this, _: &NextFilter, _, cx| this.next_filter(cx)))
-            .on_action(cx.listener(|this, _: &LeftSide, w, cx| this.side(false, w, cx)))
-            .on_action(cx.listener(|this, _: &RightSide, w, cx| this.side(true, w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleWeek, w, cx| this.toggle_week(w, cx)))
             .on_action(cx.listener(|this, _: &Defer, w, cx| this.on_unit(w, cx, commands::defer)))
             .on_action(
                 cx.listener(|this, _: &AddTask, w, cx| this.on_unit(w, cx, commands::add_task)),
@@ -402,9 +549,17 @@ impl Render for BoardScreen {
             .on_action(cx.listener(|this, _: &Surface, w, cx| {
                 this.on_unit(w, cx, |s, w, cx| commands::surface(&s, w, cx))
             }))
-            .children(
-                [&self.left, &self.right]
-                    .map(|list| div().flex_1().min_w_0().h_full().child(list.clone())),
+            .children(top)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(gap))
+                    .child(div().flex_1().min_w_0().h_full().child(self.list.clone()))
+                    .children(preview)
+                    .children(column),
             )
     }
 }

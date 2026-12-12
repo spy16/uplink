@@ -12,8 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, BoxShadow, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat, ImageSource,
-    Rgba, SharedString, Styled, WindowAppearance, point, px, relative, rgb,
+    App, BoxShadow, Context, DefiniteLength, FontWeight, Global, Hsla, Image, ImageFormat,
+    ImageSource, Rgba, SharedString, Styled, Subscription, WindowAppearance, point, px, relative,
+    rgb,
 };
 use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
@@ -111,6 +112,7 @@ pub struct Appearance {
     /// How often the backdrop moves to the next image, when there are several.
     pub rotate: Option<Duration>,
     pub density: Density,
+    pub board: BoardLayout,
     pub scrim_boost: f32,
     /// The token fonts, or the system's when they are not installed.
     pub font: SharedString,
@@ -133,6 +135,37 @@ pub enum Density {
     #[default]
     Comfortable,
     Compact,
+}
+
+/// `[appearance.board]`: how the board lays out around its one list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct BoardLayout {
+    pub stats: Stats,
+    /// The selected unit's tasks and PRs beside the list.
+    pub preview: bool,
+    pub group: Group,
+}
+
+/// Where the board puts the review counts. A bar shows them anywhere with
+/// its `reviews.stats` slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stats {
+    #[default]
+    Column,
+    Top,
+    None,
+}
+
+/// How Your turn is split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    #[default]
+    Lane,
+    /// By how long each unit has waited on you.
+    Age,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -644,6 +677,7 @@ pub fn init(config: &toml::Table, cx: &mut App) {
             at,
             rotate,
             density: settings.density,
+            board: settings.board,
             scrim_boost: settings.scrim_boost,
             font: font.into(),
             mono: mono.into(),
@@ -685,6 +719,14 @@ pub fn follow_system(cx: &mut App) {
     if get(cx).settings.mode.is_none() {
         switch(system(cx), cx);
     }
+}
+
+/// Calls `f` whenever the look changes.
+pub fn observe<T: 'static>(
+    cx: &mut Context<T>,
+    f: impl FnMut(&mut T, &mut Context<T>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Current>(f)
 }
 
 /// Shows the next image of a backdrop folder.
@@ -870,6 +912,7 @@ struct Settings {
     radius: toml::Table,
     terminal: Option<TerminalColors>,
     density: Density,
+    board: BoardLayout,
     scrim_boost: f32,
     /// For a folder of backdrops: minutes on each image; 0 keeps one.
     rotate_minutes: Option<u64>,
