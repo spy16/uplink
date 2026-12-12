@@ -69,7 +69,7 @@ ring = "2px accent, 2px offset in surface colour"
 field = "1.5px accent border + 4px accent.soft outer ring"
 
 [rows]
-board_comfortable = { height = 44, padding_y = 7, tile = 28, two_line = true }
+board_comfortable = { height = 52, padding_y = 8, tile = 34, two_line = true }
 board_compact     = { height = 30, padding_y = 3, tile = 22, two_line = false }   # context inline after title
 review            = { height = 34 }                    # reviews table row
 palette_item      = { height = 36 }
