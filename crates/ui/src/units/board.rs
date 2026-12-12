@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString,
-    Subscription, WeakEntity, Window, div, prelude::*, px, relative,
+    Subscription, WeakEntity, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use uplink_api::core::workspace::WEEK_MAX;
-use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target, UnitView};
+use uplink_api::{Board, Lane, Row as ApiRow, Target, TaskView, Turn, UnitPr, UnitView};
 
 use super::{
     AddTask, Close, Defer, NextFilter, Open, Start, Surface, ToggleWeek, commands, unit_route,
@@ -30,6 +31,11 @@ const ROTTING_MS: i64 = 5 * DAY_MS;
 /// The most characters of a title a section header quotes.
 const SHORT_TITLE: usize = 36;
 const PREVIEW_WIDTH: f32 = 420.;
+/// How many PRs and next tasks the preview lists.
+const PREVIEW_PRS: usize = 4;
+const PREVIEW_TASKS: usize = 3;
+/// The blocks a row's progress is drawn in.
+const BLOCKS: usize = 10;
 
 pub struct BoardScreen {
     this: WeakEntity<Self>,
@@ -228,7 +234,8 @@ impl BoardScreen {
         }
     }
 
-    /// The selected unit's open tasks and PRs.
+    /// The selected unit: a banner in its state's colour, what it waits on,
+    /// its PRs and its next tasks.
     fn render_preview(&self, cx: &App) -> AnyElement {
         let a = appearance::get(cx);
         let types = &a.base.text_style;
@@ -239,12 +246,11 @@ impl BoardScreen {
             .flex_shrink_0()
             .h_full()
             .overflow_y_scroll()
-            .p(px(16.))
             .flex()
-            .flex_col()
-            .gap(px(10.));
+            .flex_col();
         let Some(u) = &self.preview else {
             return panel
+                .p(px(20.))
                 .child(
                     a.text(div(), &types.meta)
                         .text_color(text.tertiary.0)
@@ -253,58 +259,115 @@ impl BoardScreen {
                 .into_any_element();
         };
         let (done, total) = u.progress;
-        let open = u.tasks.iter().filter(|t| !t.done).map(|t| {
+        let open: Vec<&TaskView> = u.tasks.iter().filter(|t| !t.done).collect();
+        let owed = |who: &str| open.iter().filter(|t| t.who == who).count();
+        let open_prs = u
+            .prs
+            .iter()
+            .filter(|p| p.state.as_deref() == Some("open"))
+            .count();
+        let pills = [
+            Some(format!("{done} / {total} done")),
+            (owed("agent") > 0).then(|| format!("{} agent", owed("agent"))),
+            (owed("you") > 0).then(|| format!("{} you", owed("you"))),
+            (open_prs > 0).then(|| format!("{open_prs} PRs open")),
+        ];
+        let white = gpui::white();
+        let color = state_color(u, cx);
+        let shifted = Hsla {
+            h: (color.h + 0.08) % 1.,
+            ..color
+        };
+        let fraction = if total == 0 {
+            0.
+        } else {
+            done as f32 / total as f32
+        };
+        let banner =
+            div()
+                .p(px(20.))
+                .rounded_t(px(a.frame.radius.panel))
+                .bg(linear_gradient(
+                    135.,
+                    linear_color_stop(color, 0.),
+                    linear_color_stop(shifted, 1.),
+                ))
+                .text_color(white)
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    a.text(div(), &types.label)
+                        .text_color(white.alpha(0.85))
+                        .child(state_label(u)),
+                )
+                .child(a.text(div(), &types.title).child(u.title.clone()))
+                .child(div().flex().flex_wrap().gap(px(8.)).children(
+                    pills.into_iter().flatten().map(|pill| {
+                        a.text(div(), &types.meta)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(11.))
+                            .py(px(3.))
+                            .rounded_full()
+                            .bg(white.alpha(0.18))
+                            .child(pill)
+                    }),
+                ))
+                .child(
+                    div().h(px(6.)).rounded_full().bg(white.alpha(0.25)).child(
+                        div()
+                            .h_full()
+                            .w(relative(fraction))
+                            .rounded_full()
+                            .bg(white),
+                    ),
+                );
+        let heading = |title: &'static str| {
+            a.text(div(), &types.label)
+                .text_color(text.tertiary.0)
+                .child(title)
+        };
+        let mut prs: Vec<&UnitPr> = u.prs.iter().collect();
+        prs.sort_by_key(|p| pr_rank(p.state.as_deref()));
+        let prs = prs
+            .into_iter()
+            .take(PREVIEW_PRS)
+            .enumerate()
+            .map(|(i, p)| pr_card(i, p, cx));
+        let next = open.iter().take(PREVIEW_TASKS).map(|t| {
             div()
                 .flex()
                 .items_start()
                 .gap(px(8.))
-                .child(widgets::checkbox(false, 14., cx).mt(px(2.)))
+                .child(widgets::owner(&t.who, &a))
                 .child(
                     a.text(div(), &types.body)
                         .min_w_0()
                         .text_color(text.primary.0)
-                        .child(format!("@{} {}", t.who, t.what)),
+                        .child(t.what.clone()),
                 )
-        });
-        let prs = u.prs.iter().map(|p| {
-            a.text(div(), &types.meta)
-                .flex()
-                .gap(px(8.))
-                .child(div().text_color(text.primary.0).child(p.label.clone()))
-                .children(
-                    p.state
-                        .clone()
-                        .map(|s| div().text_color(text.tertiary.0).child(s)),
-                )
-                .children(p.title.clone().map(|t| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(text.secondary.0)
-                        .child(t)
-                }))
         });
         panel
+            .child(banner)
             .child(
-                a.text(div(), &types.heading)
-                    .text_color(text.primary.0)
-                    .child(u.title.clone()),
+                div()
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(heading("Summary"))
+                    .child(
+                        a.text(div(), &types.body)
+                            .text_color(text.primary.0)
+                            .child(summary(u)),
+                    )
+                    .when(!u.prs.is_empty(), |el| {
+                        el.child(heading("Pull requests").mt(px(8.))).children(prs)
+                    })
+                    .when(!open.is_empty(), |el| {
+                        el.child(heading("Up next").mt(px(8.))).children(next)
+                    }),
             )
-            .child(
-                a.text(div(), &types.meta)
-                    .text_color(text.secondary.0)
-                    .child(format!("{done}/{total} done · {} open", total - done)),
-            )
-            .children(open)
-            .when(!u.prs.is_empty(), |el| {
-                el.child(
-                    a.text(div(), &types.label)
-                        .mt(px(6.))
-                        .text_color(text.tertiary.0)
-                        .child("PRs"),
-                )
-                .children(prs)
-            })
             .into_any_element()
     }
 }
@@ -551,9 +614,8 @@ impl Row for BoardRow {
         let r = &self.0;
         let types = &a.base.text_style;
         let text = &a.base.text;
-        let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit;
         let unread = r.fresh;
-        let quiet = r.lane == Lane::Deferred || (on_you && !unread);
+        let quiet = r.lane == Lane::Deferred;
         let title = a
             .text(div(), &types.row_title)
             .min_w_0()
@@ -569,9 +631,7 @@ impl Row for BoardRow {
         let context = a
             .text(div(), &types.meta)
             .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(6.))
+            .truncate()
             .text_color(if r.asking {
                 a.base.status.warn.color.0
             } else if quiet {
@@ -579,15 +639,11 @@ impl Row for BoardRow {
             } else {
                 text.secondary.0
             })
-            .when(on_you && !r.asking, |el| {
-                el.child(widgets::owner(&r.who, &a))
-            })
-            .child(div().min_w_0().truncate().child(r.context.clone()));
+            .child(r.context.clone());
         let stale = rot(r, cx);
+        let color = owner_color(r, cx);
         let age = a
             .text(div(), &types.mono_meta)
-            .w(px(70.))
-            .flex_shrink_0()
             .flex()
             .items_center()
             .justify_end()
@@ -595,33 +651,61 @@ impl Row for BoardRow {
             .text_color(stale.unwrap_or(text.tertiary.0))
             .when(selected, |el| el.child(enter_keycap(cx)))
             .children(r.since.map(fmt::ago));
-        let done = a
-            .text(div(), &types.mono_meta)
-            .flex_shrink_0()
-            .text_color(text.tertiary.0)
-            .children(r.progress.map(|(done, total)| format!("{done}/{total}")));
+        let blocks = r.progress.map(|(done, total)| {
+            let fill = match stale {
+                Some(stale) => stale,
+                None if done == total => a.base.status.ok.color.0,
+                None => color,
+            };
+            let filled = (done * BLOCKS).div_ceil(total.max(1)).min(BLOCKS);
+            div().flex().gap(px(2.)).children((0..BLOCKS).map(|i| {
+                div()
+                    .w(px(6.))
+                    .h(px(10.))
+                    .rounded(px(2.))
+                    .bg(if i < filled {
+                        fill
+                    } else {
+                        text.chrome.alpha(0.1)
+                    })
+            }))
+        });
         let compact = a.density == Density::Compact;
         let m = if compact {
             a.base.rows.board_compact
         } else {
             a.base.rows.board_comfortable
         };
-        let (title, inline, below) = if compact {
-            (title.max_w(relative(0.64)), Some(context.flex_1()), None)
+        let words = if compact {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(title.max_w(relative(0.5)))
+                .child(context.flex_1())
         } else {
-            (title.flex_1(), None, Some(context))
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(title)
+                .child(context)
         };
-        let line = div()
+        let side = div()
+            .flex_shrink_0()
             .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(title)
-            .children(inline)
-            .children(r.mark.map(|m| widgets::mark(m, cx)))
-            .child(done)
+            .items_end()
+            .gap(px(if compact { 10. } else { 5. }))
+            .map(|el| {
+                if compact {
+                    el.items_center()
+                } else {
+                    el.flex_col()
+                }
+            })
+            .children(blocks)
             .child(age);
         div()
-            .relative()
             .h(px(m.height))
             .py(px(m.padding_y))
             .px(px(10.))
@@ -630,17 +714,10 @@ impl Row for BoardRow {
             .flex()
             .items_center()
             .gap(px(12.))
-            .children(stale.map(bar))
-            .child(tile(r, m.tile, selected, stale, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(line)
-                    .children(below),
-            )
+            .child(avatar(r, m.tile, color, cx))
+            .child(div().flex_1().min_w_0().child(words))
+            .children(r.mark.map(|m| widgets::mark(m, cx)))
+            .child(side)
             .into_any_element()
     }
 }
@@ -658,70 +735,219 @@ fn rot(r: &ApiRow, cx: &App) -> Option<Hsla> {
     }
 }
 
-/// A short bar at the row's left edge.
-fn bar(color: Hsla) -> impl IntoElement {
-    div()
-        .absolute()
-        .left(px(2.))
-        .top(px(10.))
-        .bottom(px(10.))
-        .w(px(3.))
-        .rounded_full()
-        .bg(color)
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// What the row is, where the eye lands first. A unit on you says how it
-/// stands: an accent dot until you open it, a question while its agent asks,
-/// then a bare glyph. Every other row is its kind as a tinted icon on a tile,
-/// which takes a rotting row's colour.
-fn tile(r: &ApiRow, size: f32, selected: bool, stale: Option<Hsla>, cx: &App) -> impl IntoElement {
+/// Who the row waits on, as a disc in their colour. A unit whose agent is
+/// mid-turn wears a turning ring; an unread one an accent dot.
+fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
-    let s = &a.base.status;
-    let on_you = r.lane == Lane::YourTurn && r.kind == Kind::Unit;
-    let tile = div()
+    let working = r.lane == Lane::Working;
+    let inner = if working { size - 8. } else { size };
+    let letter = if r.asking {
+        "?".to_string()
+    } else {
+        r.who
+            .chars()
+            .next()
+            .map_or("·".to_string(), |c| c.to_uppercase().to_string())
+    };
+    let disc = a
+        .text(div(), &a.base.text_style.label)
+        .size(px(inner))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_weight(FontWeight::BOLD)
+        .bg(color.alpha(0.16))
+        .text_color(color)
+        .child(letter);
+    div()
+        .relative()
         .size(px(size))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(a.frame.radius.control.max(4.)));
-    if on_you && r.fresh && !r.asking {
-        return tile
-            .bg(a.accent.soft)
-            .border_1()
-            .border_color(a.accent.line)
-            .child(
+        .when(working, |el| {
+            el.child(div().absolute().inset_0().child(widgets::spinner(
+                SharedString::from(format!("ring-{}", r.id)),
+                color,
+                size,
+                cx,
+            )))
+        })
+        .child(disc)
+        .when(r.fresh, |el| {
+            el.child(
                 div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
                     .size(px(UNREAD_DOT))
                     .rounded_full()
+                    .border_1()
+                    .border_color(a.surface(Panel::Card))
                     .bg(a.accent.accent),
-            );
+            )
+        })
+}
+
+fn owner_color(r: &ApiRow, cx: &App) -> Hsla {
+    let a = appearance::get(cx);
+    let s = &a.base.status;
+    match r.who.as_str() {
+        _ if r.lane == Lane::Deferred => s.deferred.color.0,
+        _ if r.asking => s.warn.color.0,
+        _ if r.lane == Lane::Working => s.working.color.0,
+        "you" => a.lane(Lane::YourTurn),
+        "agent" => a.base.owner_tag.agent.color.0,
+        _ => s.owed.color.0,
     }
-    let (icon, color) = match (r.lane, r.kind) {
-        (Lane::Working, _) => (IconName::LoaderCircle, s.working.color.0),
-        (Lane::Owed, _) => (IconName::Clock, s.owed.color.0),
-        (Lane::Deferred, _) => (IconName::Moon, s.deferred.color.0),
-        (_, Kind::Pr) => (IconName::GitPullRequest, s.warn.color.0),
-        (_, Kind::Ready) => (IconName::CircleCheck, s.ok.color.0),
-        (_, Kind::Failed) => (IconName::TriangleAlert, s.danger.color.0),
-        (_, Kind::Unit) if r.asking => (IconName::MessageCircleQuestionMark, s.warn.color.0),
-        (_, Kind::Unit) if selected => (IconName::Terminal, a.accent.accent),
-        (_, Kind::Unit) => (IconName::Terminal, stale.unwrap_or(a.base.text.tertiary.0)),
+}
+
+/// The banner's colour: whose move it is.
+fn state_color(u: &UnitView, cx: &App) -> Hsla {
+    let a = appearance::get(cx);
+    let s = &a.base.status;
+    match &u.turn {
+        Turn::Agent => s.working.color.0,
+        Turn::Asking => s.warn.color.0,
+        Turn::Waiting(_) => s.owed.color.0,
+        Turn::Deferred | Turn::Done => s.deferred.color.0,
+        Turn::You => match next_who(u) {
+            Some("agent") => a.base.owner_tag.agent.color.0,
+            _ => a.lane(Lane::YourTurn),
+        },
+    }
+}
+
+fn state_label(u: &UnitView) -> String {
+    match &u.turn {
+        Turn::Agent => "Agent working".into(),
+        Turn::Asking => "Agent asking".into(),
+        Turn::Waiting(name) => format!("Waiting on {name}"),
+        Turn::Deferred => "Deferred".into(),
+        Turn::Done => "Closed".into(),
+        Turn::You => match next_who(u) {
+            None => "No open tasks".into(),
+            Some("agent") => "Agent stopped".into(),
+            Some(_) => "Your turn".into(),
+        },
+    }
+}
+
+/// One or two sentences on where the unit is and what it waits on.
+fn summary(u: &UnitView) -> String {
+    let open: Vec<&TaskView> = u.tasks.iter().filter(|t| !t.done).collect();
+    let count = |who: &str| open.iter().filter(|t| t.who == who).count();
+    let left = match (count("agent"), count("you")) {
+        (0, 0) => String::new(),
+        (n, 0) => format!(" {} left for the agent.", tasks(n)),
+        (0, n) => format!(" {} left for you.", tasks(n)),
+        (n, m) => format!(" {} left for the agent, {m} for you.", tasks(n)),
     };
-    let fill = match stale {
-        Some(stale) => stale.alpha(0.14),
-        None if r.asking => a.tint(s.warn),
-        None if on_you => gpui::transparent_black(),
-        None => a.base.text.chrome.alpha(0.06),
+    let next = open.first().map_or("", |t| t.what.as_str());
+    match &u.turn {
+        Turn::Agent => format!(
+            "Its agent is working: {}.{left}",
+            u.activity.as_deref().unwrap_or("busy")
+        ),
+        Turn::Asking => "Its agent is asking you something. Open it to answer.".into(),
+        Turn::Waiting(name) => format!("Waiting on {name}: {next}."),
+        Turn::Deferred => format!("Deferred.{left}"),
+        Turn::Done => "Closed.".into(),
+        Turn::You => match next_who(u) {
+            None => "No open tasks. Close it with X, or add one with T.".into(),
+            Some("agent") => format!("Its agent is stopped.{left} Press S to start it."),
+            Some(_) => format!("Your turn: {next}.{left}"),
+        },
+    }
+}
+
+fn tasks(n: usize) -> String {
+    match n {
+        1 => "1 task".into(),
+        n => format!("{n} tasks"),
+    }
+}
+
+fn next_who(u: &UnitView) -> Option<&str> {
+    u.tasks.iter().find(|t| !t.done).map(|t| t.who.as_str())
+}
+
+/// Open, then draft, merged, closed; the README's merge order within each.
+fn pr_rank(state: Option<&str>) -> u8 {
+    match state {
+        Some("open") => 0,
+        Some("draft") => 1,
+        Some("merged") => 2,
+        Some("closed") => 3,
+        _ => 4,
+    }
+}
+
+/// A PR as a card that opens it in the browser.
+fn pr_card(i: usize, p: &UnitPr, cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let s = &a.base.status;
+    let text = &a.base.text;
+    let dot = match p.state.as_deref() {
+        Some("open") => s.ok.color.0,
+        Some("merged") => s.owed.color.0,
+        Some("closed") => s.danger.color.0,
+        _ => text.tertiary.0,
     };
-    tile.bg(fill)
-        .child(Icon::new(icon).size(px(a.base.icon.size)).text_color(color))
+    let url = p.url.clone();
+    let state = p.state.as_deref().unwrap_or("unknown");
+    div()
+        .id(("board-pr", i))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(a.frame.radius.control))
+        .border_1()
+        .border_color(text.chrome.alpha(0.1))
+        .when(url.is_some(), |el| {
+            el.cursor_pointer().hover(|el| el.bg(a.base.fill.hover.0))
+        })
+        .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(dot))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    a.text(div(), &a.base.text_style.body)
+                        .truncate()
+                        .text_color(text.primary.0)
+                        .child(p.title.clone().unwrap_or_else(|| p.label.clone())),
+                )
+                .child(
+                    a.text(div(), &a.base.text_style.mono_meta)
+                        .text_color(a.accent.accent)
+                        .child(format!("{} · {state}", p.label)),
+                ),
+        )
+        .when(url.is_some(), |el| {
+            el.child(
+                Icon::new(IconName::ExternalLink)
+                    .size(px(a.base.icon.size_small))
+                    .text_color(text.tertiary.0),
+            )
+        })
+        .on_click(move |_, _, cx| {
+            if let Some(url) = &url {
+                cx.open_url(url);
+            }
+        })
 }
 
 /// The ↵ cap a selected row carries.
