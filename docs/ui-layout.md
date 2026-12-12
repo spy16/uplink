@@ -95,8 +95,8 @@ count chip (mono 11, fill white .07, radius 7).
 
 **Your turn** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
 unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
-filters as chips with counts: All · Unread · @you · @agent (F cycles them). Review rows leave the list; the
-`reviews.stats` bar slot counts them, and the counts and the sidebar badge leave them out.
+filters as chips with counts: All · Unread · @you · @agent (F cycles them). The board lists units only: the
+`reviews.stats` bar slot counts reviews, and a failed schedule is a red badge on Schedules.
 
 **Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 

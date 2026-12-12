@@ -4,6 +4,7 @@ use gpui::{
 };
 use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::{Icon, IconName};
+use uplink_api::Target;
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
@@ -38,15 +39,22 @@ impl UiPlugin for SchedulesUi {
         ID
     }
 
-    fn pages(&self, _: &App) -> Vec<Page> {
+    /// Failed entries, from the board's rows.
+    fn pages(&self, cx: &App) -> Vec<Page> {
+        let failed = uplink_ui::board(cx)
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .filter(|r| matches!(r.target, Target::Plugin { plugin, .. } if plugin == ID))
+            .count();
         vec![Page {
             route: route(),
             title: "Schedules".into(),
             icon: IconName::Calendar,
             pinned: false,
-            badge: None,
+            badge: (failed > 0).then_some(failed),
             live: None,
-            alert: false,
+            alert: failed > 0,
         }]
     }
 

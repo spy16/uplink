@@ -106,11 +106,8 @@ impl BoardScreen {
         let mut yours = Vec::new();
         let mut rest = Vec::new();
         for s in board.sections {
-            let (pinned, rows): (Vec<ApiRow>, Vec<ApiRow>) = s
-                .rows
-                .into_iter()
-                .filter(|r| !review(r))
-                .partition(|r| r.week);
+            let (pinned, rows): (Vec<ApiRow>, Vec<ApiRow>) =
+                s.rows.into_iter().filter(is_unit).partition(|r| r.week);
             week.extend(pinned);
             match s.lane {
                 Lane::Pinned => {}
@@ -312,18 +309,18 @@ impl BoardScreen {
     }
 }
 
-/// A row the reviews plugin adds: the `reviews.stats` bar slot counts them.
-fn review(r: &ApiRow) -> bool {
-    r.kind == Kind::Pr && matches!(r.target, Target::Plugin { .. })
+/// Plugins' rows count on their own sidebar pages; the board lists units.
+fn is_unit(r: &ApiRow) -> bool {
+    matches!(r.target, Target::Unit(_))
 }
 
-/// A lane's rows, less reviews.
+/// A lane's units.
 pub(super) fn count(board: &Board, lane: Lane) -> usize {
     board
         .sections
         .iter()
         .find(|s| s.lane == lane)
-        .map_or(0, |s| s.rows.iter().filter(|r| !review(r)).count())
+        .map_or(0, |s| s.rows.iter().filter(|r| is_unit(r)).count())
 }
 
 /// Your turn split by how long each row has waited, oldest first.
