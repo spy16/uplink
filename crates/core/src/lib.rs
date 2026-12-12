@@ -21,6 +21,7 @@ pub mod checkout;
 pub mod config;
 pub mod control;
 pub mod feedback;
+pub mod git;
 pub mod github;
 pub mod http;
 pub mod keymap;
@@ -97,6 +98,9 @@ pub enum Error {
 
     #[error("cannot read {what} from {value:?}")]
     Invalid { what: String, value: String },
+
+    #[error("git: {0}")]
+    Git(String),
 
     #[error("GitHub: {0}")]
     Github(String),
