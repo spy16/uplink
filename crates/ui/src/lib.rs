@@ -34,6 +34,7 @@ use gpui::{
 use gpui_kit::component::Root;
 use uplink_api::Host;
 
+pub use boards::get as board;
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
 pub use plugin::{Command, Hint, Page, Route, Status, UiPlugin};
 pub use prompt::{edit, prompt, prompt_described, prompt_previewed};

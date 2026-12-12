@@ -46,6 +46,8 @@ pub struct Row {
     pub mark: Option<Mark>,
     /// Its agent's session is up.
     pub live: bool,
+    /// Pinned for this week.
+    pub week: bool,
     pub kind: Kind,
     pub target: Target,
 }

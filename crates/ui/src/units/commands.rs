@@ -116,6 +116,12 @@ pub fn surface(slug: &str, window: &mut Window, cx: &mut App) {
     with_units(window, cx, move |u| u.surface(&slug));
 }
 
+/// Pins a unit for this week, or unpins it.
+pub fn week(slug: &str, on: bool, window: &mut Window, cx: &mut App) {
+    let slug = slug.to_string();
+    with_units(window, cx, move |u| u.week(&slug, on));
+}
+
 /// The palette's entries for one unit.
 pub fn for_unit(slug: &str) -> Vec<Command> {
     let s = |slug: &str| slug.to_string();

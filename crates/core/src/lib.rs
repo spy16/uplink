@@ -92,6 +92,9 @@ pub enum Error {
     #[error("{0} is pinned and stays open")]
     Pinned(String),
 
+    #[error("{0} units are pinned this week already")]
+    WeekFull(usize),
+
     #[error("a unit needs a title")]
     NoTitle,
 

@@ -164,6 +164,7 @@ impl Plugin for Reviews {
                 fresh: false,
                 mark: Some(Mark::Urgent),
                 live: false,
+                week: false,
                 kind: Kind::Pr,
                 target: Target::Plugin {
                     plugin: ID,
@@ -187,6 +188,7 @@ impl Plugin for Reviews {
             fresh: false,
             mark: None,
             live: reviews.iter().any(|r| r.live),
+            week: false,
             kind: Kind::Pr,
             target: Target::Plugin {
                 plugin: ID,

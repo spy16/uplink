@@ -59,6 +59,12 @@ enum Cmd {
     },
     /// Bring a deferred unit back now.
     Surface { slug: String },
+    /// Pin a unit for this week, or unpin it with --off. Pins end on Monday.
+    Week {
+        slug: String,
+        #[arg(long)]
+        off: bool,
+    },
     /// Close a unit with what came of it.
     Close {
         slug: String,
@@ -326,6 +332,7 @@ fn exec(cli: Cli) -> Result<()> {
             message,
         } => units.defer(&slug, when.as_deref().unwrap_or(""), &message)?,
         Cmd::Surface { slug } => units.surface(&slug)?,
+        Cmd::Week { slug, off } => units.week(&slug, !off)?,
         Cmd::Close { slug, message } => units.close(&slug, &message)?,
         Cmd::Reopen { slug } => units.reopen(&slug)?,
         Cmd::Start { slug } => {
