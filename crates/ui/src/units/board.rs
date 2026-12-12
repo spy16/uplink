@@ -9,12 +9,12 @@ use gpui::{
     relative,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use uplink_api::core::workspace::WEEK_MAX;
 use uplink_api::{Board, Lane, Row as ApiRow, Target, TaskView, Turn, UnitPr, UnitView};
 
 use super::{
-    AddTask, Close, Defer, NextFilter, Open, Start, Surface, ToggleWeek, commands, unit_route,
+    AddTask, Close, Defer, NextFilter, Open, OpenPr1, OpenPr2, OpenPr3, OpenPr4, Start, Surface,
+    ToggleWeek, commands, unit_route,
 };
 use crate::appearance::{self, Density, Group, Surface as Panel};
 use crate::boards::Boards;
@@ -221,6 +221,17 @@ impl BoardScreen {
         self.on_unit(window, cx, |slug, w, cx| commands::week(&slug, on, w, cx));
     }
 
+    /// Opens the preview's `i`th PR in the browser.
+    fn open_pr(&mut self, i: usize, cx: &mut Context<Self>) {
+        let url = self
+            .preview
+            .as_ref()
+            .and_then(|u| shown_prs(u).get(i)?.url.clone());
+        if let Some(url) = url {
+            cx.open_url(&url);
+        }
+    }
+
     fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.list.read(cx).selected().cloned() else {
             return;
@@ -327,11 +338,8 @@ impl BoardScreen {
                 .text_color(text.tertiary.0)
                 .child(title)
         };
-        let mut prs: Vec<&UnitPr> = u.prs.iter().collect();
-        prs.sort_by_key(|p| pr_rank(p.state.as_deref()));
-        let prs = prs
+        let prs = shown_prs(u)
             .into_iter()
-            .take(PREVIEW_PRS)
             .enumerate()
             .map(|(i, p)| pr_card(i, p, cx));
         let next = open.iter().take(PREVIEW_TASKS).map(|t| {
@@ -534,6 +542,7 @@ impl Screen for BoardScreen {
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
             Hint::new("P", "This week"),
+            Hint::new("1–4", "Open PR"),
             Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
             Hint::new("T", "Add task"),
@@ -586,6 +595,10 @@ impl Render for BoardScreen {
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
             .on_action(cx.listener(|this, _: &NextFilter, _, cx| this.next_filter(cx)))
             .on_action(cx.listener(|this, _: &ToggleWeek, w, cx| this.toggle_week(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenPr1, _, cx| this.open_pr(0, cx)))
+            .on_action(cx.listener(|this, _: &OpenPr2, _, cx| this.open_pr(1, cx)))
+            .on_action(cx.listener(|this, _: &OpenPr3, _, cx| this.open_pr(2, cx)))
+            .on_action(cx.listener(|this, _: &OpenPr4, _, cx| this.open_pr(3, cx)))
             .on_action(cx.listener(|this, _: &Defer, w, cx| this.on_unit(w, cx, commands::defer)))
             .on_action(
                 cx.listener(|this, _: &AddTask, w, cx| this.on_unit(w, cx, commands::add_task)),
@@ -880,7 +893,15 @@ fn next_who(u: &UnitView) -> Option<&str> {
     u.tasks.iter().find(|t| !t.done).map(|t| t.who.as_str())
 }
 
-/// Open, then draft, merged, closed; the README's merge order within each.
+/// The PRs the preview lists: open, then draft, merged, closed, in the
+/// README's merge order within each.
+fn shown_prs(u: &UnitView) -> Vec<&UnitPr> {
+    let mut prs: Vec<&UnitPr> = u.prs.iter().collect();
+    prs.sort_by_key(|p| pr_rank(p.state.as_deref()));
+    prs.truncate(PREVIEW_PRS);
+    prs
+}
+
 fn pr_rank(state: Option<&str>) -> u8 {
     match state {
         Some("open") => 0,
@@ -891,7 +912,7 @@ fn pr_rank(state: Option<&str>) -> u8 {
     }
 }
 
-/// A PR as a card that opens it in the browser.
+/// A PR as a card that opens it in the browser, on a click or its number.
 fn pr_card(i: usize, p: &UnitPr, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
     let s = &a.base.status;
@@ -937,11 +958,7 @@ fn pr_card(i: usize, p: &UnitPr, cx: &App) -> impl IntoElement {
                 ),
         )
         .when(url.is_some(), |el| {
-            el.child(
-                Icon::new(IconName::ExternalLink)
-                    .size(px(a.base.icon.size_small))
-                    .text_color(text.tertiary.0),
-            )
+            el.child(widgets::keycap(&(i + 1).to_string(), cx))
         })
         .on_click(move |_, _, cx| {
             if let Some(url) = &url {

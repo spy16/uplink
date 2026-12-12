@@ -22,7 +22,8 @@ pub const ID: &str = "units";
 actions!(
     units,
     [
-        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, ToggleWeek, NextFilter
+        Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, ToggleWeek, NextFilter,
+        OpenPr1, OpenPr2, OpenPr3, OpenPr4
     ]
 );
 
@@ -108,6 +109,10 @@ impl UiPlugin for Core {
             KeyBinding::new("u", Surface, Some("Board && !Input")),
             KeyBinding::new("f", NextFilter, Some("Board && !Input")),
             KeyBinding::new("p", ToggleWeek, Some("Board && !Input")),
+            KeyBinding::new("1", OpenPr1, Some("Board && !Input")),
+            KeyBinding::new("2", OpenPr2, Some("Board && !Input")),
+            KeyBinding::new("3", OpenPr3, Some("Board && !Input")),
+            KeyBinding::new("4", OpenPr4, Some("Board && !Input")),
             KeyBinding::new("cmd-n", NewUnit, Some("Shell")),
             KeyBinding::new("cmd-shift-j", NextOnYou, None),
             KeyBinding::new("cmd-enter", unit::StartAgent, Some("Unit")),
