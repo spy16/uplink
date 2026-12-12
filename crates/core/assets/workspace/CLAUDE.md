@@ -74,7 +74,7 @@ uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
 uplink surface <slug>
 uplink close <slug> -m <what happened>    # stops the agent, moves the unit to closed/
 uplink reopen <slug>                      # moves closed/<slug> back to units/, open
-uplink send <slug> <text…>                # hand another unit's agent something
+uplink send <slug> <text…>                # hand another unit's agent something; `control` reaches control
 uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
 uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
 uplink review <pr>… [-m <note>]           # one reviewer session for these PRs; ls · attach <id>
