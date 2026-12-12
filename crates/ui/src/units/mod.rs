@@ -1,6 +1,7 @@
 //! The core's screens: the board and a unit with its agent. Contributed
 //! through [`UiPlugin`] like any plugin, but always on.
 
+mod avatar;
 mod board;
 mod commands;
 mod unit;

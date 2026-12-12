@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, SharedString,
-    Subscription, WeakEntity, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
-    relative,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    SharedString, Subscription, WeakEntity, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px, relative,
 };
 use gpui_kit::assets::IconName;
 use uplink_api::core::workspace::WEEK_MAX;
@@ -14,7 +14,7 @@ use uplink_api::{Board, Lane, Row as ApiRow, Target, TaskView, Turn, UnitPr, Uni
 
 use super::{
     AddTask, Close, Defer, NextFilter, Open, OpenPr1, OpenPr2, OpenPr3, OpenPr4, Start, Surface,
-    ToggleWeek, commands, unit_route,
+    ToggleWeek, avatar, commands, unit_route,
 };
 use crate::appearance::{self, Density, Group, Surface as Panel};
 use crate::boards::Boards;
@@ -34,6 +34,8 @@ const PREVIEW_WIDTH: f32 = 420.;
 /// How many PRs and next tasks the preview lists.
 const PREVIEW_PRS: usize = 4;
 const PREVIEW_TASKS: usize = 3;
+const EMBLEM: f32 = 52.;
+const NEXT_AVATAR: f32 = 18.;
 /// The blocks a row's progress is drawn in.
 const BLOCKS: usize = 10;
 
@@ -308,11 +310,25 @@ impl BoardScreen {
                 .flex_col()
                 .gap(px(10.))
                 .child(
-                    a.text(div(), &types.label)
-                        .text_color(white.alpha(0.85))
-                        .child(state_label(u)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .child(avatar::blob(&u.slug, EMBLEM, None, cx))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .child(
+                                    a.text(div(), &types.label)
+                                        .text_color(white.alpha(0.85))
+                                        .child(state_label(u)),
+                                )
+                                .child(a.text(div(), &types.title).child(u.title.clone())),
+                        ),
                 )
-                .child(a.text(div(), &types.title).child(u.title.clone()))
                 .child(div().flex().flex_wrap().gap(px(8.)).children(
                     pills.into_iter().flatten().map(|pill| {
                         a.text(div(), &types.meta)
@@ -347,7 +363,16 @@ impl BoardScreen {
                 .flex()
                 .items_start()
                 .gap(px(8.))
-                .child(widgets::owner(&t.who, &a))
+                .child(match t.who.as_str() {
+                    "agent" => avatar::blob(&u.slug, NEXT_AVATAR, None, cx),
+                    who => avatar::person(who, cx)
+                        .size(px(NEXT_AVATAR))
+                        .flex_shrink_0()
+                        .into_any_element(),
+                })
+                .when(!matches!(t.who.as_str(), "agent" | "you"), |el| {
+                    el.child(widgets::owner(&t.who, &a))
+                })
                 .child(
                     a.text(div(), &types.body)
                         .min_w_0()
@@ -754,31 +779,23 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// Who the row waits on, as a disc in their colour. A unit whose agent is
-/// mid-turn wears a turning ring; an unread one an accent dot.
+/// The unit's blob, changing shape inside a turning ring while its agent
+/// works. A person badge says the move is a person's; `?` that the agent asks.
 fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
+    let surface = a.surface(Panel::Card);
     let working = r.lane == Lane::Working;
-    let inner = if working { size - 8. } else { size };
-    let letter = if r.asking {
-        "?".to_string()
-    } else {
-        r.who
-            .chars()
-            .next()
-            .map_or("·".to_string(), |c| c.to_uppercase().to_string())
+    let slug = r.id.strip_prefix("unit:").unwrap_or(&r.id);
+    let badge = (size * 0.55).round();
+    let person = !working && !r.asking && r.who != "agent";
+    let live = working.then(|| ElementId::from(SharedString::from(format!("blob-{}", r.id))));
+    let corner = |el: Div, d: f32| {
+        el.absolute()
+            .size(px(d))
+            .rounded_full()
+            .border_2()
+            .border_color(surface)
     };
-    let disc = a
-        .text(div(), &a.base.text_style.label)
-        .size(px(inner))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .font_weight(FontWeight::BOLD)
-        .bg(color.alpha(0.16))
-        .text_color(color)
-        .child(letter);
     div()
         .relative()
         .size(px(size))
@@ -786,6 +803,7 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
+        .when(r.lane == Lane::Deferred, |el| el.opacity(0.5))
         .when(working, |el| {
             el.child(div().absolute().inset_0().child(widgets::spinner(
                 SharedString::from(format!("ring-{}", r.id)),
@@ -794,8 +812,37 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
                 cx,
             )))
         })
-        .child(disc)
-        .when(r.fresh, |el| {
+        .child(avatar::blob(
+            slug,
+            if working { size - 8. } else { size },
+            live,
+            cx,
+        ))
+        .when(person, |el| {
+            el.child(
+                corner(div(), badge)
+                    .right(px(-4.))
+                    .bottom(px(-4.))
+                    .bg(surface)
+                    .child(avatar::person(&r.who, cx)),
+            )
+        })
+        .when(r.asking, |el| {
+            el.child(
+                corner(a.text(div(), &a.base.text_style.label), UNREAD_DOT * 2.)
+                    .top(px(-4.))
+                    .right(px(-4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(9.))
+                    .font_weight(FontWeight::BOLD)
+                    .bg(a.base.status.warn.color.0)
+                    .text_color(gpui::white())
+                    .child("?"),
+            )
+        })
+        .when(r.fresh && !r.asking, |el| {
             el.child(
                 div()
                     .absolute()
@@ -804,7 +851,7 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
                     .size(px(UNREAD_DOT))
                     .rounded_full()
                     .border_1()
-                    .border_color(a.surface(Panel::Card))
+                    .border_color(surface)
                     .bg(a.accent.accent),
             )
         })

@@ -102,14 +102,20 @@ filters as chips with counts: All · Unread · @you · @agent (F cycles them). T
 
 | col | width | content |
 |---|---|---|
-| owner | 34 (22 compact) | a disc in the colour of who the row waits on, with their initial |
+| owner | 34 (22 compact) | the unit's blob, with a person badge when a person's move is next |
 | text | 1fr | title (`row_title`, ellipsis) over context (`meta`, secondary, ellipsis) |
 | mark | auto | the next task's mark as a pill, when it has one |
 | side | auto | progress as 10 blocks over the age (mono, "12h", "in 13h"); a selected row's age leads with an accent ↵ keycap |
 
-- **Owner** colours: you `lane.your_turn` · agent `owner_tag.agent` · a person `status.owed` · asking `status.warn`
-  with "?" · deferred `status.deferred`. Fill is the colour at .16. A unit whose agent is mid-turn has a
-  `status.working` ring turning around a smaller disc. An unread row has an 8px accent dot at the disc's top right.
+- **Blob**: a closed curve of 5–7 points around the centre, radii and hue seeded from the slug, so a unit
+  looks the same everywhere. Gradient from the hue (s .8, l .64) to hue + 55° (s .7, l .46), with a white .4
+  shine. A unit whose agent is mid-turn has a turning `status.working` ring around a smaller blob that morphs.
+  Deferred at .5 opacity.
+- **Badge** (bottom right, .55 of the tile): a head-and-shoulders silhouette when the next move is a person's,
+  in `lane.your_turn` for you, a hue from the name for anyone else. Asking: a `status.warn` "?" at the top right.
+  An unread row has an 8px accent dot at the top right.
+- **Owner** colours (ring and blocks): you `lane.your_turn` · agent `owner_tag.agent` · a person `status.owed` ·
+  asking `status.warn` · deferred `status.deferred`.
 - **Blocks** fill in the owner's colour, `status.ok` when every task is done, the stale colour when stale.
 - **Title**: semibold on an unread row; primary .74 on a read unit and on a deferred row.
 - **Context**: the next task, or
@@ -125,10 +131,11 @@ filters as chips with counts: All · Unread · @you · @agent (F cycles them). T
   `status.danger`.
 
 **Preview** (`preview = true`), 420 wide: a banner in the colour of whose move it is (a 135° gradient to a hue
-.08 on), white text: the state ("Agent stopped", "Your turn"), the title, pills (done / total, open tasks for
+.08 on), white text: the unit's blob (52) beside the state ("Agent stopped", "Your turn"), the title, pills (done / total, open tasks for
 the agent and for you, open PRs) and a progress bar. Under it: **Summary**, one or two sentences built from the
 state and the open tasks; **Pull requests**, at most 4, open → draft → merged → closed and the README's order
-within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks.
+within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
+led by an 18px avatar (the blob for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
 - Hints: `↵ Open · J K Move · P This week · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
