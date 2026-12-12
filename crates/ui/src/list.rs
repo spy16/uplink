@@ -7,8 +7,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, FocusHandle, Focusable, Hsla, MouseButton, Render,
-    ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, Context, Div, FocusHandle, Focusable, Hsla, MouseButton,
+    Pixels, Render, ScrollHandle, SharedString, Window, actions, canvas, div, point, prelude::*,
+    px,
 };
 
 use gpui_kit::assets::IconName;
@@ -210,8 +211,11 @@ impl<R: Row> List<R> {
                     .child(types.label.case(&section.title)),
             };
         let folded = self.folded(section);
+        // Where the header sits, so its first row scrolls into view with it.
+        let head_top: Rc<Cell<Option<Pixels>>> = Rc::default();
         let header = div()
             .id(section.title.clone())
+            .relative()
             .flex()
             .items_center()
             .gap(px(8.))
@@ -252,16 +256,27 @@ impl<R: Row> List<R> {
                         .text_color(a.base.text.secondary.0)
                         .child(aside),
                 )
+            })
+            .child({
+                let head_top = head_top.clone();
+                canvas(
+                    move |bounds, _, _| head_top.set(Some(bounds.top())),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
             });
         let shown = if folded { &[][..] } else { &section.rows[..] };
         let rows: Vec<Div> = shown
             .iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(i, row)| {
                 let id = row.id();
                 let selected = self.selected.as_ref() == Some(&id);
                 let content = row.render(selected, window, cx);
                 let reveal = self.reveal.clone();
                 let scroll = self.scroll.clone();
+                let head_top = (i == 0).then(|| head_top.clone());
                 div()
                     .relative()
                     .border_1()
@@ -293,9 +308,18 @@ impl<R: Row> List<R> {
                         el.child(
                             canvas(
                                 move |bounds, window, _| {
-                                    if reveal.replace(false) {
-                                        into_view(&scroll, bounds, window);
+                                    if !reveal.replace(false) {
+                                        return;
                                     }
+                                    let top = head_top.and_then(|t| t.get());
+                                    let bounds = match top {
+                                        Some(top) => Bounds::from_corners(
+                                            point(bounds.left(), top),
+                                            bounds.bottom_right(),
+                                        ),
+                                        None => bounds,
+                                    };
+                                    into_view(&scroll, bounds, window);
                                 },
                                 |_, _, _, _| {},
                             )
