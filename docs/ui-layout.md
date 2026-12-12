@@ -79,11 +79,10 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 
 Toolbar: "Board", subtitle counts (on you / working / owed).
 Content: one list of **lane panels**, every unit a row of the same shape: **This week**, **Your turn**,
-**Working**, **Owed**, **Deferred**. Empty lanes are hidden. `[appearance.board]` places what sits beside it:
+**Working**, **Owed**, **Deferred**. Empty lanes are hidden. `[appearance.board]`:
 
 ```toml
 [appearance.board]
-stats = "column"   # column: review tiles right of the list, 320 wide · top: above it · none
 preview = false    # true: the selected unit's open tasks and PRs, 420 wide, right of the list
 group = "lane"     # age: Your turn split into over a week · 1 to 7 days · today
 ```
@@ -97,8 +96,7 @@ count chip (mono 11, fill white .07, radius 7).
 **Your turn** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
 unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
 filters as chips with counts: All · Unread · @you · @agent (F cycles them). Review rows leave the list; the
-`reviews.tiles` slot counts them (urgent · drafts on you · with authors · reviewing), and the counts and the
-sidebar badge leave them out.
+`reviews.stats` bar slot counts them, and the counts and the sidebar badge leave them out.
 
 **Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 

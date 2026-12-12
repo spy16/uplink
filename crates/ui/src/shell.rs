@@ -91,14 +91,6 @@ pub struct Plugins(pub Rc<Vec<Rc<dyn UiPlugin>>>);
 
 impl Global for Plugins {}
 
-/// A plugin's slot by its `<id>.<slot>` name, while that plugin is on.
-pub fn plugin_slot(name: &str, cx: &App) -> Option<AnyElement> {
-    let (id, slot) = name.split_once('.')?;
-    let plugins = cx.try_global::<Plugins>()?.0.clone();
-    let plugin = plugins.iter().find(|p| p.id() == id && ctx::on(id, cx))?;
-    plugin.slot(slot, cx)
-}
-
 impl Shell {
     pub fn new(
         plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
@@ -718,7 +710,14 @@ impl Shell {
             "mode" if !a.themed() => mode_button(id("mode"), &a).into_any_element(),
             _ => match name.strip_prefix("plugin:") {
                 Some(plugin) => self.statuses(Some(plugin), &id("status"), cx),
-                None => plugin_slot(name, cx)?,
+                None => {
+                    let (plugin, slot) = name.split_once('.')?;
+                    let plugin = self
+                        .plugins
+                        .iter()
+                        .find(|p| p.id() == plugin && ctx::on(plugin, cx))?;
+                    plugin.slot(slot, cx)?
+                }
             },
         };
         Some(el)

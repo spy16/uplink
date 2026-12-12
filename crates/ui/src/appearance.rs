@@ -137,25 +137,13 @@ pub enum Density {
     Compact,
 }
 
-/// `[appearance.board]`: how the board lays out around its one list.
+/// `[appearance.board]`: what sits beside the board's one list, and how it splits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct BoardLayout {
-    pub stats: Stats,
     /// The selected unit's tasks and PRs beside the list.
     pub preview: bool,
     pub group: Group,
-}
-
-/// Where the board puts the review counts. A bar shows them anywhere with
-/// its `reviews.stats` slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Stats {
-    #[default]
-    Column,
-    Top,
-    None,
 }
 
 /// How Your turn is split.

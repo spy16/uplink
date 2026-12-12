@@ -1,5 +1,5 @@
 //! Every unit in one list: the week's pins, then what is on you, then what
-//! is in motion. Review counts and the selected unit sit beside it.
+//! is in motion. The selected unit can sit beside it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,10 +15,10 @@ use uplink_api::{Board, Kind, Lane, Row as ApiRow, Target, UnitView};
 use super::{
     AddTask, Close, Defer, NextFilter, Open, Start, Surface, ToggleWeek, commands, unit_route,
 };
-use crate::appearance::{self, Density, Group, Stats, Surface as Panel};
+use crate::appearance::{self, Density, Group, Surface as Panel};
 use crate::boards::Boards;
 use crate::list::{List, Row, Section};
-use crate::{Hint, Route, Screen, Span, boards, ctx, fmt, navigate, plugin_slot, widgets};
+use crate::{Hint, Route, Screen, Span, boards, ctx, fmt, navigate, widgets};
 
 /// The dot of a unit on you that you have not opened.
 const UNREAD_DOT: f32 = 8.;
@@ -29,9 +29,7 @@ const STALE_MS: i64 = 2 * DAY_MS;
 const ROTTING_MS: i64 = 5 * DAY_MS;
 /// The most characters of a title a section header quotes.
 const SHORT_TITLE: usize = 36;
-const STATS_WIDTH: f32 = 320.;
 const PREVIEW_WIDTH: f32 = 420.;
-const REVIEW_TILES: &str = "reviews.tiles";
 
 pub struct BoardScreen {
     this: WeakEntity<Self>,
@@ -314,7 +312,7 @@ impl BoardScreen {
     }
 }
 
-/// A row the reviews plugin adds: its counts show as tiles, not rows.
+/// A row the reviews plugin adds: the `reviews.stats` bar slot counts them.
 fn review(r: &ApiRow) -> bool {
     r.kind == Kind::Pr && matches!(r.target, Target::Plugin { .. })
 }
@@ -518,23 +516,13 @@ impl Focusable for BoardScreen {
 impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
-        let gap = a.frame.layout.panel_gap;
-        let layout = a.board;
-        let tiles = |stats: Stats, cx: &App| {
-            (layout.stats == stats)
-                .then(|| plugin_slot(REVIEW_TILES, cx))
-                .flatten()
-                .map(|t| widgets::panel(Panel::Card, cx).p(px(14.)).child(t))
-        };
-        let top = tiles(Stats::Top, cx);
-        let column = tiles(Stats::Column, cx).map(|t| t.w(px(STATS_WIDTH)).flex_shrink_0());
-        let preview = layout.preview.then(|| self.render_preview(cx));
+        let preview = a.board.preview.then(|| self.render_preview(cx));
         div()
             .key_context("Board")
             .size_full()
             .flex()
-            .flex_col()
-            .gap(px(gap))
+            .items_start()
+            .gap(px(a.frame.layout.panel_gap))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
             .on_action(cx.listener(|this, _: &NextFilter, _, cx| this.next_filter(cx)))
             .on_action(cx.listener(|this, _: &ToggleWeek, w, cx| this.toggle_week(w, cx)))
@@ -549,18 +537,8 @@ impl Render for BoardScreen {
             .on_action(cx.listener(|this, _: &Surface, w, cx| {
                 this.on_unit(w, cx, |s, w, cx| commands::surface(&s, w, cx))
             }))
-            .children(top)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_start()
-                    .gap(px(gap))
-                    .child(div().flex_1().min_w_0().h_full().child(self.list.clone()))
-                    .children(preview)
-                    .children(column),
-            )
+            .child(div().flex_1().min_w_0().h_full().child(self.list.clone()))
+            .children(preview)
     }
 }
 

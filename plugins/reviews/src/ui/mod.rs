@@ -54,8 +54,6 @@ struct Counts {
     working: Vec<String>,
     /// Drafts you have not submitted.
     waiting: usize,
-    /// Drafts whose reviewer raised something to you.
-    raised: usize,
     /// Submitted, waiting on the author.
     submitted: usize,
     /// The review loop is on.
@@ -174,7 +172,6 @@ impl UiPlugin for ReviewsUi {
     fn slot(&self, name: &str, cx: &App) -> Option<AnyElement> {
         match name {
             "stats" => stats(cx),
-            "tiles" => tiles(cx),
             _ => None,
         }
     }
@@ -325,89 +322,11 @@ fn count(reviews: &[ReviewView], auto: bool) -> Counts {
         match p.section() {
             _ if p.redraft().is_some() => c.working.push(p.key.clone()),
             Section::Reviewing => c.working.push(p.key.clone()),
-            Section::Draft => {
-                c.waiting += 1;
-                c.raised += usize::from(p.raised.is_some());
-            }
+            Section::Draft => c.waiting += 1,
             Section::Submitted => c.submitted += 1,
         }
     }
     c
-}
-
-/// The `tiles` slot: the same counts as `stats`, as large numbers for a
-/// screen to hold.
-fn tiles(cx: &App) -> Option<AnyElement> {
-    let c = counts(cx)?;
-    let a = appearance::get(cx);
-    let s = &a.base.status;
-    let loop_state = c.auto.then(|| match (c.full, c.auto_live) {
-        (true, _) => ("backlog full".to_string(), s.danger.color.0),
-        (false, 0) => ("auto".to_string(), s.ok.color.0),
-        (false, n) => (format!("auto · {n}"), s.working.color.0),
-    });
-    let tile = |n: usize, label: &'static str, color: gpui::Hsla| {
-        div()
-            .flex_1()
-            .min_w(px(96.))
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(a.frame.radius.control))
-            .bg(a.base.fill.raised.0)
-            .child(
-                a.text(div(), &a.base.text_style.title)
-                    .text_color(if n == 0 {
-                        a.base.text.tertiary.0
-                    } else {
-                        color
-                    })
-                    .child(n.to_string()),
-            )
-            .child(
-                a.text(div(), &a.base.text_style.meta)
-                    .text_color(a.base.text.secondary.0)
-                    .child(label),
-            )
-    };
-    Some(
-        div()
-            .id("reviews-tiles")
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .cursor_pointer()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        a.text(div(), &a.base.text_style.heading)
-                            .text_color(a.base.text.primary.0)
-                            .child("Reviews"),
-                    )
-                    .children(loop_state.map(|(text, color)| {
-                        a.text(div(), &a.base.text_style.meta)
-                            .text_color(color)
-                            .child(text)
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(tile(c.raised, "Urgent", s.danger.color.0))
-                    .child(tile(c.waiting, "Drafts on you", a.base.lane.needs_you.0))
-                    .child(tile(c.submitted, "With authors", s.owed.color.0))
-                    .child(tile(c.working.len(), "Reviewing", s.working.color.0)),
-            )
-            .on_click(|_, window, cx| navigate(list_route(), window, cx))
-            .into_any_element(),
-    )
 }
 
 /// The `stats` slot: drafts on you, PRs being reviewed, PRs with their
