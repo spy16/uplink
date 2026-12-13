@@ -83,7 +83,7 @@ Content: one list of **lane panels**, every unit a row of the same shape: **This
 
 ```toml
 [appearance.board]
-preview = false    # true: the selected unit's open tasks and PRs, 420 wide, right of the list
+preview = false    # true: the selected unit, 420 wide, right of the list (see Preview below)
 group = "lane"     # age: Your turn split into over a week · 1 to 7 days · today
 ```
 
@@ -98,35 +98,46 @@ unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The
 filters as chips with counts: All · Unread · @you · @agent (F cycles them). The board lists units only: the
 `reviews.stats` bar slot counts reviews, and a failed schedule is a red badge on Schedules.
 
-**Row**: grid, column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
+**Row**: column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 
 | col | width | content |
 |---|---|---|
-| tile | 28 (22 compact) | what the row is, see below |
-| text | 1fr | title (`row_title`, ellipsis) + context (`meta`, secondary, ellipsis) |
+| owner | 34 (22 compact) | the unit's blob, with a person badge when a person's move is next |
+| text | 1fr | title (`row_title`, ellipsis) over context (`meta`, secondary, ellipsis) |
 | mark | auto | the next task's mark as a pill, when it has one |
-| done | auto | "1/3" mono, tertiary |
-| age | 70 | mono 12 right-aligned ("12h", "47m", "in 13h"); selected row prefixes an accent ↵ keycap |
+| side | auto | progress as 10 blocks over the age (mono, "12h", "in 13h"); a selected row's age leads with an accent ↵ keycap |
 
-- **Tile**, a unit on you: **new** = `accent.soft` fill, 1px `accent.line`, an 8px accent dot · **asking** = question
-  bubble on the warn tint · **read** = terminal glyph, tertiary, no fill (accent when selected).
-  Other rows, fill white .06 and a 16px icon tinted by kind: PR = pull-request glyph (warn),
-  "N PRs ready" = check-circle (ok), failed schedule = warning triangle (danger), working = arc spinner (working),
-  owed = clock (owed), deferred = moon (deferred).
+- **Blob**: a closed curve of 5–7 points around the centre, radii and hue seeded from the slug, so a unit
+  looks the same everywhere. Gradient from the hue (s .8, l .64) to hue + 55° (s .7, l .46), with a white .4
+  shine. A unit whose agent is mid-turn has a turning `status.working` ring around a smaller blob that morphs.
+  Deferred at .5 opacity.
+- **Badge** (bottom right, .55 of the tile): a head-and-shoulders silhouette when the next move is a person's,
+  in `lane.your_turn` for you, a hue from the name for anyone else. Asking: a `status.warn` "?" at the top right.
+  An unread row has an 8px accent dot at the top right.
+- **Owner** colours (ring and blocks): you `lane.your_turn` · agent `owner_tag.agent` · a person `status.owed` ·
+  asking `status.warn` · deferred `status.deferred`.
+- **Blocks** fill in the owner's colour, `status.ok` when every task is done, the stale colour when stale.
 - **Title**: semibold on an unread row; primary .74 on a read unit and on a deferred row.
-- **Context**, a unit on you: the next task, its `@who` as a chip (`B.owner_tag`) and then its words;
+- **Context**: the next task, or
   "Waiting on your answer" in warn while its agent asks. Other lanes: what the agent is doing, who it waits on,
   why it is deferred.
 - **Mark** pills: Urgent `status.danger` · Blocked `status.warn` · To review `status.owed` · Ready to merge
   `status.ok` · Deploy pending `status.working`, each on its tint. An agent sets one with
   `uplink task mark <slug> <n> <mark>`; ticking the task ends it.
 - **Comfortable** (`B.rows.board_comfortable`): title over context.
-  **Compact** (`B.rows.board_compact`): context inline after title on one line; title max 64% width. Fits 22+ rows.
-- The subtitle counts the new rows ("2 new"). No row shows whether its agent is up.
-- **Stale / rotting**: a row on you or owed untouched 2 / 5 days. A 3px bar at the left edge, the age, the tile
-  fill (.14) and a unit's icon in `status.warn` / `status.danger`.
+  **Compact** (`B.rows.board_compact`): context inline after title, title max 50% width, blocks beside the age.
+- The subtitle counts the new rows ("2 new").
+- **Stale / rotting**: a row on you or owed untouched 2 / 5 days: the age and the blocks in `status.warn` /
+  `status.danger`.
+
+**Preview** (`preview = true`), 420 wide: a banner in the colour of whose move it is (a 135° gradient to a hue
+.08 on), white text: the unit's blob (52) beside the state ("Agent stopped", "Your turn"), the title, pills (done / total, open tasks for
+the agent and for you, open PRs) and a progress bar. Under it: **Summary**, one or two sentences built from the
+state and the open tasks; **Pull requests**, at most 4, open → draft → merged → closed and the README's order
+within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
+led by an 18px avatar (the blob for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
-- Hints: `↵ Open · J K Move · P This week · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+- Hints: `↵ Open · J K Move · P This week · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
 ## 3. Command palette (overlay on any screen; ⌘K)
 
