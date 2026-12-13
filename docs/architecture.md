@@ -55,6 +55,21 @@ A unit's README has Uplink's frontmatter above its closing `---` and the agent's
 A unit whose agent is mid-turn stays in the lane it will be in when the turn ends, last in it, with its activity
 line.
 
+## Events
+
+Each workspace has one bus (`host.bus(ws)`). File watchers, the GitHub poll and plugins publish on it;
+views and plugins subscribe with a filter.
+
+- **GitHub** is built in. One poll per workspace, as that workspace's `gh` login, asks about the PRs units name,
+  the PRs under review and what units watch: PRs and issues in one GraphQL call per 15, runs over REST at most
+  every 30 s until they finish. The poll runs at most every `[github] poll_secs` (15 s by default) and widens
+  so it spends at most a fifth of the hourly GraphQL points; under a fifth left, it waits for the reset.
+- **Slack** publishes the messages in watched threads as they arrive over Socket Mode. It never polls.
+- **Watches** (`uplink watch <slug> pr|issue|run|slack …`) live in `.uplink/watches.state.json`. A merge,
+  close or finished run ends them; a closed unit's are not polled.
+- News for a unit waits in `.uplink/feedback.state.json` until its agent is at its prompt. A unit's own PRs
+  reach it only with `[reviews] feedback`; an explicit watch always does.
+
 ## Sessions
 
 - One unit, one tmux session. Claude starts with `--session-id <id>`, then `--resume <id>`; `--settings`

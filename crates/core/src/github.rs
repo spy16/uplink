@@ -34,6 +34,9 @@ pub const DEFAULT_POLL_SECS: u64 = 15;
 const POLL_SHARE: f64 = 0.2;
 /// Under this share of the points left, polling waits for the reset.
 const RESERVE: f64 = 0.2;
+/// The least time between two asks about one run: each is a REST call of its
+/// own.
+const RUN_EVERY_MS: i64 = 30_000;
 /// Bumped when the cache's shape changes: a cache from another version is
 /// read as nothing seen yet, so an upgrade cannot replay old activity.
 const VERSION: u32 = 4;
@@ -135,9 +138,38 @@ pub struct Cache {
     #[serde(default)]
     pub viewer: String,
     pub prs: BTreeMap<Key, Pr>,
+    #[serde(default)]
+    pub issues: BTreeMap<Key, Issue>,
+    #[serde(default)]
+    pub runs: BTreeMap<Key, Run>,
     /// GitHub's GraphQL rate limit, as the fetch left it.
     #[serde(default)]
     pub budget: Option<Budget>,
+}
+
+/// An issue a unit watches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Issue {
+    /// `open` · `closed`.
+    pub state: String,
+    pub title: String,
+    pub url: String,
+    /// As [`Pr::cursor`].
+    pub cursor: String,
+}
+
+/// A GitHub Actions run a unit watches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub name: String,
+    /// `queued` · `in_progress` · `completed` …
+    pub status: String,
+    /// `success` · `failure` · `cancelled` …, once completed.
+    pub conclusion: Option<String>,
+    pub url: String,
+    /// When it was last asked about, by this machine's clock.
+    #[serde(default)]
+    pub checked_ms: i64,
 }
 
 /// What the last poll cost and what the account has left this hour.
@@ -168,9 +200,23 @@ pub enum Kind {
     Approved,
     Merged,
     Closed,
+    RunFailed,
+    RunPassed,
 }
 
 // ===== public API =====
+
+/// A run's key, `owner/repo/actions/runs/<id>`, from its link, or from
+/// `owner/repo` and its id.
+pub fn run_key(raw: &str, id: Option<&str>) -> Option<Key> {
+    let (repo, id) = match raw.split_once("/actions/runs/") {
+        Some((_, rest)) => (owner_repo(raw)?, rest.split(['/', '?', '#']).next()?),
+        None => (raw.trim().to_string(), id?),
+    };
+    id.parse::<u64>().ok()?;
+    split(&format!("{repo}#1"))?;
+    Some(format!("{repo}/actions/runs/{id}"))
+}
 
 /// `owner/repo#n` for a ref, using `org` for a bare `repo#n` — or nothing, if
 /// it names no owner and there is no org to assume.
@@ -243,24 +289,45 @@ impl Kind {
     pub fn actionable(self) -> bool {
         matches!(
             self,
-            Kind::ChangesRequested | Kind::Reviewed | Kind::Comments(_) | Kind::ChecksFailing
+            Kind::ChangesRequested
+                | Kind::Reviewed
+                | Kind::Comments(_)
+                | Kind::ChecksFailing
+                | Kind::RunFailed
+        )
+    }
+
+    /// Whether nothing more will happen on what it is about.
+    pub fn ends(self) -> bool {
+        matches!(
+            self,
+            Kind::Merged | Kind::Closed | Kind::RunFailed | Kind::RunPassed
         )
     }
 }
 
-/// Asks GitHub about every key, [`CHUNK`] at a time. Returns the new cache
-/// and what changed against `previous`. Keys GitHub does not know are left
-/// out; a chunk that fails keeps its PRs as `previous` had them. Fails only
-/// when every chunk does.
-pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Event>)> {
+/// Asks GitHub about every PR and issue, [`CHUNK`] at a time in one GraphQL
+/// call each, and about each run not yet finished. Returns the new cache and
+/// what changed against `previous`. Keys GitHub does not know are left out; a
+/// chunk that fails keeps its items as `previous` had them. Fails only when
+/// every chunk does.
+pub fn fetch(
+    keys: &[Key],
+    issues: &[Key],
+    runs: &[Key],
+    previous: &Cache,
+    env: &Env,
+) -> Result<(Cache, Vec<Event>)> {
     let mut next = Cache {
         version: VERSION,
         fetched_ms: time::now_ms(),
         viewer: previous.viewer.clone(),
         prs: BTreeMap::new(),
+        issues: BTreeMap::new(),
+        runs: BTreeMap::new(),
         budget: previous.budget,
     };
-    if keys.is_empty() {
+    if keys.is_empty() && issues.is_empty() && runs.is_empty() {
         return Ok((next, Vec::new()));
     }
     let viewer = http::viewer(env)?;
@@ -270,7 +337,12 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
     let mut cost = 0;
     let mut answered = false;
     let mut failed = None;
-    for chunk in keys.chunks(CHUNK) {
+    let items: Vec<(&Key, bool)> = keys
+        .iter()
+        .map(|k| (k, false))
+        .chain(issues.iter().map(|k| (k, true)))
+        .collect();
+    for chunk in items.chunks(CHUNK) {
         let data = match http::graphql(&query(chunk, base, &viewer), env) {
             // GitHub answers a rejected query, a rate limit or a bad token
             // with only `errors`. Taking that as "no PRs" would forget every
@@ -287,9 +359,12 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
         let data = match data {
             Ok(d) => d,
             Err(e) => {
-                for k in chunk {
-                    if let Some(pr) = base.and_then(|b| b.prs.get(k)) {
-                        next.prs.insert(k.clone(), pr.clone());
+                for (k, _) in chunk {
+                    if let Some(pr) = base.and_then(|b| b.prs.get(*k)) {
+                        next.prs.insert((*k).clone(), pr.clone());
+                    }
+                    if let Some(issue) = base.and_then(|b| b.issues.get(*k)) {
+                        next.issues.insert((*k).clone(), issue.clone());
                     }
                 }
                 failed = Some(e);
@@ -308,15 +383,63 @@ pub fn fetch(keys: &[Key], previous: &Cache, env: &Env) -> Result<(Cache, Vec<Ev
                 .and_then(time::from_rfc3339)
                 .unwrap_or(0),
         });
-        for (i, k) in chunk.iter().enumerate() {
-            let node = &data[format!("p{i}")]["pullRequest"];
+        for (i, (k, issue)) in chunk.iter().enumerate() {
+            let node = &data[format!("p{i}")];
+            if *issue {
+                let node = &node["issue"];
+                if node.is_null() {
+                    continue;
+                }
+                let old = base.and_then(|b| b.issues.get(*k));
+                let (it, mut found) = read_issue(k, node, old, &viewer);
+                events.append(&mut found);
+                next.issues.insert((*k).clone(), it);
+                continue;
+            }
+            let node = &node["pullRequest"];
             if node.is_null() {
                 continue;
             }
-            let old = base.and_then(|b| b.prs.get(k));
+            let old = base.and_then(|b| b.prs.get(*k));
             let (pr, mut found) = read_pr(k, node, old, &viewer);
             events.append(&mut found);
-            next.prs.insert(k.clone(), pr);
+            next.prs.insert((*k).clone(), pr);
+        }
+    }
+    for k in runs {
+        let old = previous.runs.get(k);
+        if let Some(old) =
+            old.filter(|r| r.status == "completed" || next.fetched_ms - r.checked_ms < RUN_EVERY_MS)
+        {
+            next.runs.insert(k.clone(), old.clone());
+            continue;
+        }
+        match http::read(&format!("/repos/{k}"), None, env) {
+            Ok(body) => {
+                answered = true;
+                let run = Run {
+                    checked_ms: next.fetched_ms,
+                    ..read_run(&body)
+                };
+                if run.status == "completed" {
+                    let kind = match run.conclusion.as_deref() {
+                        Some("success" | "skipped" | "neutral") => Kind::RunPassed,
+                        _ => Kind::RunFailed,
+                    };
+                    events.push(Event {
+                        key: k.clone(),
+                        kind,
+                        by: None,
+                    });
+                }
+                next.runs.insert(k.clone(), run);
+            }
+            Err(e) => {
+                if let Some(run) = old {
+                    next.runs.insert(k.clone(), run.clone());
+                }
+                failed = Some(e);
+            }
         }
     }
     match failed {
@@ -499,15 +622,32 @@ fn landed(reviews: &Value, viewer: &str, head: &str, event: &str, since_ms: i64)
     })
 }
 
-fn query(keys: &[Key], base: Option<&Cache>, viewer: &str) -> String {
+fn query(items: &[(&Key, bool)], base: Option<&Cache>, viewer: &str) -> String {
     let mut q = String::from("query {");
-    for (i, k) in keys.iter().enumerate() {
+    for (i, (k, issue)) in items.iter().enumerate() {
         let Some((owner, name, number)) = split(k) else {
             continue;
         };
+        if *issue {
+            let since = base
+                .and_then(|b| b.issues.get(*k))
+                .map(|it| it.cursor.as_str())
+                .filter(|c| !c.is_empty());
+            let timeline = since.map_or(String::new(), |since| {
+                format!(
+                    " timelineItems(since: {since:?}, first: {TIMELINE}, itemTypes: [ISSUE_COMMENT]) \
+                     {{ nodes {{ __typename ... on IssueComment {{ createdAt author {{ __typename login }} }} }} }}"
+                )
+            });
+            q.push_str(&format!(
+                " p{i}: repository(owner: {owner:?}, name: {name:?}) {{ issue(number: {number}) \
+                 {{ state title url updatedAt{timeline} }} }}"
+            ));
+            continue;
+        }
         // A PR seen before asks for its timeline since then; one never seen
         // only stamps, so the first refresh after adding it says nothing.
-        let timeline = match base.and_then(|b| b.prs.get(k)).map(|p| p.cursor.as_str()) {
+        let timeline = match base.and_then(|b| b.prs.get(*k)).map(|p| p.cursor.as_str()) {
             Some(since) if !since.is_empty() => format!(
                 " timelineItems(since: {since:?}, first: {TIMELINE}, itemTypes: [PULL_REQUEST_REVIEW, ISSUE_COMMENT]) \
                  {{ nodes {{ __typename \
@@ -633,6 +773,66 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
         }
     }
     (pr, events)
+}
+
+/// One issue from the response: comments by anyone but you since the
+/// cursor, and its closing.
+fn read_issue(key: &str, node: &Value, old: Option<&Issue>, viewer: &str) -> (Issue, Vec<Event>) {
+    let state = match node["state"].as_str() {
+        Some("OPEN") => "open",
+        _ => "closed",
+    };
+    let mut issue = Issue {
+        state: state.into(),
+        title: str_of(&node["title"]),
+        url: str_of(&node["url"]),
+        cursor: old.map(|o| o.cursor.clone()).unwrap_or_default(),
+    };
+    let Some(old) = old else {
+        issue.cursor = str_of(&node["updatedAt"]);
+        return (issue, Vec::new());
+    };
+    let mut events = Vec::new();
+    for item in node["timelineItems"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let at = str_of(&item["createdAt"]);
+        if at.is_empty() || at.as_str() <= old.cursor.as_str() {
+            continue;
+        }
+        if at > issue.cursor {
+            issue.cursor = at;
+        }
+        let by = str_of(&item["author"]["login"]);
+        if by == viewer || item["author"]["__typename"].as_str() == Some("Bot") {
+            continue;
+        }
+        events.push(Event {
+            key: key.to_string(),
+            kind: Kind::Comments(1),
+            by: Some(by),
+        });
+    }
+    if old.state != issue.state && state == "closed" {
+        events.push(Event {
+            key: key.to_string(),
+            kind: Kind::Closed,
+            by: None,
+        });
+    }
+    (issue, events)
+}
+
+fn read_run(body: &Value) -> Run {
+    Run {
+        name: str_of(&body["name"]),
+        status: str_of(&body["status"]),
+        conclusion: body["conclusion"].as_str().map(str::to_string),
+        url: str_of(&body["html_url"]),
+        checked_ms: 0,
+    }
 }
 
 fn threads(node: &Value, resolved: bool) -> u32 {
@@ -793,6 +993,23 @@ mod tests {
         merged["state"] = json!("MERGED");
         let (_, events) = read_pr(KEY, &merged, Some(&pr), ME);
         assert_eq!(kinds(&events), [Kind::Merged]);
+    }
+
+    #[test]
+    fn an_issue_reports_others_comments_and_its_closing() {
+        let issue = |state: &str, timeline: Value| {
+            json!({"state": state, "title": "t", "url": "u", "updatedAt": "2026-10-01T00:00:00Z",
+                   "timelineItems": {"nodes": timeline}})
+        };
+        let (old, events) = read_issue(KEY, &issue("OPEN", json!([])), None, ME);
+        assert!(events.is_empty());
+        let timeline = json!([
+            {"createdAt": "2026-10-02T00:00:00Z", "author": {"__typename": "User", "login": "alex"}},
+            {"createdAt": "2026-10-02T01:00:00Z", "author": {"__typename": "User", "login": ME}},
+        ]);
+        let (new, events) = read_issue(KEY, &issue("CLOSED", timeline), Some(&old), ME);
+        assert_eq!(kinds(&events), [Kind::Comments(1), Kind::Closed]);
+        assert_eq!(new.cursor, "2026-10-02T01:00:00Z");
     }
 
     #[test]

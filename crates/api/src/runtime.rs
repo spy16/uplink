@@ -141,9 +141,15 @@ fn github(host: Arc<Host>) {
                     .get(name)
                     .is_some_and(|(until, _)| Instant::now() < *until);
                 if !waiting {
-                    match ws.refresh_prs(false) {
-                        Ok(changed) => {
+                    match ws.refresh_github(false) {
+                        Ok((changed, events)) => {
                             failing.remove(name);
+                            for event in events {
+                                host.publish(Event::Github {
+                                    workspace: name.to_string(),
+                                    event,
+                                });
+                            }
                             if changed {
                                 host.publish(Event::Prs {
                                     workspace: name.to_string(),
@@ -163,7 +169,7 @@ fn github(host: Arc<Host>) {
                     }
                 }
                 if let Err(e) = ws.deliver_feedback() {
-                    eprintln!("uplink: {name}: PR feedback: {e}");
+                    eprintln!("uplink: {name}: news for agents: {e}");
                 }
             }
             std::thread::sleep(GITHUB_STEP);

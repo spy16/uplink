@@ -13,7 +13,7 @@ mod runtime;
 pub mod units;
 mod view;
 
-pub use bus::Event;
+pub use bus::{Bus, Event};
 pub use host::Host;
 pub use plugin::Plugin;
 #[cfg(feature = "runtime")]

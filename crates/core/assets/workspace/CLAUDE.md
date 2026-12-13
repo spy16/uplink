@@ -87,6 +87,7 @@ uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
 uplink review <pr>… [-m <note>]           # one reviewer session for these PRs; ls · attach <id>
 uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin
 uplink slack notify [text…]               # DM the person on Slack
+uplink watch <slug> pr|issue|run|slack <ref…>   # hear about it at your prompt; unwatch to stop; bare lists
 uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|off <key>   # when: cron, @every 1h, tomorrow 9am
 ```
 

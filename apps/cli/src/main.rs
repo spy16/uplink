@@ -105,6 +105,19 @@ enum Cmd {
         #[command(subcommand)]
         cmd: SchedCmd,
     },
+    /// Hear about something at the unit's prompt: `pr <ref>`, `issue <ref>`,
+    /// `run <link>` or `slack <channel> <ts>`. Without one, lists the watches.
+    Watch {
+        slug: Option<String>,
+        kind: Option<String>,
+        what: Vec<String>,
+    },
+    /// Stop hearing about it.
+    Unwatch {
+        slug: String,
+        kind: String,
+        what: Vec<String>,
+    },
     /// Post to Slack as the bot.
     Slack {
         #[command(subcommand)]
@@ -367,6 +380,31 @@ fn exec(cli: Cli) -> Result<()> {
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
         Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
         Cmd::Slack { cmd } => slack(&host, &name, cmd)?,
+        Cmd::Watch { slug, kind, what } => {
+            let ws = host.core(&name)?;
+            match (slug, kind) {
+                (Some(slug), Some(kind)) => {
+                    let subject = ws.subject(&kind, &what)?;
+                    if !ws.watch(&slug, subject.clone())? {
+                        println!("{slug} already watches {}", subject.label());
+                    }
+                }
+                (slug, _) => {
+                    for w in ws.watches().0 {
+                        if slug.as_ref().is_none_or(|s| *s == w.unit) {
+                            println!("{}\t{}", w.unit, w.subject.label());
+                        }
+                    }
+                }
+            }
+        }
+        Cmd::Unwatch { slug, kind, what } => {
+            let ws = host.core(&name)?;
+            let subject = ws.subject(&kind, &what)?;
+            if !ws.unwatch(&slug, &subject)? {
+                println!("{slug} does not watch {}", subject.label());
+            }
+        }
         Cmd::Turn { slug, phase } => {
             if let Some(id) = hook_session() {
                 host.core(&name)?.keep_session(Some(&slug), &id)?;

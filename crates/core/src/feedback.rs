@@ -1,7 +1,6 @@
-//! PR events on their way to the agent whose unit names the PR.
-//!
-//! A refresh turns GitHub's timeline into [`Event`]s; each goes to one unit
-//! and waits in an outbox until that unit's agent can take it. "Can take it"
+//! News on its way to the agent of the unit it is for: GitHub events on the
+//! PRs a unit names and on what it watches, and replies in the Slack threads
+//! it watches. Each waits in an outbox until that unit's agent can take it. "Can take it"
 //! is strict, because delivery is typing into a terminal: a live session
 //! receives only while it sits at its prompt — never mid-turn, and never on a
 //! permission dialog, where Enter would answer the dialog. A session that is
@@ -23,9 +22,27 @@ pub const FILE: &str = "feedback.state.json";
 
 // ===== public types =====
 
-/// Undelivered events, by unit slug, oldest first.
+/// Undelivered news, by unit slug, oldest first.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Outbox(pub BTreeMap<String, Vec<Event>>);
+pub struct Outbox(pub BTreeMap<String, Vec<News>>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum News {
+    Github(Event),
+    Slack(Reply),
+}
+
+/// A message in a watched Slack thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub channel: String,
+    pub thread: String,
+    pub ts: String,
+    /// `@name`, or the user id when the name is not known.
+    pub user: String,
+    pub text: String,
+}
 
 // ===== public API =====
 
@@ -45,31 +62,76 @@ impl Outbox {
         store::write(path, &body)
     }
 
-    pub fn push(&mut self, slug: &str, event: Event) {
-        self.0.entry(slug.to_string()).or_default().push(event);
+    pub fn push(&mut self, slug: &str, news: News) {
+        let list = self.0.entry(slug.to_string()).or_default();
+        if !list.contains(&news) {
+            list.push(news);
+        }
     }
 }
 
-/// What the agent is told: one line per PR, what happened in GitHub's order
-/// with endings last, and the skill that says what to do about it.
-pub fn compose(events: &[Event], skill: &str) -> String {
-    let mut by_pr: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
-    for e in events {
-        by_pr.entry(e.key.as_str()).or_default().push(e);
+impl News {
+    /// Whether it asks the agent to act, so a stopped one is started for it.
+    pub fn actionable(&self) -> bool {
+        match self {
+            Self::Github(e) => e.kind.actionable(),
+            Self::Slack(_) => true,
+        }
     }
-    let mut lines: Vec<String> = by_pr
+}
+
+/// What the agent is told: one line per PR, issue or run, what happened in
+/// GitHub's order with endings last; one per Slack message with how to
+/// answer; and the skills that say what to do about them.
+pub fn compose(news: &[News], github_skill: &str, slack_skill: &str) -> String {
+    let events: Vec<Event> = news
+        .iter()
+        .filter_map(|n| match n {
+            News::Github(e) => Some(e.clone()),
+            News::Slack(_) => None,
+        })
+        .collect();
+    let replies: Vec<&Reply> = news
+        .iter()
+        .filter_map(|n| match n {
+            News::Slack(r) => Some(r),
+            News::Github(_) => None,
+        })
+        .collect();
+    let mut lines = github(&events, github_skill);
+    lines.extend(replies.iter().map(|r| {
+        format!(
+            "[slack · {} · thread {}] {}: {}\n(answer: uplink slack reply {} --thread {})",
+            r.channel, r.thread, r.user, r.text, r.channel, r.thread
+        )
+    }));
+    if !replies.is_empty() {
+        lines.push(format!("Follow the {slack_skill} skill."));
+    }
+    lines.join("\n")
+}
+
+// ===== private =====
+
+fn github(events: &[Event], skill: &str) -> Vec<String> {
+    if events.is_empty() {
+        return Vec::new();
+    }
+    let mut by_key: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
+    for e in events {
+        by_key.entry(e.key.as_str()).or_default().push(e);
+    }
+    let mut lines: Vec<String> = by_key
         .into_iter()
         .map(|(key, mut evs)| {
-            evs.sort_by_key(|e| matches!(e.kind, Kind::Merged | Kind::Closed));
+            evs.sort_by_key(|e| e.kind.ends());
             let what: Vec<String> = summarise(&evs);
             format!("[github · {key}] {}", what.join(" · "))
         })
         .collect();
     lines.push(format!("Follow the {skill} skill."));
-    lines.join("\n")
+    lines
 }
-
-// ===== private =====
 
 /// Comments fold into one count with every commenter named; everything else
 /// is one phrase each.
@@ -92,7 +154,9 @@ fn summarise(events: &[&Event]) -> Vec<String> {
             Kind::Approved => format!("approved by {by}"),
             Kind::ChecksFailing => "checks failing".into(),
             Kind::Merged => "merged".into(),
-            Kind::Closed => "closed without merging".into(),
+            Kind::Closed => "closed".into(),
+            Kind::RunFailed => "run failed".into(),
+            Kind::RunPassed => "run passed".into(),
         };
         if !out.contains(&phrase) {
             out.push(phrase);
@@ -129,8 +193,10 @@ mod tests {
                 ev("a/b#1", Kind::Comments(1), Some("bob")),
                 ev("a/b#2", Kind::ChecksFailing, None),
                 ev("a/b#1", Kind::ChangesRequested, Some("alex")),
-            ],
+            ]
+            .map(News::Github),
             "uplink-pr-feedback",
+            "uplink-slack",
         );
         assert_eq!(
             text,
