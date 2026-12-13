@@ -42,11 +42,11 @@ const BLOCKS: usize = 10;
 pub struct BoardScreen {
     this: WeakEntity<Self>,
     list: Entity<List<BoardRow>>,
-    /// Which of Your turn's rows show.
+    /// Which of On deck's rows show.
     filter: Filter,
-    /// How many of Your turn's rows each filter keeps.
+    /// How many of On deck's rows each filter keeps.
     kept: [usize; FILTERS.len()],
-    /// How Your turn was split at the last reload.
+    /// How On deck was split at the last reload.
     group: Group,
     targets: HashMap<String, Target>,
     /// Ids of the rows pinned for this week.
@@ -146,7 +146,7 @@ impl BoardScreen {
         let mut sections = Vec::new();
         if !week.is_empty() {
             sections.push(Section {
-                title: "This week".into(),
+                title: "Focus".into(),
                 color: Some(a.accent.accent),
                 aside: Some(format!("{} of {WEEK_MAX} · until Sunday", week.len()).into()),
                 foldable: false,
@@ -426,13 +426,13 @@ pub(super) fn count(board: &Board, lane: Lane) -> usize {
         })
 }
 
-/// Your turn split by how long each row has waited, oldest first.
+/// On deck split by how long each row has waited, oldest first.
 fn by_age(rows: Vec<ApiRow>) -> [(&'static str, Vec<ApiRow>); 3] {
     let now = now_ms();
     let mut out = [
-        ("Your turn · over a week", Vec::new()),
-        ("Your turn · 1 to 7 days", Vec::new()),
-        ("Your turn · today", Vec::new()),
+        ("On deck · over a week", Vec::new()),
+        ("On deck · 1 to 7 days", Vec::new()),
+        ("On deck · today", Vec::new()),
     ];
     for r in rows {
         let at = match now - r.since.unwrap_or(now) {
@@ -525,7 +525,7 @@ impl Screen for BoardScreen {
         .collect()
     }
 
-    /// The filters on Your turn, each with how many rows it keeps.
+    /// The filters on On deck, each with how many rows it keeps.
     fn status(&self, cx: &App) -> Option<AnyElement> {
         let a = appearance::get(cx);
         let chips = FILTERS.iter().zip(self.kept).map(|(&f, n)| {
@@ -576,7 +576,7 @@ impl Screen for BoardScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("P", "This week"),
+            Hint::new("P", "Focus"),
             Hint::new("1–4", "Open PR"),
             Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
@@ -594,9 +594,9 @@ impl Screen for BoardScreen {
         };
         let on = !self.week.contains(&format!("unit:{slug}"));
         let title = if on {
-            "Pin for this week"
+            "Add to Focus"
         } else {
-            "Unpin from this week"
+            "Remove from Focus"
         };
         let pin = slug.clone();
         let mut out = commands::for_unit(&slug);

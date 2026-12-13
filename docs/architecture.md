@@ -47,7 +47,7 @@ A unit's README has Uplink's frontmatter above its closing `---` and the agent's
 
 | Lane | Holds |
 | --- | --- |
-| Your turn | next task `@you`, an agent asking a question or a permission, an agent that stopped with work left |
+| On deck | next task `@you`, an agent asking a question or a permission, an agent that stopped with work left |
 | Owed | next task on someone else by name |
 | Deferred | units put down until a time |
 | Pinned | standing units such as `reviews`, shown only when they ask for you |

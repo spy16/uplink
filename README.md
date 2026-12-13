@@ -19,7 +19,7 @@ You run five agents at once and lose track of which one is waiting on you. Uplin
 or someone else's. Each agent is its CLI's own TUI in tmux, so every feature works as shipped, sessions survive
 quitting the app, and `uplink attach` opens the same session from any terminal.
 
-- **Board.** Your turn, owed, deferred; a unit at work spins in place. Pin a few units for the week; a preview shows the unit's summary,
+- **Board.** Focus, on deck, owed, deferred; a unit at work spins in place. Pin up to five units to Focus for the week; a preview shows the unit's summary,
   PRs and next tasks.
 - **Stream view.** A Claude session as a readable conversation, with its terminal one key (`⌘T`) away.
 - **PRs.** Each unit's PRs, with state and checks from `gh`. Hand PRs to a reviewer agent, keep or drop its draft
@@ -86,7 +86,7 @@ own terminal.
 | `⌘⇧J` | the next unit on you |
 | `⌘T` | stream ↔ terminal |
 | `⌘↵` | start the unit's agent |
-| `d` `t` `x` `p` | defer, add a task, close, pin for the week |
+| `d` `t` `x` `p` | defer, add a task, close, add to Focus |
 
 ## How it works
 

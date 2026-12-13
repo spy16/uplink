@@ -78,23 +78,23 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 ## 2. Board
 
 Toolbar: "Board", subtitle counts (on you / working / owed).
-Content: one list of **lane panels**, every unit a row of the same shape: **This week**, **Your turn**,
+Content: one list of **lane panels**, every unit a row of the same shape: **Focus**, **On deck**,
 **Owed**, **Deferred**. Empty lanes are hidden. A unit whose agent is mid-turn stays in the lane it will be in
 when the turn ends, last in it, its blob inside the turning ring; `⌘⇧J` and the switcher skip it. `[appearance.board]`:
 
 ```toml
 [appearance.board]
 preview = false    # true: the selected unit, 420 wide, right of the list (see Preview below)
-group = "lane"     # age: Your turn split into over a week · 1 to 7 days · today
+group = "lane"     # age: On deck split into over a week · 1 to 7 days · today
 ```
 
-**This week** holds up to 5 units pinned with P (or `uplink week <slug>`), in their own lane's tile; pins end
+**Focus** holds up to 5 units pinned with P (or `uplink week <slug>`), in their own lane's tile; pins end
 on Monday 00:00 local.
 
 **Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
 count chip (mono 11, fill white .07, radius 7).
 
-**Your turn** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
+**On deck** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
 unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
 filters as chips with counts: All · Unread · @you · @agent (F cycles them). The board lists units only: the
 `reviews.stats` bar slot counts reviews, and a failed schedule is a red badge on Schedules.
@@ -138,7 +138,7 @@ state and the open tasks; **Pull requests**, at most 4, open → draft → merge
 within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
 led by an 18px avatar (the blob for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
-- Hints: `↵ Open · J K Move · P This week · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+- Hints: `↵ Open · J K Move · P Focus · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
 ## 3. Command palette (overlay on any screen; ⌘K)
 

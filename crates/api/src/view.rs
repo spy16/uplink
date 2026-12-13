@@ -185,7 +185,7 @@ impl Lane {
 
     pub fn title(self) -> &'static str {
         match self {
-            Lane::YourTurn => "Your turn",
+            Lane::YourTurn => "On deck",
             Lane::Owed => "Owed",
             Lane::Deferred => "Deferred",
             Lane::Pinned => "Pinned",

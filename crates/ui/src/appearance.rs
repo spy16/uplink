@@ -125,7 +125,7 @@ pub struct BoardLayout {
     pub group: Group,
 }
 
-/// How Your turn is split.
+/// How On deck is split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Group {
