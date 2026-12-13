@@ -10,10 +10,10 @@ lost. The connection goes to the default workspace's control.
 ## What control receives
 
 ```
-[slack · #ops] can you check why candles lagged at open?
+[slack · #ops] can you check why checkout was slow this morning?
 
 Earlier in the thread:
-- @alex: candles-writer p99 spiked at 09:15
+- @alex: api p99 spiked at 09:15
 - @sam: seen this before?
 
 Reply with: uplink slack reply C0123 --thread 1729.0001

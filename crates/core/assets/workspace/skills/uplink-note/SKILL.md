@@ -21,7 +21,7 @@ A closed unit moves to `closed/`, where nobody looks again; notes are what gets 
    ```markdown
    ## Notes
 
-   - [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+   - [login-loop § Root cause](../../notes/auth/login-loop.md#root-cause)
    ```
 
 ## What makes a good note

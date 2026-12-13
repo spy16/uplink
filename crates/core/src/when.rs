@@ -185,8 +185,8 @@ mod tests {
             ("not sure".into(), "waiting on infra".into())
         );
         assert_eq!(
-            split("tomorrow 9am fix the bucket"),
-            ("tomorrow 9am".into(), "fix the bucket".into())
+            split("tomorrow 9am fix the redirect"),
+            ("tomorrow 9am".into(), "fix the redirect".into())
         );
         assert_eq!(split("soonish maybe"), ("soonish".into(), "maybe".into()));
         assert_eq!(split(""), (String::new(), String::new()));

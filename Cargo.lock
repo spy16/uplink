@@ -7888,6 +7888,7 @@ dependencies = [
  "resvg 0.45.1",
  "serde",
  "serde_json",
+ "similar",
  "toml 0.8.23",
  "tray-icon",
  "uplink-api",

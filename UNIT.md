@@ -3,7 +3,7 @@
 A unit is one piece of committed work. It is **one folder, one file, one agent session**.
 
 ```
-units/candle-gap-on-resume/README.md
+units/login-loop-on-expiry/README.md
 ```
 
 That file is the unit. There is no sidecar, no index, no database. It is committed to git and readable on GitHub.
@@ -36,28 +36,28 @@ session: 361f99bc-4fa3-4a34-b448-0ac8651c50ca
 working: true
 ---
 
-# Candle gap on resume
+# Login loop on expiry
 
-Candle writer drops the first bucket after a gap because the aggregator keys on
-packet arrival, not exchange time. Fix: key on exchange timestamp, backfill the
-gap bucket on resume. Hot path — feed only, no wire change. #feed #market-data
+The web app redirects in a loop when a session expires: the middleware refreshes
+the token before it checks expiry. Fix: check expiry first, refresh once, then
+redirect. Middleware only, no API change. #web #auth
 
 ## Tasks
 
-- [x] `@agent` write the candle aggregation → feed#134
-- [x] `@you` merge feed#134
-- [ ] `@agent` backfill the gap bucket on resume → feed#141
-- [ ] `@alex` review feed#141
+- [x] `@agent` check expiry before refresh → web#134
+- [x] `@you` merge web#134
+- [ ] `@agent` redirect once after refresh → web#141
+- [ ] `@alex` review web#141
 - [ ] `@you` set the retention config in AWS
 
 ## PRs
 
-- feed#134
-- feed#141 after feed#134
+- web#134
+- web#141 after web#134
 
 ## Notes
 
-- [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+- [login-loop § Root cause](../../notes/auth/login-loop.md#root-cause)
 ```
 
 **Frontmatter is machine state only**: whether the unit is open, when it was opened, which conversation is its agent's, and whether a turn is in flight. Everything a person or an agent writes — the brief, the plan, the PRs, the tags, the notes — is in the body, where GitHub renders it.
@@ -167,8 +167,8 @@ uplink picks it: the first start names the conversation with `--session-id`, and
 ```markdown
 ## PRs
 
-- feed#134
-- feed#141 after feed#134
+- web#134
+- web#141 after web#134
 ```
 
 A PR is a link, `owner/repo#n`, or a bare `repo#n` under `[github] org`. `after` is merge order — real knowledge that exists nowhere else, since git cannot tell you the consumer PR must land after the contract PR. Its **state is GitHub's**: fetched through `gh`, cached in `.uplink/prs.state.json`, and never written into the file. What happens on it after that — reviews, comments, failing checks, a merge — is delivered to the unit's agent (see the README's *Reviews*).
@@ -215,7 +215,7 @@ Anything not matching this grammar is prose, and uplink leaves it alone.
 **The third actor is the point.** `you` and `agent` are obvious; a **person's name** is what makes blocking work without a blocked state, a park, or a reason-note:
 
 - You never write "waiting on Alex" anywhere.
-- You write the step `` - [ ] `@alex` review feed#141 ``.
+- You write the step `` - [ ] `@alex` review web#141 ``.
 - Until it is ticked, the unit reads as owed-by-Alex everywhere it appears, with his name and the step visible without opening anything.
 
 Names are free text, autocompleted from names already used. There is no roster to curate, because curating one is exactly the upkeep being avoided.

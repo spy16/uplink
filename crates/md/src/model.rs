@@ -38,7 +38,7 @@ pub enum Mark {
 }
 
 /// A pull request mentioned in the document. `url` is present when it was
-/// written as a link; a bare `feed#141` carries none until `expand_refs` is
+/// written as a link; a bare `web#141` carries none until `expand_refs` is
 /// given something that can build one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {

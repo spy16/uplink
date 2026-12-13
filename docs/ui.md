@@ -27,6 +27,8 @@ density = "comfortable"   # comfortable | compact: board and reviews rows
 board = { preview = false, group = "lane" }   # see ui-layout.md § Board
 scrim_boost = 0.0         # -0.10 .. +0.40, darkens the art under everything
 # terminal_font_size = 16 # px, every terminal pane; 13 when unset
+# font = "Geist"          # when installed; SF Pro when unset
+# mono = "Geist Mono"     # when installed; SF Mono, then Menlo, when unset
 ```
 
 ### Themes
@@ -105,8 +107,6 @@ the frame's id.
 
 ## Where the app departs from the spec
 
-- **Fonts.** Geist and Geist Mono are used when installed; otherwise the
-  system font, then SF Mono or Menlo.
 - **Floating toolbar title.** It has no text shadow, because GPUI cannot
   draw one. The scrim band carries it.
 - **Toolbar.** It has no search field; ⌘K opens the palette.

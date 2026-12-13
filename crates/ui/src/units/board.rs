@@ -514,6 +514,11 @@ impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let preview = a.board.preview.then(|| self.render_preview(cx));
+        let list = if self.targets.is_empty() {
+            first_steps(cx).into_any_element()
+        } else {
+            self.list.clone().into_any_element()
+        };
         div()
             .key_context("Board")
             .size_full()
@@ -534,9 +539,39 @@ impl Render for BoardScreen {
             .on_action(cx.listener(|this, _: &Surface, w, cx| {
                 this.on_unit(w, cx, |s, w, cx| commands::surface(&s, w, cx))
             }))
-            .child(div().flex_1().min_w_0().h_full().child(self.list.clone()))
+            .child(div().flex_1().min_w_0().h_full().child(list))
             .children(preview)
     }
+}
+
+/// What to do first, while there is nothing on the board.
+fn first_steps(cx: &App) -> impl IntoElement {
+    let a = appearance::get(cx);
+    let types = &a.base.text_style;
+    let (title, next) = if ctx::host(cx).workspaces().is_empty() {
+        (
+            "No workspace yet",
+            "Run `uplink init ~/uplink` in a terminal, then open Uplink again.",
+        )
+    } else {
+        (
+            "No units yet",
+            "⌘N opens one, or `uplink new <title>` in a terminal.",
+        )
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .child(a.text(div(), &types.heading).child(title))
+        .child(
+            a.text(div(), &types.body)
+                .text_color(a.base.text.secondary.0)
+                .child(next),
+        )
 }
 
 impl Row for BoardRow {

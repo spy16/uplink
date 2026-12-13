@@ -16,6 +16,8 @@ use gpui::{
     ImageSource, Rgba, SharedString, Styled, Subscription, WindowAppearance, point, px, relative,
     rgb,
 };
+use gpui_kit::base::text::{TextViewDefaults, TextViewStyle};
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Deserializer};
 use uplink_api::Lane;
@@ -352,6 +354,7 @@ pub struct Base {
     pub owner_tag: OwnerTags,
     pub always_mine: AlwaysMine,
     pub syntax: Syntax,
+    pub stream: StreamGrid,
     pub accent_derive: AccentDerive,
     pub keycap: Keycap,
     pub selection: Selection,
@@ -504,6 +507,17 @@ pub struct Syntax {
     pub line_number: Color,
     pub md_marker: Color,
     pub md_code: Color,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StreamGrid {
+    pub measure: f32,
+    pub pad_x: f32,
+    pub gutter: f32,
+    pub turn_gap: f32,
+    pub block_gap: f32,
+    pub row: f32,
+    pub clamp_lines: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -886,6 +900,9 @@ struct Settings {
     rotate_minutes: Option<u64>,
     /// Every terminal pane's, in px; rows keep their proportion.
     terminal_font_size: Option<f32>,
+    /// Font families, when installed, over the system's.
+    font: Option<String>,
+    mono: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -958,6 +975,12 @@ fn shapes(settings: &Settings, mode: Mode) -> (Frame, Base) {
     let mut base: toml::Table = toml::from_str(BASE).expect("base.toml");
     merge(&mut base, &palette);
     let mut base: Base = toml::Value::Table(base).try_into().expect("base tokens");
+    if let Some(f) = &settings.font {
+        base.font.ui = f.clone();
+    }
+    if let Some(f) = &settings.mono {
+        base.font.mono = f.clone();
+    }
     if let Some(size) = settings.terminal_font_size {
         let term = &mut base.text_style.terminal;
         term.line_px = term.line_px.map(|l| l * size / term.size);
@@ -1109,7 +1132,86 @@ fn set(a: Appearance, cx: &mut App) {
     kit.ring = a.accent.line;
     kit.foreground = a.base.text.primary.0;
     kit.muted_foreground = a.base.text.tertiary.0;
+    kit.link = a.accent.accent;
+    kit.border = a.frame.panel.hairline.0;
+    if let Some(h) = highlight(&a.base.syntax, dark) {
+        kit.highlight_theme = h;
+    }
+    Theme::sync_base(cx);
+    let defaults = cx
+        .global::<TextViewDefaults>()
+        .clone()
+        .with_style(prose(&a));
+    cx.set_global(defaults);
     cx.set_global(Current(Rc::new(a)));
+}
+
+/// Rendered Markdown in the look's colours, headings close to the body size.
+fn prose(a: &Appearance) -> TextViewStyle {
+    let radius = px(a.frame.radius.control);
+    let mut block = gpui::StyleRefinement::default();
+    block.corner_radii.top_left = Some(radius.into());
+    block.corner_radii.top_right = Some(radius.into());
+    block.corner_radii.bottom_left = Some(radius.into());
+    block.corner_radii.bottom_right = Some(radius.into());
+    let heading = a.base.text_style.heading.size;
+    let body = a.base.text_style.stream.size;
+    TextViewStyle::default()
+        .with_foreground(a.base.text.primary.0)
+        .with_muted_foreground(a.base.text.tertiary.0)
+        .with_link(a.accent.accent)
+        .with_selection(a.accent.accent.alpha(0.3))
+        .with_code_background(a.base.surface.well.0)
+        .with_border(a.frame.panel.hairline.0)
+        .with_code_block(block.clone())
+        .with_table(block)
+        .with_table_head(gpui::StyleRefinement::default().bg(a.base.fill.inset_card.0))
+        .with_inline_code(gpui::HighlightStyle {
+            background_color: Some(a.base.fill.raised.0),
+            ..Default::default()
+        })
+        .with_heading(move |level| {
+            let size = match level {
+                1 => heading,
+                2 => (heading + body) / 2.,
+                _ => body,
+            };
+            gpui::StyleRefinement::default()
+                .text_size(px(size))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .with_dark(a.mode == Mode::Dark)
+}
+
+/// Code blocks in the palette's syntax colours.
+fn highlight(s: &Syntax, dark: bool) -> Option<Arc<HighlightTheme>> {
+    let hex = |c: &Color| {
+        let c = Rgba::from(c.0);
+        let b = |v: f32| (v * 255.).round() as u8;
+        format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a))
+    };
+    let style = |c: &Color| serde_json::json!({ "color": hex(c) });
+    let syntax = serde_json::json!({
+        "keyword": style(&s.keyword),
+        "function": style(&s.function),
+        "type": style(&s.function),
+        "constructor": style(&s.function),
+        "string": style(&s.string),
+        "number": style(&s.number),
+        "boolean": style(&s.number),
+        "constant": style(&s.number),
+        "comment": style(&s.line_number),
+        "punctuation": style(&s.md_marker),
+        "variable": style(&s.plain),
+        "property": style(&s.plain),
+    });
+    serde_json::from_value(serde_json::json!({
+        "name": "uplink",
+        "appearance": if dark { "dark" } else { "light" },
+        "style": { "syntax": syntax },
+    }))
+    .ok()
+    .map(Arc::new)
 }
 
 fn rail_width() -> f32 {

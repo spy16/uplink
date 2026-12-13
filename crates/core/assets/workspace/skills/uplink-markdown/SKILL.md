@@ -10,8 +10,8 @@ The person reads your replies in uplink's stream view: GitHub-flavoured Markdown
 ## Callout — a verdict, a decision, a warning
 
 ````markdown
-```callout warn Deploy after 15:30
-The writer restarts on deploy; market hours would drop a bucket.
+```callout warn Deploy after 18:00
+The API restarts on deploy; peak traffic would drop sessions.
 ```
 ````
 
@@ -22,7 +22,7 @@ The first word is the tone — `info`, `ok`, `warn` or `fail` — the rest is th
 ````markdown
 ```status Checks
 api        | ok   | 200 in 40 ms
-candles    | warn | 3 s behind
+queue      | warn | 3 s behind
 writer     | fail | crash loop since 09:12
 ```
 ````
@@ -33,10 +33,10 @@ A row a line: `name | tone | detail`. The title after `status` is optional.
 
 ````markdown
 ```tasks Plan
-[x] key buckets on exchange time
+[x] check expiry before refresh
 [~] backfill on resume
 [!] staging is down
-[ ] deploy after 15:30
+[ ] deploy after 18:00
 ```
 ````
 
@@ -47,7 +47,7 @@ A row a line: `name | tone | detail`. The title after `status` is optional.
 ````markdown
 ```mermaid
 flowchart LR
-  feed --> aggregator --> writer
+  browser --> middleware --> api
 ```
 ````
 

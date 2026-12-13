@@ -3,14 +3,13 @@
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, Subscription, Window, actions, div,
-    prelude::*, px,
+    prelude::*,
 };
 use uplink_api::Attach;
 
 use super::{Flip, Stream};
-use crate::appearance;
+use crate::ctx;
 use crate::terminal::Terminal;
-use crate::{ctx, widgets};
 
 actions!(stream, [FlipView]);
 
@@ -86,6 +85,11 @@ impl AgentPane {
         cx.notify();
     }
 
+    /// Whether the stream is showing, or None when there is no stream.
+    pub fn on_stream(&self) -> Option<bool> {
+        self.stream.as_ref().map(|_| self.view == View::Stream)
+    }
+
     /// Whether Claude is on a permission dialog, as the unit's hooks say.
     pub fn set_asking(&mut self, asking: bool, cx: &mut Context<Self>) {
         if let Some(s) = &self.stream {
@@ -96,57 +100,14 @@ impl AgentPane {
 
 impl Render for AgentPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let a = appearance::get(cx);
         let body = match (&self.view, &self.stream) {
             (View::Stream, Some(s)) => s.clone().into_any_element(),
             _ => self.terminal.clone().into_any_element(),
         };
-        let segment = |label: &'static str, which: View, cx: &mut Context<Self>| {
-            let on = self.view == which;
-            div()
-                .id(label)
-                .px(px(9.))
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .rounded(px(a.frame.radius.chip))
-                .cursor_pointer()
-                .text_color(if on {
-                    a.base.text.primary.0
-                } else {
-                    a.base.text.tertiary.0
-                })
-                .when(on, |el| el.bg(a.base.fill.raised.0))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.view != which {
-                        this.flip(window, cx);
-                    }
-                }))
-                .child(label)
-        };
-        let toggle = self.stream.is_some().then(|| {
-            a.text(div(), &a.base.text_style.meta)
-                .absolute()
-                .top(px(8.))
-                .right(px(12.))
-                .p(px(3.))
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .rounded(px(a.frame.radius.button))
-                .border_1()
-                .border_color(a.frame.panel.hairline.0)
-                .bg(a.surface(appearance::Surface::Card))
-                .child(segment("Stream", View::Stream, cx))
-                .child(segment("Terminal", View::Terminal, cx))
-                .child(div().pl(px(4.)).child(widgets::keycap("⌘T", cx)))
-        });
         div()
             .key_context("AgentPane")
-            .relative()
             .size_full()
             .on_action(cx.listener(|this, _: &FlipView, window, cx| this.flip(window, cx)))
             .child(body)
-            .children(toggle)
     }
 }

@@ -110,7 +110,7 @@ impl Workspace {
         Ok(Self {
             root,
             config: Config::default(),
-            agent: agent::from_config("claude", None, &[]),
+            agent: agent::from_config("claude", None, &[], false),
             github: Github::default(),
             reviews: Reviews::default(),
             git: Git::default(),
@@ -305,7 +305,7 @@ impl Workspace {
         let changed = cache.prs != previous.prs;
         cache.write(&self.internal(PRS))?;
         let mut outbox = Outbox::read(&self.internal(feedback::FILE));
-        if self.github.feedback.unwrap_or(true) {
+        if self.reviews.feedback {
             for e in events {
                 if let Some(slug) = self.owner_of(&e.key) {
                     outbox.push(&slug, e);

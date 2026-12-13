@@ -23,6 +23,7 @@ fn main() {
     let plain = Claude::new(
         "bash",
         &["-c".into(), "exec bash --norc".into(), "uplink".into()],
+        false,
     );
     say(
         "spawned",
@@ -51,7 +52,11 @@ fn main() {
 
     // ----- hooks are written when the agent can load them -----
     let h = ws.new_unit("Hooked").unwrap();
-    let hooked = Claude::new("bash", &["-c".into(), "sleep 60".into(), "uplink".into()]);
+    let hooked = Claude::new(
+        "bash",
+        &["-c".into(), "sleep 60".into(), "uplink".into()],
+        false,
+    );
     session::spawn(ws.root(), ws.space(), &h, &hooked, false, None).unwrap();
     let settings = Claude::settings_path(ws.root(), &h.slug);
     say("hooks written", settings.exists());
@@ -65,7 +70,7 @@ fn main() {
 
     // ----- a broken agent is an error, not a silent no-op -----
     let b = ws.new_unit("Broken").unwrap();
-    let broken = Claude::new("bash", &["--no-such-flag".into()]);
+    let broken = Claude::new("bash", &["--no-such-flag".into()], false);
     say(
         "instant exit is caught",
         session::spawn(ws.root(), ws.space(), &b, &broken, false, None).is_err(),
@@ -81,6 +86,7 @@ fn main() {
             "echo \"started: $*\"; exec cat".into(),
             "uplink".into(),
         ],
+        false,
     );
     let wd = Workspace::open(ws.root())
         .unwrap()

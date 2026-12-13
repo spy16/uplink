@@ -10,20 +10,20 @@
 //! session: d8eed3fc
 //! ---
 //!
-//! # Candle gap on resume       ← title
+//! # Login loop on expiry       ← title
 //!
-//! The aggregator keys on …     ← brief, and any prose the agent likes  #feed
+//! The middleware refreshes …     ← brief, and any prose the agent likes  #web
 //!
 //! ## Tasks
-//! - [x] `@agent` write the aggregation [feed#134](https://github.com/…/134)
-//! - [ ] `@alex` review [feed#141](https://github.com/…/141)
-//! - [ ] `@you` `!deploy` roll it out after 15:30
+//! - [x] `@agent` write the aggregation [web#134](https://github.com/…/134)
+//! - [ ] `@alex` review [web#141](https://github.com/…/141)
+//! - [ ] `@you` `!deploy` roll it out after 18:00
 //!
 //! ## PRs
-//! - [feed#141](…) after [feed#134](…)
+//! - [web#141](…) after [web#134](…)
 //!
 //! ## Notes
-//! - [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+//! - [login-loop § Root cause](../../notes/auth/login-loop.md#root-cause)
 //! ```
 //!
 //! Two properties hold everything together:
@@ -226,7 +226,7 @@ impl Doc {
         self.write_front();
     }
 
-    /// Turns bare `feed#141` into a link wherever `url` can supply one. This is
+    /// Turns bare `web#141` into a link wherever `url` can supply one. This is
     /// how a typed shorthand becomes clickable on GitHub without anyone
     /// writing a url by hand.
     pub fn expand_refs(&mut self, url: impl Fn(&str, u32) -> Option<String>) {

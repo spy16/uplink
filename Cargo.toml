@@ -6,6 +6,8 @@ members = ["crates/md", "crates/core", "crates/api", "crates/ui", "plugins/contr
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/spy16/uplink"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

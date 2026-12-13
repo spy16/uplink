@@ -81,9 +81,10 @@ fn callout(meta: &str, body: &str, a: &Appearance) -> AnyElement {
         .flex_col()
         .gap(px(4.))
         .rounded(px(a.frame.radius.control))
-        .border_l_3()
-        .border_color(color)
-        .bg(color.alpha(0.08))
+        .bg(match tone {
+            Tone::Info => a.base.fill.inset_card.0,
+            _ => color.alpha(0.08),
+        })
         .when(!title.is_empty(), |el| {
             el.child(
                 div()
@@ -115,13 +116,11 @@ fn status(title: &str, body: &str, a: &Appearance) -> AnyElement {
         let color = Tone::parse(tone).map_or(a.base.text.tertiary.0, |t| t.color(a));
         div()
             .px(px(12.))
-            .py(px(7.))
+            .py(px(5.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .border_t_1()
-            .border_color(a.frame.panel.hairline.0)
-            .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(color))
+            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(color))
             .child(
                 div()
                     .w(px(160.))
@@ -131,13 +130,6 @@ fn status(title: &str, body: &str, a: &Appearance) -> AnyElement {
                     .child(name),
             )
             .child(
-                a.text(div(), &a.base.text_style.mono_meta)
-                    .w(px(56.))
-                    .flex_shrink_0()
-                    .text_color(color)
-                    .child(tone.to_string()),
-            )
-            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -145,7 +137,9 @@ fn status(title: &str, body: &str, a: &Appearance) -> AnyElement {
                     .child(detail),
             )
     });
-    card(title, a).children(rows).into_any_element()
+    card(title, a)
+        .child(div().pb(px(6.)).children(rows))
+        .into_any_element()
 }
 
 /// ```tasks [title] — a step a line: `[x]` done, `[~]` doing, `[!]` blocked,
@@ -189,7 +183,7 @@ fn tasks(title: &str, body: &str, a: &Appearance) -> AnyElement {
         )
     });
     card(title, a)
-        .child(div().py(px(5.)).children(rows))
+        .child(div().pb(px(6.)).children(rows))
         .into_any_element()
 }
 
@@ -240,15 +234,14 @@ fn card(title: &str, a: &Appearance) -> Div {
         .flex_col()
         .overflow_hidden()
         .rounded(px(a.frame.radius.control))
-        .border_1()
-        .border_color(a.frame.panel.hairline.0)
         .bg(a.base.fill.inset_card.0)
+        .when(title.is_empty(), |el| el.pt(px(6.)))
         .when(!title.is_empty(), |el| {
             el.child(
                 a.text(div(), &a.base.text_style.label)
                     .px(px(12.))
-                    .pt(px(8.))
-                    .pb(px(6.))
+                    .pt(px(10.))
+                    .pb(px(4.))
                     .text_color(a.base.text.tertiary.0)
                     .child(a.base.text_style.label.case(title)),
             )
@@ -277,7 +270,7 @@ impl Tone {
     fn color(self, a: &Appearance) -> Hsla {
         let s = &a.base.status;
         match self {
-            Self::Info => a.accent.accent,
+            Self::Info => a.base.text.secondary.0,
             Self::Ok => s.ok.color.0,
             Self::Warn => s.warn.color.0,
             Self::Fail => s.danger.color.0,

@@ -237,36 +237,36 @@ mod tests {
             ],
         );
 
-        let c = create(&internal, &clone, "feed", "candle-gap", None, &Env::new()).unwrap();
-        assert_eq!(c.branch, "candle-gap");
-        assert_eq!(c.path, internal.join(DIR).join("candle-gap").join("feed"));
+        let c = create(&internal, &clone, "web", "login-loop", None, &Env::new()).unwrap();
+        assert_eq!(c.branch, "login-loop");
+        assert_eq!(c.path, internal.join(DIR).join("login-loop").join("web"));
         let second = create(
             &internal,
             &clone,
-            "feed",
-            "candle-gap",
-            Some("Consumer cutover"),
+            "web",
+            "login-loop",
+            Some("Token refresh"),
             &Env::new(),
         )
         .unwrap();
-        assert_eq!(second.branch, "candle-gap-consumer-cutover");
+        assert_eq!(second.branch, "login-loop-token-refresh");
         assert_eq!(
-            create(&internal, &clone, "feed", "candle-gap", None, &Env::new()).unwrap(),
+            create(&internal, &clone, "web", "login-loop", None, &Env::new()).unwrap(),
             c,
             "idempotent"
         );
-        assert_eq!(list(&internal, "candle-gap", &Env::new()).len(), 2);
+        assert_eq!(list(&internal, "login-loop", &Env::new()).len(), 2);
 
         std::fs::write(c.path.join("wip.txt"), "x").unwrap();
         sh(
             &second.path,
-            &["push", "--quiet", "origin", "candle-gap-consumer-cutover"],
+            &["push", "--quiet", "origin", "login-loop-token-refresh"],
         );
-        let kept = release(&internal, "candle-gap", &Env::new());
+        let kept = release(&internal, "login-loop", &Env::new());
         let kept: Vec<_> = kept.iter().map(|k| k.branch.as_str()).collect();
         assert_eq!(
             kept,
-            ["candle-gap"],
+            ["login-loop"],
             "the dirty one stays, the pushed one goes"
         );
         assert!(!second.path.exists());

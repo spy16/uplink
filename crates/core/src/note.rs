@@ -46,7 +46,7 @@ impl Note {
     }
 
     /// The body under one `##` heading, matched on its anchor — which is what
-    /// a `…/candle-gap.md#root-cause` link points at.
+    /// a `…/login-loop.md#root-cause` link points at.
     pub fn section(&self, anchor: &str) -> Result<String> {
         let body = std::fs::read_to_string(&self.path).map_err(|source| Error::Read {
             path: self.path.clone(),

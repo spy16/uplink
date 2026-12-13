@@ -37,15 +37,17 @@ const ARG_KEYS: [&str; 7] = [
 pub struct Claude {
     command: String,
     args: Vec<String>,
+    remote_control: bool,
 }
 
 // ===== public API =====
 
 impl Claude {
-    pub fn new(command: &str, args: &[String]) -> Self {
+    pub fn new(command: &str, args: &[String], remote_control: bool) -> Self {
         Self {
             command: command.to_string(),
             args: args.to_vec(),
+            remote_control,
         }
     }
 
@@ -84,7 +86,7 @@ impl Agent for Claude {
         if let Some(text) = l.instructions {
             argv.extend(["--append-system-prompt".into(), text.to_string()]);
         }
-        if !matches!(l.hooks, Hooks::Review(_)) {
+        if self.remote_control && !matches!(l.hooks, Hooks::Review(_)) {
             argv.extend([
                 "--remote-control".into(),
                 l.session
@@ -296,7 +298,7 @@ mod tests {
             entry("Chart", "https://claude.ai/artifact/C"),
         ];
         std::fs::write(&path, lines.join("\n")).unwrap();
-        let got = Claude::new("claude", &[]).artifacts(&path);
+        let got = Claude::new("claude", &[], false).artifacts(&path);
         std::fs::remove_dir_all(&dir).unwrap();
         let url = |id: &str| format!("{ARTIFACT_URL}{id}");
         assert_eq!(
@@ -310,7 +312,7 @@ mod tests {
 
     #[test]
     fn claude_names_a_folder_by_its_path() {
-        let claude = Claude::new("claude", &[]);
+        let claude = Claude::new("claude", &[], false);
         let p = claude
             .transcript(
                 &Space::default(),
@@ -336,15 +338,15 @@ mod tests {
     #[test]
     fn hooks_are_valid_json_and_report_every_phase() {
         let root = std::env::temp_dir().join(format!("uplink-hooks-{}", std::process::id()));
-        let v = hooks(&root, "candle-gap");
+        let v = hooks(&root, "login-loop");
         let cmd = |event: &str, i: usize| {
             v["hooks"][event][i]["hooks"][0]["command"]
                 .as_str()
                 .unwrap()
                 .to_string()
         };
-        assert!(cmd("PermissionRequest", 0).ends_with("turn candle-gap asking"));
-        assert!(cmd("Stop", 0).ends_with("turn candle-gap you"));
+        assert!(cmd("PermissionRequest", 0).ends_with("turn login-loop asking"));
+        assert!(cmd("Stop", 0).ends_with("turn login-loop you"));
         assert_eq!(v["hooks"]["Notification"][2]["matcher"], "idle_prompt");
         std::fs::remove_dir_all(&root).ok();
     }
