@@ -159,7 +159,7 @@ fn next_on_you(window: &mut Window, cx: &mut App) {
         .sections
         .iter()
         .find(|s| s.lane == Lane::YourTurn)
-        .and_then(|s| s.rows.first())
+        .and_then(|s| s.rows.iter().find(|r| !r.working))
         .map(|r| r.target.clone());
     if let Some(target) = next {
         open_target(&target, window, cx);

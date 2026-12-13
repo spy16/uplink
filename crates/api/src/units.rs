@@ -34,7 +34,6 @@ impl<'a> Units<'a> {
         let week = self.ws.week();
         let mut sections: Vec<Section> = [
             (Lane::YourTurn, &q.on_you),
-            (Lane::Working, &q.working),
             (Lane::Owed, &q.owed),
             (Lane::Deferred, &q.deferred),
             (Lane::Pinned, &q.pinned),
@@ -380,9 +379,10 @@ impl<'a> Units<'a> {
                 _ => e.item.since,
             },
             asking: e.item.asking || turn == Turn::Asking,
-            fresh: on_you && e.item.unread(),
+            fresh: on_you && !e.working() && e.item.unread(),
             mark: e.item.mark,
             live: e.live,
+            working: e.working(),
             week,
             kind: Kind::Unit,
             target: Target::Unit(u.slug.clone()),
@@ -499,7 +499,6 @@ fn turn(u: &Unit, live: bool) -> Turn {
 fn lane(l: queue::Lane) -> Lane {
     match l {
         queue::Lane::OnYou => Lane::YourTurn,
-        queue::Lane::Working => Lane::Working,
         queue::Lane::Owed => Lane::Owed,
         queue::Lane::Deferred => Lane::Deferred,
         queue::Lane::Pinned => Lane::Pinned,

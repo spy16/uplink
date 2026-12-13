@@ -78,22 +78,23 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 ## 2. Board
 
 Toolbar: "Board", subtitle counts (on you / working / owed).
-Content: one list of **lane panels**, every unit a row of the same shape: **This week**, **Your turn**,
-**Working**, **Owed**, **Deferred**. Empty lanes are hidden. `[appearance.board]`:
+Content: one list of **lane panels**, every unit a row of the same shape: **Focus**, **On deck**,
+**Owed**, **Deferred**. Empty lanes are hidden. A unit whose agent is mid-turn stays in the lane it will be in
+when the turn ends, last in it, its blob inside the turning ring; `⌘⇧J` and the switcher skip it. `[appearance.board]`:
 
 ```toml
 [appearance.board]
 preview = false    # true: the selected unit, 420 wide, right of the list (see Preview below)
-group = "lane"     # age: Your turn split into over a week · 1 to 7 days · today
+group = "lane"     # age: On deck split into over a week · 1 to 7 days · today
 ```
 
-**This week** holds up to 5 units pinned with P (or `uplink week <slug>`), in their own lane's tile; pins end
+**Focus** holds up to 5 units pinned with P (or `uplink week <slug>`), in their own lane's tile; pins end
 on Monday 00:00 local.
 
 **Lane header**: padding 11/16/7/18. 8px dot in `B.lane.*` with a 10px glow of the same colour, name (`B.type.section`),
 count chip (mono 11, fill white .07, radius 7).
 
-**Your turn** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
+**On deck** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
 unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
 filters as chips with counts: All · Unread · @you · @agent (F cycles them). The board lists units only: the
 `reviews.stats` bar slot counts reviews, and a failed schedule is a red badge on Schedules.
@@ -137,7 +138,7 @@ state and the open tasks; **Pull requests**, at most 4, open → draft → merge
 within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
 led by an 18px avatar (the blob for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
-- Hints: `↵ Open · J K Move · P This week · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+- Hints: `↵ Open · J K Move · P Focus · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
 ## 3. Command palette (overlay on any screen; ⌘K)
 
@@ -253,11 +254,11 @@ Content: **Entries panel** (auto height) + **Output panel** (flex 1, surface `te
 
 ## 8. Unit page
 
-Toolbar: unit title, subtitle `<unit-slug> · <workspace>` (mono).
-Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pane** (flex 1). No right sidebar.
+Toolbar: a dot, then the unit title. The dot's colour is whose turn it is (working blue, your turn or asking warn,
+owed, deferred); it breathes while the agent runs. At the right: a 26px progress ring (accent over the empty pip
+colour, the percentage inside) and "started 3d ago".
+Content: the **tabbed pane**. No right sidebar.
 
-- Status strip: "Your turn" pill (warn tint, glowing dot) · pips (16×5) + "1 of 3" · "Next" + `@you` tag + next task (500) · spacer ·
-  agent state ("agent offline", grey dot / working blue when live).
 - **Tab bar** (`F.layout.tab_bar_height`, bottom hairline): **Agent ⌃1 · Shell ⌃2**. The brief, the
   unit's README in full, shows in the side pane. Each tab: 14px icon, label, extra (Agent = 6px state dot), small keycap.
   - `tab_style = "pill"`: 30-high rounded tabs (`F.radius.button`); active = white .08 fill + 2px accent underline + accent icon.
@@ -321,7 +322,8 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   - A finished run of steps between two messages folds to one row: chevron, "n steps", tool names, failures.
 - **Note**: a slash command, a compaction or an interruption — tertiary meta after an 18px rule.
 - **Activity**, one bar above the dock while anything runs, a `row` each: the turn (tertiary spinner, what it is
-  doing — "Thinking", "Running Bash · …" — breathing between 50% and 100%, time since the turn started); each
+  doing — "Thinking", "Running Bash · …" — breathing between 50% and 100%, time since the turn started, and
+  `⌃C stop` at the right); each
   subagent at work (bot glyph, description, its latest tool call, time running; a subagent is at work while its
   `subagents/<id>.meta.json` has no `finished` and its log moved in the last 10 minutes); each message Claude has
   queued ("Queued" and its first line) until the transcript says it was taken.
@@ -338,7 +340,8 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   chosen show as 56px thumbnails with a remove ×; each is sent as its own pasted path, which Claude Code attaches.
   ↵ sends (as a paste, so it queues while Claude works); the text stays in the field until the send succeeds.
   Your images show above your bubble, 220 high at most.
-- **Keys**: PgUp / PgDn scroll a page; ⌥↑ / ⌥↓ go to your previous / next message; ⌘↓ (composer empty) back to
+- **Keys**: ⌃C stops the turn under way (it is sent to the session, as in Claude Code), or clears the composer
+  when no turn runs; PgUp / PgDn scroll a page; ⌥↑ / ⌥↓ go to your previous / next message; ⌘↓ (composer empty) back to
   the latest.
 - **States**: "Reading the session…" until the transcript is found; "Nothing said yet. Write below to start."
   when it is empty.

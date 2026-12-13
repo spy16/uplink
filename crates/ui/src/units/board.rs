@@ -42,11 +42,11 @@ const BLOCKS: usize = 10;
 pub struct BoardScreen {
     this: WeakEntity<Self>,
     list: Entity<List<BoardRow>>,
-    /// Which of Your turn's rows show.
+    /// Which of On deck's rows show.
     filter: Filter,
-    /// How many of Your turn's rows each filter keeps.
+    /// How many of On deck's rows each filter keeps.
     kept: [usize; FILTERS.len()],
-    /// How Your turn was split at the last reload.
+    /// How On deck was split at the last reload.
     group: Group,
     targets: HashMap<String, Target>,
     /// Ids of the rows pinned for this week.
@@ -103,8 +103,12 @@ impl BoardScreen {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         let board = Board::clone(&boards::get(cx));
-        self.counts = [Lane::YourTurn, Lane::Working, Lane::Owed].map(|l| count(&board, l));
         let rows = || board.sections.iter().flat_map(|s| &s.rows);
+        self.counts = [
+            count(&board, Lane::YourTurn),
+            rows().filter(|r| is_unit(r) && r.working).count(),
+            count(&board, Lane::Owed),
+        ];
         self.fresh = rows().filter(|r| r.fresh).count();
         self.targets = rows().map(|r| (r.id.clone(), r.target.clone())).collect();
         self.week = rows().filter(|r| r.week).map(|r| r.id.clone()).collect();
@@ -123,6 +127,7 @@ impl BoardScreen {
                 lane => rest.push((lane, rows)),
             }
         }
+        week.sort_by_key(|r| r.working);
         self.kept = FILTERS.map(|f| yours.iter().filter(|r| f.keeps(r)).count());
         let filter = self.filter;
         yours.retain(|r| filter.keeps(r));
@@ -141,7 +146,7 @@ impl BoardScreen {
         let mut sections = Vec::new();
         if !week.is_empty() {
             sections.push(Section {
-                title: "This week".into(),
+                title: "Focus".into(),
                 color: Some(a.accent.accent),
                 aside: Some(format!("{} of {WEEK_MAX} · until Sunday", week.len()).into()),
                 foldable: false,
@@ -416,16 +421,18 @@ pub(super) fn count(board: &Board, lane: Lane) -> usize {
         .sections
         .iter()
         .find(|s| s.lane == lane)
-        .map_or(0, |s| s.rows.iter().filter(|r| is_unit(r)).count())
+        .map_or(0, |s| {
+            s.rows.iter().filter(|r| is_unit(r) && !r.working).count()
+        })
 }
 
-/// Your turn split by how long each row has waited, oldest first.
+/// On deck split by how long each row has waited, oldest first.
 fn by_age(rows: Vec<ApiRow>) -> [(&'static str, Vec<ApiRow>); 3] {
     let now = now_ms();
     let mut out = [
-        ("Your turn · over a week", Vec::new()),
-        ("Your turn · 1 to 7 days", Vec::new()),
-        ("Your turn · today", Vec::new()),
+        ("On deck · over a week", Vec::new()),
+        ("On deck · 1 to 7 days", Vec::new()),
+        ("On deck · today", Vec::new()),
     ];
     for r in rows {
         let at = match now - r.since.unwrap_or(now) {
@@ -507,7 +514,10 @@ impl Screen for BoardScreen {
         });
         vec![
             Span::dot(lane_color(Lane::YourTurn, cx), format!("{on_you} on you")),
-            Span::dot(lane_color(Lane::Working, cx), format!("{working} working")),
+            Span::dot(
+                appearance::get(cx).base.status.working.color.0,
+                format!("{working} working"),
+            ),
             Span::dot(lane_color(Lane::Owed, cx), format!("{owed} owed")),
         ]
         .into_iter()
@@ -515,7 +525,7 @@ impl Screen for BoardScreen {
         .collect()
     }
 
-    /// The filters on Your turn, each with how many rows it keeps.
+    /// The filters on On deck, each with how many rows it keeps.
     fn status(&self, cx: &App) -> Option<AnyElement> {
         let a = appearance::get(cx);
         let chips = FILTERS.iter().zip(self.kept).map(|(&f, n)| {
@@ -566,7 +576,7 @@ impl Screen for BoardScreen {
         vec![
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
-            Hint::new("P", "This week"),
+            Hint::new("P", "Focus"),
             Hint::new("1–4", "Open PR"),
             Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
@@ -584,9 +594,9 @@ impl Screen for BoardScreen {
         };
         let on = !self.week.contains(&format!("unit:{slug}"));
         let title = if on {
-            "Pin for this week"
+            "Add to Focus"
         } else {
-            "Unpin from this week"
+            "Remove from Focus"
         };
         let pin = slug.clone();
         let mut out = commands::for_unit(&slug);
@@ -798,7 +808,7 @@ impl Row for BoardRow {
 /// Warn, then danger, as a row on you or owed goes untouched.
 fn rot(r: &ApiRow, cx: &App) -> Option<Hsla> {
     let a = appearance::get(cx);
-    if !matches!(r.lane, Lane::YourTurn | Lane::Owed) {
+    if r.working || !matches!(r.lane, Lane::YourTurn | Lane::Owed) {
         return None;
     }
     match now_ms() - r.since? {
@@ -819,7 +829,7 @@ fn now_ms() -> i64 {
 fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
     let surface = a.surface(Panel::Card);
-    let working = r.lane == Lane::Working;
+    let working = r.working;
     let slug = r.id.strip_prefix("unit:").unwrap_or(&r.id);
     let badge = (size * 0.55).round();
     let person = !working && !r.asking && r.who != "agent";
@@ -898,7 +908,7 @@ fn owner_color(r: &ApiRow, cx: &App) -> Hsla {
     match r.who.as_str() {
         _ if r.lane == Lane::Deferred => s.deferred.color.0,
         _ if r.asking => s.warn.color.0,
-        _ if r.lane == Lane::Working => s.working.color.0,
+        _ if r.working => s.working.color.0,
         "you" => a.lane(Lane::YourTurn),
         "agent" => a.base.owner_tag.agent.color.0,
         _ => s.owed.color.0,

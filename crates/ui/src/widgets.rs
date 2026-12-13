@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Div, ElementId, FontWeight, Global, Hsla,
-    IntoElement, SharedString, Stateful, Transformation, div, percentage, point, prelude::*,
-    pulsating_between, px,
+    IntoElement, PathBuilder, SharedString, Stateful, Transformation, canvas, div, percentage,
+    point, prelude::*, pulsating_between, px,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -316,21 +316,24 @@ pub fn switch(on: bool, cx: &App) -> Div {
 /// A running agent: a green dot that breathes while the window is in front.
 /// Shown wherever an agent is up, and nowhere else.
 pub fn live_dot(id: impl Into<ElementId>, cx: &App) -> AnyElement {
-    let a = appearance::get(cx);
-    let green = a.base.status.ok.color.0;
+    dot(id, appearance::get(cx).base.status.ok.color.0, true, cx)
+}
+
+/// A dot in `color` that breathes while `live` and the window is in front.
+pub fn dot(id: impl Into<ElementId>, color: Hsla, live: bool, cx: &App) -> AnyElement {
     let dot = div()
         .size(px(LIVE_DOT))
         .flex_shrink_0()
         .rounded_full()
-        .bg(green)
+        .bg(color)
         .shadow(vec![BoxShadow {
-            color: green.alpha(0.6),
+            color: color.alpha(0.6),
             offset: point(px(0.), px(0.)),
             blur_radius: px(6.),
             spread_radius: px(0.),
             inset: false,
         }]);
-    if !moving(cx) {
+    if !live || !moving(cx) {
         return dot.into_any_element();
     }
     dot.with_animation(
@@ -372,4 +375,61 @@ fn button_of(id: impl Into<ElementId>, label: &str, cx: &App) -> Stateful<Div> {
         .rounded(px(a.frame.radius.button))
         .font_weight(FontWeight::MEDIUM)
         .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
+}
+
+/// `done` of `total` as a ring that fills clockwise from the top, the
+/// percentage inside.
+pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    let part = done as f32 / total.max(1) as f32;
+    let (track, fill) = (a.base.progress_pips.empty.0, a.accent.accent);
+    let ring = canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let w = 2.5;
+            let r = f32::from(b.size.width).min(f32::from(b.size.height)) / 2. - w / 2.;
+            let c = b.center();
+            let at = |t: f32| {
+                let t = (t - 0.25) * std::f32::consts::TAU;
+                c + point(px(r * t.cos()), px(r * t.sin()))
+            };
+            let radii = point(px(r), px(r));
+            let mut path = PathBuilder::stroke(px(w));
+            path.move_to(at(0.));
+            path.arc_to(radii, px(0.), false, true, at(0.5));
+            path.arc_to(radii, px(0.), false, true, at(0.));
+            if let Ok(p) = path.build() {
+                window.paint_path(p, track);
+            }
+            if part > 0. {
+                let mut path = PathBuilder::stroke(px(w));
+                path.move_to(at(0.));
+                match part >= 1. {
+                    true => {
+                        path.arc_to(radii, px(0.), false, true, at(0.5));
+                        path.arc_to(radii, px(0.), false, true, at(0.));
+                    }
+                    false => path.arc_to(radii, px(0.), part > 0.5, true, at(part)),
+                }
+                if let Ok(p) = path.build() {
+                    window.paint_path(p, fill);
+                }
+            }
+        },
+    );
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(ring.absolute().inset_0())
+        .child(
+            div()
+                .text_size(px(size * 0.32))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(a.base.text.secondary.0)
+                .child(format!("{}", (part * 100.).round() as u32)),
+        )
 }

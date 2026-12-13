@@ -245,7 +245,11 @@ fn a_pinned_unit_is_on_you_only_when_it_asks() {
     let u = ws.turn(&u.slug, uplink_core::Phase::Asking).unwrap();
     assert_eq!(ws.queue(|_| true).on_you.len(), 1, "a dialog wants you");
     let u = ws.turn(&u.slug, uplink_core::Phase::Agent).unwrap();
-    assert_eq!(ws.queue(|_| true).working.len(), 1);
+    let q = ws.queue(|_| true);
+    assert!(
+        q.pinned.len() == 1 && q.pinned[0].working(),
+        "a working unit stays in its lane"
+    );
     let u = ws.turn(&u.slug, uplink_core::Phase::You).unwrap();
     assert_eq!(ws.queue(|_| true).pinned.len(), 1);
 
