@@ -5,8 +5,6 @@ use std::sync::Arc;
 use gpui::{App, Context, Global, SharedString, Task, Window};
 use uplink_api::{Event, Host};
 
-use crate::slow;
-
 pub struct Ctx {
     pub host: Arc<Host>,
     pub workspace: SharedString,
@@ -43,9 +41,7 @@ pub fn subscribe<T: 'static>(
     let rx = host(cx).subscribe();
     cx.spawn(async move |this, cx| {
         while let Ok(event) = rx.recv().await {
-            let handled = this.update(cx, |this, cx| {
-                slow::time(std::any::type_name::<T>(), || f(this, &event, cx))
-            });
+            let handled = this.update(cx, |this, cx| f(this, &event, cx));
             if handled.is_err() {
                 break;
             }
@@ -63,9 +59,7 @@ pub fn subscribe_in<T: 'static>(
     cx.spawn_in(window, async move |this, cx| {
         while let Ok(event) = rx.recv().await {
             if this
-                .update_in(cx, |this, window, cx| {
-                    slow::time(std::any::type_name::<T>(), || f(this, &event, window, cx))
-                })
+                .update_in(cx, |this, window, cx| f(this, &event, window, cx))
                 .is_err()
             {
                 break;
