@@ -284,36 +284,50 @@ Only one place looks "live" at a time: the focused pane carries the accent; ever
 ## 11. Agent sessions
 
 A unit's Agent tab, control and a review's Session tab show a Claude session the same way: as a **stream**
-drawn from its transcript, or as its **terminal**. Both stay attached; `⌘T` or the segmented
-**Stream | Terminal** control (top right, card surface, `⌘T` keycap) flips between them. A session opens on
+drawn from its transcript, or as its **terminal**. Both stay attached; `⌘T` or the **Stream | Terminal**
+segments at the right of the unit's tab bar (`surface.well`, `⌘T` keycap) flip between them. A session opens on
 the stream unless `[agent] stream = false`, which leaves only the terminal. Codex sessions have only the terminal.
 
-- Surface `reading`; the conversation in one column, max 780, 14 between entries, pinned to the bottom while
-  it grows.
-- **You**: right-aligned bubble, max 85%, `accent.soft` fill + `accent.line` border, radius `F.radius.panel`.
-- **Claude**: GitHub-flavoured Markdown at `body`, line 1.6. Fenced `callout`, `status`, `tasks` and
-  `mermaid` blocks are drawn as widgets (the `uplink-markdown` skill teaches agents them).
-- **Thinking**: a tertiary italic "Thinking" row with a chevron; opens to the text behind a 2px hairline rule.
-- **Tool**: a card (`fill.inset_card`, hairline border, danger border when failed): icon, name, its most telling
-  argument in mono, then a spinner, a check or a `failed` pill, and a chevron. Open: Bash's command, an edit as a
-  diff (− danger, + ok on 8% tints), and the output in a well, 320 high at most. A todo list shows its items always.
+The grid is `base.toml [stream]`: column `measure` 720 with `pad_x` 24 each side, a `gutter` of 20 for step
+glyphs, `turn_gap` 20 between messages, `block_gap` 12 after a run of steps, step rows `row` 24 high with 2
+between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
+
+- Surface `reading`, pinned to the bottom while it grows. A vertical scrollbar; scrolled up, a **Latest ⌘↓**
+  pill floats over the bottom edge.
+- **You**: right-aligned bubble, max 85%, `fill.raised`, no border, radius `F.radius.panel`.
+- **Claude**: GitHub-flavoured Markdown in the palette's colours: links `accent`, code in `surface.well` with the
+  palette's `[syntax]`, inline code on `fill.raised`, headings H1 `heading` size, H2 between, H3+ body size, all
+  600. Fenced `callout`, `status`, `tasks` and `mermaid` blocks are drawn as widgets (the `uplink-markdown`
+  skill teaches agents them): one card style, `fill.inset_card`, no border, no row rules; a callout is tinted
+  by its tone, `info` neutral.
+- **Steps** (thinking and tool calls) are rows: glyph in the gutter, then tertiary `meta` text, primary on hover.
+  - Thinking: brain glyph, "Thinking"; opens to the text in secondary `body`.
+  - Tool: its icon (a danger × when it failed), name, its most telling argument in mono, and `+n −m` for an
+    edit. No mark on success. Open, under the gutter: Bash's command, an edit as a line diff with 3 lines of
+    context (− danger, + ok on 10% tints, `⋯` between hunks), and the output in a well. Output past
+    `clamp_lines` (diffs past twice that) folds behind **Show all · n more lines**. A todo list shows its items
+    always.
+  - A finished run of steps between two messages folds to one row: chevron, "n steps", tool names, failures.
 - **Note**: a slash command, a compaction or an interruption — tertiary meta after an 18px rule.
-- **Dock**, above the composer, for what Claude waits on:
+- **Activity**, one bar above the dock while anything runs, a `row` each: the turn (tertiary spinner, what it is
+  doing — "Thinking", "Running Bash · …" — breathing between 50% and 100%, time since the turn started); each
+  subagent at work (bot glyph, description, its latest tool call, time running; a subagent is at work while its
+  `subagents/<id>.meta.json` has no `finished` and its log moved in the last 10 minutes); each message Claude has
+  queued ("Queued" and its first line) until the transcript says it was taken.
+- **Dock**, above the composer, for what Claude waits on: a card, hairline border, its title primary with a
+  tone-coloured icon.
   - an open question: each question's options as rows (radio, or checkbox for several), **Answer** sends the
     picks as the dialog's keys;
   - a permission prompt (a unit whose hooks say it is asking): the pane's last 18 lines, **Allow** (1) and
     **Deny** (Esc).
   - Both have **Answer in terminal ⌘T** at the right.
-- **Loader**, while a turn is under way (from your message to Claude's `turn_duration`): accent spinner, what it
-  is doing ("Thinking", "Running Bash · …") breathing between 45% and 100%, and the time since the turn started.
-- **Agents**, while subagents run (their `subagents/<id>.meta.json` beside the transcript has no `finished`, and
-  their log moved in the last 10 minutes): an inset card, a row each — spinner, description, agent type, its
-  latest tool call, time running.
-- **Queued**: messages Claude holds until it can take them in — right-aligned, dashed `accent.line` border, a
-  "Queued" clock label — until the transcript says they were taken.
-- **Composer**: a full-width bar on the stream's surface under a top hairline, `accent.line` while focused; its
-  content on the conversation's column; grows to 10
-  lines. Images pasted (⌘V), dropped or chosen with the image button show as 56px thumbnails with a remove ×;
-  each is sent as its own pasted path, which Claude Code attaches. Footer: image button · `⇧↵ new line` ·
-  `⌘T terminal` · a round send button, accent when there is something to send. ↵ sends (as a paste, so it
-  queues while Claude works). Your images show above your bubble, 220 high at most.
+- **Composer**: a field on the column, `surface.well`, hairline border, radius `F.radius.panel`; focused, an
+  `accent.line` border and a 4px `accent.soft` ring. It grows to 10 lines; an image button and a
+  round send button (accent when there is something to send) sit at its right. Images pasted (⌘V), dropped or
+  chosen show as 56px thumbnails with a remove ×; each is sent as its own pasted path, which Claude Code attaches.
+  ↵ sends (as a paste, so it queues while Claude works); the text stays in the field until the send succeeds.
+  Your images show above your bubble, 220 high at most.
+- **Keys**: PgUp / PgDn scroll a page; ⌥↑ / ⌥↓ go to your previous / next message; ⌘↓ (composer empty) back to
+  the latest.
+- **States**: "Reading the session…" until the transcript is found; "Nothing said yet. Write below to start."
+  when it is empty.

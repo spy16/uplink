@@ -108,6 +108,7 @@ impl UnitScreen {
         let attach = units.attach(&self.slug);
         match AgentPane::spawn(&self.slug, attach, window, cx) {
             Ok(t) => {
+                cx.observe(&t, |_, _, cx| cx.notify()).detach();
                 self.agent = Some(t);
                 self.error = None;
             }
@@ -246,6 +247,50 @@ impl UnitScreen {
             None,
             cx,
         );
+        let flip = |label: &'static str, stream: bool, on: bool, cx: &mut Context<Self>| {
+            div()
+                .id(label)
+                .px(px(9.))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .rounded(px(a.frame.radius.chip))
+                .cursor_pointer()
+                .text_color(if on {
+                    a.base.text.primary.0
+                } else {
+                    a.base.text.tertiary.0
+                })
+                .when(on, |el| el.bg(a.base.fill.raised.0))
+                .when(!on, |el| {
+                    el.hover(|el| el.text_color(a.base.text.secondary.0))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(p) = &this.agent
+                        && p.read(cx).on_stream() != Some(stream)
+                    {
+                        p.update(cx, |p, cx| p.flip(window, cx));
+                    }
+                }))
+                .child(label)
+        };
+        let stream = match self.tab {
+            Tab::Agent => self.agent.as_ref().and_then(|p| p.read(cx).on_stream()),
+            Tab::Shell => None,
+        };
+        let views = stream.map(|on| {
+            a.text(div(), &a.base.text_style.meta)
+                .mr(px(8.))
+                .p(px(2.))
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .rounded(px(a.frame.radius.button))
+                .bg(a.base.surface.well.0)
+                .child(flip("Stream", true, on, cx))
+                .child(flip("Terminal", false, !on, cx))
+                .child(div().px(px(4.)).child(widgets::keycap("⌘T", cx)))
+        });
         let meta = match self.tab {
             Tab::Agent => None,
             Tab::Shell => Some(
@@ -279,6 +324,7 @@ impl UnitScreen {
                     .px(px(16.))
                     .text_color(a.base.text.tertiary.0)
             }))
+            .children(views)
     }
 
     fn render_agent(&self, view: &UnitView, a: &Appearance, cx: &mut Context<Self>) -> AnyElement {

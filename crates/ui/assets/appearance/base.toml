@@ -5,8 +5,8 @@
 
 # ---------------------------------------------------------------- type
 [font]
-ui = "Geist"                 # fallback: system UI font (SF Pro)
-mono = "Geist Mono"          # fallback: SF Mono / Menlo. Terminal grid uses this too.
+ui = ".SystemUIFont"         # SF Pro; [appearance] font sets another, e.g. "Geist"
+mono = "SF Mono"             # fallback: Menlo. [appearance] mono sets another. Terminal grid uses this too.
 
 [type]                        # size / weight / line-height / letter-spacing(em)
 display     = { size = 30,   weight = 600, line = 1.15, tracking = -0.022 }  # note H1, brief title
@@ -21,9 +21,19 @@ mono_meta   = { size = 12,   weight = 500, line = 1.35, tracking = 0, family = "
 code        = { size = 12.5, weight = 400, line_px = 21, family = "mono" }   # code excerpts
 terminal    = { size = 13,   weight = 400, line_px = 21, family = "mono" }
 prose       = { size = 15.5, weight = 400, line = 1.7 }                     # note preview body
-stream      = { size = 15.5, weight = 400, line = 1.6 }                     # stream view messages and composer
+stream      = { size = 14,   weight = 400, line_px = 22 }                   # stream view messages and composer
 editor      = { size = 14.5, weight = 400, line_px = 27, family = "mono" }  # markdown editor
 keycap      = { size = 11,   weight = 500, family = "mono" }
+
+# ---------------------------------------------------------------- stream view
+[stream]
+measure = 720                 # column width
+pad_x = 24                    # column side padding
+gutter = 20                   # step glyph column
+turn_gap = 20                 # between messages
+block_gap = 12                # between blocks in one message
+row = 24                      # a step row
+clamp_lines = 12              # output and diffs past this fold behind "Show all"
 
 # ---------------------------------------------------------------- spacing
 [space]                       # 4-pt scale

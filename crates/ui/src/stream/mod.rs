@@ -13,15 +13,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClipboardEntry, Context, Div, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, FollowMode, FontWeight, Image, ImageFormat,
-    ListAlignment, ListState, ObjectFit, PathPromptOptions, SharedString, Subscription, Task,
-    Window, div, img, list, prelude::*, pulsating_between, px, relative,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClipboardEntry, Context, Div, Entity,
+    EventEmitter, ExternalPaths, FocusHandle, Focusable, FollowMode, FontWeight, Image,
+    ImageFormat, KeyDownEvent, ListAlignment, ListState, ObjectFit, PathPromptOptions,
+    SharedString, Subscription, Task, Window, div, img, list, point, prelude::*, pulsating_between,
+    px, relative,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Scrollbar;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{InputEvent, Paste, Textarea, TextareaState};
 use serde_json::Value;
+use similar::{ChangeTag, TextDiff};
 use uplink_api::core::transcript::{
     self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
 };
@@ -38,12 +41,8 @@ pub use pane::{AgentPane, bindings};
 const POLL: Duration = Duration::from_millis(300);
 /// Polls between looking the transcript up again: `/clear` moves it.
 const RELOCATE: u32 = 10;
-/// The conversation's column.
-const MEASURE: f32 = 780.;
-/// Space under a message, and under a step.
-const ENTRY_GAP: f32 = 14.;
-const STEP_GAP: f32 = 6.;
-const OUTPUT_HEIGHT: f32 = 320.;
+/// Space under a step row.
+const STEP_GAP: f32 = 2.;
 /// The pane's last lines shown with a permission prompt.
 const PROMPT_LINES: usize = 18;
 /// Images Claude Code attaches when their path is pasted.
@@ -53,8 +52,6 @@ const PASTES: &str = "uplink-images";
 const THUMB: f32 = 56.;
 /// Polls between looking for subagents.
 const AGENTS: u32 = 3;
-/// Three lines of a queued message.
-const QUEUED_HEIGHT: f32 = 84.;
 /// A tool's input keys, most telling first, for its one-line summary.
 const ARG_KEYS: [&str; 8] = [
     "command",
@@ -77,6 +74,8 @@ pub struct Stream {
     open: HashSet<usize>,
     /// Finished runs of steps opened, by their first index.
     runs: HashSet<usize>,
+    /// Tool outputs shown past the clamp, by index.
+    full: HashSet<usize>,
     composer: Entity<TextareaState>,
     /// The open question's id, and the options picked for each of its
     /// questions.
@@ -124,6 +123,10 @@ impl Stream {
         });
         let list = ListState::new(0, ListAlignment::Bottom, px(600.));
         list.set_follow_mode(FollowMode::Tail);
+        let this = cx.entity().downgrade();
+        list.set_scroll_handler(move |_, _, cx| {
+            let _ = this.update(cx, |_, cx| cx.notify());
+        });
         let transcript = Arc::new(Mutex::new(None));
         Self {
             session: attach.session.clone(),
@@ -132,6 +135,7 @@ impl Stream {
             list,
             open: HashSet::new(),
             runs: HashSet::new(),
+            full: HashSet::new(),
             composer,
             picks: None,
             asking: false,
@@ -158,15 +162,15 @@ impl Stream {
         if text.is_empty() && self.attached.is_empty() {
             return;
         }
-        self.composer
-            .update(cx, |c, cx| c.set_value("", window, cx));
         let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
+        let composer = self.composer.clone();
+        self.jump();
         ctx::act(
             window,
             cx,
             move |_, _| session::send_with(&name, &images, &text).map_err(anyhow::Error::msg),
-            |_, _, _| {},
+            move |_, window, cx| composer.update(cx, |c, cx| c.set_value("", window, cx)),
         );
         cx.notify();
     }
@@ -265,7 +269,7 @@ impl Stream {
     }
 
     fn render_entry(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (entry, folded) = {
+        let (entry, folded, close) = {
             let guard = self.transcript.lock().ok();
             let entries = guard
                 .as_ref()
@@ -284,7 +288,13 @@ impl Stream {
                     (ix == fold.start).then(|| entries[fold.clone()].to_vec()),
                 )
             });
-            (entries.get(ix).cloned(), folded)
+            // A step sits close to a step after it, even past a closed run.
+            let next = match &folded {
+                Some((fold, false, _)) => fold.end,
+                _ => ix + 1,
+            };
+            let close = entries.get(next).is_some_and(step);
+            (entries.get(ix).cloned(), folded, close)
         };
         let a = appearance::get(cx);
         let mut head = None;
@@ -295,18 +305,25 @@ impl Stream {
                 None => {}
             }
             if !opened {
-                return frame(head.expect("the run's first entry"), STEP_GAP);
+                let gap = if close {
+                    STEP_GAP
+                } else {
+                    a.base.stream.block_gap
+                };
+                return frame(head.expect("the run's first entry"), gap, &a);
             }
         }
-        let gap = match entry.as_ref().is_some_and(step) {
-            true => STEP_GAP,
-            false => ENTRY_GAP,
+        let gap = match (entry.as_ref().is_some_and(step), close) {
+            (true, true) => STEP_GAP,
+            (true, false) => a.base.stream.block_gap,
+            (false, _) => a.base.stream.turn_gap,
         };
         let body = match entry {
             Some(Entry::You(text, pictures)) => {
                 let images = pictures.iter().map(|p| self.picture(p)).collect();
                 you(text, images, &a)
             }
+            Some(Entry::Says(text)) if text.trim().is_empty() => div().into_any_element(),
             Some(Entry::Says(text)) => a
                 .text(div(), &a.base.text_style.stream)
                 .child(fences::markdown(
@@ -331,6 +348,7 @@ impl Stream {
                 None => body,
             },
             gap,
+            &a,
         )
     }
 
@@ -370,24 +388,18 @@ impl Stream {
             n => parts.push(format!("{n} thoughts")),
         }
         let start = run.start;
-        a.text(div(), &a.base.text_style.meta)
-            .id(SharedString::from(format!("steps-{start}")))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .py(px(2.))
-            .text_color(a.base.text.tertiary.0)
-            .cursor_pointer()
-            .hover(|el| el.text_color(a.base.text.secondary.0))
-            .child(
+        row(SharedString::from(format!("steps-{start}")), a)
+            .child(gutter(
                 Icon::new(if opened {
                     IconName::ChevronDown
                 } else {
                     IconName::ChevronRight
                 })
-                .size(px(a.base.icon.size_small)),
-            )
-            .child(format!("{} steps", run.len()))
+                .size(px(12.))
+                .into_any_element(),
+                a,
+            ))
+            .child(div().flex_shrink_0().child(format!("{} steps", run.len())))
             .child(div().min_w_0().truncate().child(parts.join(" · ")))
             .when(failed > 0, |el| {
                 el.child(
@@ -444,11 +456,12 @@ impl Stream {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
             .child(
-                disclosure(SharedString::from(format!("think-{ix}")), open, a)
-                    .italic()
-                    .child(Icon::new(IconName::Brain).size(px(a.base.icon.size_small)))
+                row(SharedString::from(format!("think-{ix}")), a)
+                    .child(gutter(
+                        Icon::new(IconName::Brain).size(px(13.)).into_any_element(),
+                        a,
+                    ))
                     .child(if text.trim().is_empty() {
                         "Thought"
                     } else {
@@ -458,13 +471,11 @@ impl Stream {
             )
             .when(open, |el| {
                 el.child(
-                    div()
-                        .pl(px(12.))
-                        .border_l_2()
-                        .border_color(a.frame.panel.hairline.0)
+                    a.text(div(), &a.base.text_style.body)
+                        .pl(px(a.base.stream.gutter))
+                        .pt(px(4.))
+                        .pb(px(8.))
                         .text_color(a.base.text.secondary.0)
-                        .text_size(px(a.base.text_style.stream.size))
-                        .line_height(relative(1.55))
                         .child(text),
                 )
             })
@@ -475,31 +486,32 @@ impl Stream {
         let open = self.open.contains(&ix);
         let s = &a.base.status;
         let (icon, arg) = summary(&tool);
-        let state: AnyElement = match &tool.result {
-            None => widgets::spinner(
-                SharedString::from(format!("tool-spin-{ix}")),
-                s.working.color.0,
-                13.,
-                cx,
-            ),
-            Some(o) if o.ok => Icon::new(IconName::Check)
-                .size(px(a.base.icon.size_small))
-                .text_color(s.ok.color.0)
-                .into_any_element(),
-            Some(_) => Icon::new(IconName::X)
-                .size(px(a.base.icon.size_small))
-                .text_color(s.danger.color.0)
-                .into_any_element(),
-        };
         let failed = tool.result.as_ref().is_some_and(|o| !o.ok);
-        let header = disclosure(SharedString::from(format!("tool-{ix}")), open, a)
-            .gap(px(8.))
-            .child(Icon::new(icon).size(px(a.base.icon.size_small)))
+        let glyph = match failed {
+            true => Icon::new(IconName::X)
+                .size(px(13.))
+                .text_color(s.danger.color.0),
+            false => Icon::new(icon).size(px(13.)),
+        };
+        let counts = changes(&tool).map(|(added, gone)| {
+            a.text(div(), &a.base.text_style.mono_meta)
+                .flex_shrink_0()
+                .flex()
+                .gap(px(6.))
+                .child(div().text_color(s.ok.color.0).child(format!("+{added}")))
+                .child(div().text_color(s.danger.color.0).child(format!("−{gone}")))
+        });
+        let header = row(SharedString::from(format!("tool-{ix}")), a)
+            .child(gutter(glyph.into_any_element(), a))
             .child(
                 div()
                     .flex_shrink_0()
                     .font_weight(FontWeight::MEDIUM)
-                    .when(failed, |el| el.text_color(s.danger.color.0))
+                    .text_color(if failed {
+                        s.danger.color.0
+                    } else {
+                        a.base.text.secondary.0
+                    })
                     .child(tool.name.clone()),
             )
             .child(
@@ -507,33 +519,97 @@ impl Stream {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(a.base.text.secondary.0)
                     .child(arg),
             )
-            .child(state)
+            .children(counts)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(ix, cx)));
         let todos = (tool.name == "TodoWrite").then(|| todos(&tool.input, a));
+        let full = self.full.contains(&ix);
+        let (blocks, hidden) = match open {
+            true => detail(ix, &tool, full, a),
+            false => (Vec::new(), 0),
+        };
+        let more = (open && (hidden > 0 || full)).then(|| {
+            row(SharedString::from(format!("all-{ix}")), a)
+                .child(gutter(div().into_any_element(), a))
+                .child(match full {
+                    true => "Show less".to_string(),
+                    false => format!("Show all · {hidden} more lines"),
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.expand(ix, cx)))
+        });
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
             .child(header)
             .children(todos)
             .when(open, |el| {
                 el.child(
                     div()
-                        .ml(px(5.))
-                        .pl(px(12.))
-                        .py(px(4.))
+                        .pl(px(a.base.stream.gutter))
+                        .pt(px(4.))
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .border_l_2()
-                        .border_color(a.frame.panel.hairline.0)
-                        .children(detail(ix, &tool, a)),
+                        .children(blocks),
                 )
             })
+            .children(more)
             .into_any_element()
+    }
+
+    fn expand(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if !self.full.remove(&ix) {
+            self.full.insert(ix);
+        }
+        self.list.splice(ix..ix + 1, 1);
+        cx.notify();
+    }
+
+    /// Back to the newest entry, following it as the turn goes on.
+    fn jump(&self) {
+        self.list.scroll_to_end();
+        self.list.set_follow_mode(FollowMode::Tail);
+    }
+
+    /// Scrolls to the message of yours before (`back`) or after the top
+    /// entry in view.
+    fn turn(&self, back: bool) {
+        let top = self.list.logical_scroll_top().item_ix;
+        let Some(ix) = self.transcript.lock().ok().and_then(|t| {
+            let entries = &t.as_ref()?.entries;
+            let you = |i: &usize| matches!(entries[*i], Entry::You(..));
+            match back {
+                true => (0..top).rev().find(you),
+                false => (top + 1..entries.len()).find(you),
+            }
+        }) else {
+            return;
+        };
+        self.list.pause_following_tail();
+        self.list.scroll_to_reveal_item(ix);
+        self.list.scroll_to(gpui::ListOffset {
+            item_ix: ix,
+            offset_in_item: px(0.),
+        });
+    }
+
+    /// Page keys and turn jumps, ahead of the composer.
+    fn keys(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let m = &k.modifiers;
+        let page = self.list.viewport_bounds().size.height * 0.85;
+        let empty = self.composer.read(cx).value().is_empty();
+        match k.key.as_str() {
+            "pageup" if !m.modified() => self.list.scroll_by(-page),
+            "pagedown" if !m.modified() => self.list.scroll_by(page),
+            "up" if m.alt && !m.platform => self.turn(true),
+            "down" if m.alt && !m.platform => self.turn(false),
+            "down" if m.platform && empty => self.jump(),
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// The open question, as choices to pick and send.
@@ -562,9 +638,14 @@ impl Stream {
         } else {
             widgets::button("answer", "Answer", "", false, cx).opacity(0.5)
         };
-        dock(IconName::MessageSquare, "Claude asks", a.accent.accent, a)
-            .children(blocks)
-            .child(actions(send, cx))
+        dock(
+            IconName::MessageSquare,
+            "Claude asks",
+            a.base.text.secondary.0,
+            a,
+        )
+        .children(blocks)
+        .child(actions(send, cx))
     }
 
     /// A permission dialog on the pane, shown as the pane has it.
@@ -581,7 +662,7 @@ impl Stream {
             a.base.status.warn.color.0,
             a,
         )
-        .child(code("permission-screen", screen, a))
+        .child(code("permission-screen", &screen, None, a).0)
         .child(actions(
             div().flex().gap(px(8.)).child(allow).child(deny),
             cx,
@@ -648,7 +729,8 @@ impl Stream {
         let round = |id: &'static str| {
             div()
                 .id(id)
-                .size(px(30.))
+                .size(px(28.))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -656,8 +738,11 @@ impl Stream {
                 .cursor_pointer()
         };
         let attach = round("attach")
-            .text_color(a.base.text.secondary.0)
-            .hover(|el| el.bg(a.base.fill.hover.0))
+            .text_color(a.base.text.tertiary.0)
+            .hover(|el| {
+                el.bg(a.base.fill.hover.0)
+                    .text_color(a.base.text.secondary.0)
+            })
             .child(Icon::new(IconName::Image).size(px(a.base.icon.size_small)))
             .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let send = round("send")
@@ -671,57 +756,176 @@ impl Stream {
             })
             .child(Icon::new(IconName::ArrowUp).size(px(15.)))
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
-        let hint = |keys: &str, label: &str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .child(widgets::keycap(keys, cx))
-                .child(label.to_string())
-        };
-        let body = div()
+        let field = div()
             .w_full()
-            .max_w(px(MEASURE))
+            .max_w(px(a.base.stream.measure))
+            .pl(px(14.))
+            .pr(px(8.))
+            .py(px(8.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .when(!self.attached.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(8.)).children(thumbs))
-            })
-            .child(
-                a.text(div(), &a.base.text_style.stream)
-                    .child(Textarea::new(&self.composer).appearance(false)),
-            )
-            .child(
-                a.text(div(), &a.base.text_style.meta)
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .text_color(a.base.text.tertiary.0)
-                    .child(attach)
-                    .child(div().flex_1())
-                    .child(hint("⇧↵", "new line"))
-                    .child(hint("⌘T", "terminal"))
-                    .child(send),
-            );
-        div()
-            .w_full()
-            .px(px(20.))
-            .pt(px(12.))
-            .pb(px(10.))
-            .flex()
-            .justify_center()
-            .border_t_1()
+            .rounded(px(a.frame.radius.panel))
+            .bg(a.base.surface.well.0)
+            .border_1()
             .border_color(if focused {
                 a.accent.line
             } else {
                 a.frame.panel.hairline.0
             })
+            .when(focused, |el| {
+                el.shadow(vec![BoxShadow {
+                    color: a.accent.soft,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(4.),
+                    inset: false,
+                }])
+            })
+            .when(!self.attached.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt(px(4.))
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .children(thumbs),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(
+                        a.text(div(), &a.base.text_style.stream)
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(3.))
+                            .child(Textarea::new(&self.composer).appearance(false)),
+                    )
+                    .child(attach)
+                    .child(send),
+            );
+        div()
+            .w_full()
+            .px(px(a.base.stream.pad_x))
+            .pt(px(4.))
+            .pb(px(16.))
+            .flex()
+            .justify_center()
             .capture_action(cx.listener(Self::paste))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.attach(paths.paths().iter().cloned(), cx);
             }))
-            .child(body)
+            .child(field)
+    }
+
+    /// The turn under way, its subagents and what waits for it, as one bar.
+    fn render_activity(&self, a: &Appearance, cx: &App) -> Option<Div> {
+        // Left over from a turn that ended oddly, a message is not waiting.
+        let queued = self.queued.iter().filter(|_| self.since.is_some());
+        let line = || {
+            div()
+                .h(px(a.base.stream.row))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+        };
+        let clock = |since: i64| {
+            a.text(div(), &a.base.text_style.mono_meta)
+                .flex_shrink_0()
+                .text_color(a.base.text.tertiary.0)
+                .child(elapsed(since))
+        };
+        let turn = self.since.map(|since| {
+            let label = div()
+                .min_w_0()
+                .truncate()
+                .text_color(a.base.text.secondary.0)
+                .child(self.activity());
+            let label = match widgets::moving(cx) {
+                true => label
+                    .with_animation(
+                        "thinking",
+                        Animation::new(Duration::from_millis(2000))
+                            .repeat()
+                            .with_easing(pulsating_between(0.5, 1.)),
+                        |el, delta| el.opacity(delta),
+                    )
+                    .into_any_element(),
+                false => label.into_any_element(),
+            };
+            line()
+                .child(gutter(
+                    widgets::spinner("turn", a.base.text.tertiary.0, 12., cx),
+                    a,
+                ))
+                .child(label)
+                .child(clock(since))
+        });
+        let agents = self.agents.iter().map(|agent| {
+            let doing = agent.doing.as_ref().map(|t| {
+                let (_, arg) = summary(t);
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(a.base.text.tertiary.0)
+                    .child(format!("{} {arg}", t.name))
+            });
+            line()
+                .child(gutter(
+                    Icon::new(IconName::Bot)
+                        .size(px(13.))
+                        .text_color(a.base.text.tertiary.0)
+                        .into_any_element(),
+                    a,
+                ))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(240.))
+                        .truncate()
+                        .text_color(a.base.text.secondary.0)
+                        .child(agent.description.clone()),
+                )
+                .children(doing)
+                .child(div().flex_1())
+                .child(clock(agent.since))
+        });
+        let queued = queued.map(|q| {
+            line()
+                .child(gutter(
+                    Icon::new(IconName::Clock)
+                        .size(px(13.))
+                        .text_color(a.base.text.tertiary.0)
+                        .into_any_element(),
+                    a,
+                ))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(a.base.text.tertiary.0)
+                        .child("Queued"),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(a.base.text.secondary.0)
+                        .child(q.replace('\n', " ")),
+                )
+        });
+        let lines: Vec<Div> = turn.into_iter().chain(agents).chain(queued).collect();
+        (!lines.is_empty()).then(|| {
+            a.text(div(), &a.base.text_style.meta)
+                .w_full()
+                .max_w(px(a.base.stream.measure))
+                .flex()
+                .flex_col()
+                .children(lines)
+        })
     }
 }
 
@@ -737,23 +941,48 @@ impl Render for Stream {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
         let empty = self.list.item_count() == 0;
+        let read = self.transcript.lock().is_ok_and(|t| t.is_some());
         let ask = match self.question() {
             Some(tool) => Some(self.render_question(&tool, &a, cx)),
             None if self.asking => Some(self.render_permission(&a, cx)),
             None => None,
         };
-        let loader = self
-            .since
-            .map(|since| loader(since, self.activity(), &a, cx));
-        // Left over from a turn that ended oddly, a message is not waiting.
-        let queued = self
-            .queued
-            .iter()
-            .filter(|_| self.since.is_some())
-            .map(|q| queued(q.clone(), &a));
-        let agents = (!self.agents.is_empty()).then(|| agents(&self.agents, &a, cx));
+        let activity = self.render_activity(&a, cx);
         let composer = self.render_composer(window, &a, cx);
-        let column = |el: Div| el.w_full().max_w(px(MEASURE));
+        let behind = self.list.is_scrolled_to_end() == Some(false);
+        let latest = behind.then(|| {
+            a.text(div(), &a.base.text_style.meta)
+                .id("latest")
+                .absolute()
+                .bottom(px(12.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .h(px(28.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(a.surface(appearance::Surface::Card))
+                        .border_1()
+                        .border_color(a.frame.panel.hairline.0)
+                        .text_color(a.base.text.secondary.0)
+                        .hover(|el| el.text_color(a.base.text.primary.0))
+                        .child(Icon::new(IconName::ArrowDown).size(px(13.)))
+                        .child("Latest")
+                        .child(widgets::keycap("⌘↓", cx)),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.jump();
+                    cx.notify();
+                }))
+        });
+        let column = |el: Div| el.w_full().max_w(px(a.base.stream.measure));
         div()
             .size_full()
             .flex()
@@ -763,13 +992,17 @@ impl Render for Stream {
             .when(!a.hairline(), |el| {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
             })
-            .child(div().flex_1().min_h_0().pt(px(18.)).map(|el| {
+            .capture_key_down(cx.listener(Self::keys))
+            .child(div().relative().flex_1().min_h_0().pt(px(16.)).map(|el| {
                 if empty {
                     el.flex()
                         .items_center()
                         .justify_center()
                         .text_color(a.base.text.tertiary.0)
-                        .child("Nothing said yet.")
+                        .child(match read {
+                            true => "Nothing said yet. Write below to start.",
+                            false => "Reading the session…",
+                        })
                 } else {
                     el.child(
                         list(
@@ -778,20 +1011,20 @@ impl Render for Stream {
                         )
                         .size_full(),
                     )
+                    .child(Scrollbar::vertical(&self.list))
+                    .children(latest)
                 }
             }))
             .child(
                 div()
                     .flex_shrink_0()
-                    .px(px(20.))
-                    .pb(px(12.))
+                    .px(px(a.base.stream.pad_x))
+                    .pb(px(8.))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(10.))
-                    .children(loader.map(column))
-                    .children(agents.map(column))
-                    .children(queued.map(column))
+                    .gap(px(8.))
+                    .children(activity)
                     .children(ask.map(column)),
             )
             .child(composer)
@@ -936,153 +1169,16 @@ fn you(text: String, images: Vec<Arc<Image>>, a: &Appearance) -> AnyElement {
         })
         .when(!text.is_empty(), |el| {
             el.child(
-                div()
+                a.text(div(), &a.base.text_style.stream)
                     .max_w(relative(0.85))
                     .px(px(14.))
-                    .py(px(9.))
+                    .py(px(8.))
                     .rounded(px(a.frame.radius.panel))
-                    .bg(a.accent.soft)
-                    .border_1()
-                    .border_color(a.accent.line)
-                    .line_height(relative(1.55))
+                    .bg(a.base.fill.raised.0)
                     .child(text),
             )
         })
         .into_any_element()
-}
-
-/// A message Claude holds until it can take it in.
-fn queued(text: String, a: &Appearance) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_end()
-        .gap(px(4.))
-        .child(
-            a.text(div(), &a.base.text_style.meta)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_color(a.base.text.tertiary.0)
-                .child(Icon::new(IconName::Clock).size(px(12.)))
-                .child("Queued"),
-        )
-        .child(
-            div()
-                .max_w(relative(0.85))
-                .px(px(14.))
-                .py(px(9.))
-                .rounded(px(a.frame.radius.panel))
-                .border_1()
-                .border_dashed()
-                .border_color(a.accent.line)
-                .text_color(a.base.text.secondary.0)
-                .line_height(relative(1.55))
-                .max_h(px(QUEUED_HEIGHT))
-                .overflow_hidden()
-                .child(text),
-        )
-}
-
-/// The turn under way: what it is doing, breathing, and for how long.
-fn loader(since: i64, activity: String, a: &Appearance, cx: &App) -> Div {
-    let label = div().min_w_0().truncate().child(activity);
-    let label = if widgets::moving(cx) {
-        label
-            .with_animation(
-                "thinking",
-                Animation::new(Duration::from_millis(2000))
-                    .repeat()
-                    .with_easing(pulsating_between(0.45, 1.)),
-                |el, delta| el.opacity(delta),
-            )
-            .into_any_element()
-    } else {
-        label.into_any_element()
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .text_color(a.accent.accent)
-        .child(widgets::spinner("turn", a.accent.accent, 15., cx))
-        .child(label)
-        .child(
-            a.text(div(), &a.base.text_style.mono_meta)
-                .flex_shrink_0()
-                .text_color(a.base.text.tertiary.0)
-                .child(elapsed(since)),
-        )
-}
-
-/// The subagents at work, a line each: what it was asked, what it is
-/// doing, how long it has run.
-fn agents(agents: &[Agent], a: &Appearance, cx: &App) -> Div {
-    let rows = agents.iter().enumerate().map(|(i, agent)| {
-        let doing = agent.doing.as_ref().map(|t| {
-            let (icon, arg) = summary(t);
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_color(a.base.text.tertiary.0)
-                .child(Icon::new(icon).size(px(12.)).flex_shrink_0())
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(format!("{} {arg}", t.name)),
-                )
-        });
-        div()
-            .px(px(12.))
-            .py(px(7.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .when(i > 0, |el| {
-                el.border_t_1().border_color(a.frame.panel.hairline.0)
-            })
-            .child(widgets::spinner(
-                SharedString::from(format!("agent-{i}")),
-                a.accent.accent,
-                13.,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .max_w(px(260.))
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(agent.description.clone()),
-            )
-            .child(
-                a.text(div(), &a.base.text_style.mono_meta)
-                    .flex_shrink_0()
-                    .text_color(a.base.text.tertiary.0)
-                    .child(agent.kind.clone()),
-            )
-            .children(doing)
-            .child(
-                a.text(div(), &a.base.text_style.mono_meta)
-                    .flex_shrink_0()
-                    .ml_auto()
-                    .text_color(a.base.text.tertiary.0)
-                    .child(elapsed(agent.since)),
-            )
-    });
-    a.text(div(), &a.base.text_style.meta)
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .rounded(px(a.frame.radius.control))
-        .border_1()
-        .border_color(a.frame.panel.hairline.0)
-        .bg(a.base.fill.inset_card.0)
-        .children(rows)
 }
 
 /// How long since `since`, in ms, as `42s`, `3m 07s` or `1h 05m`.
@@ -1123,37 +1219,37 @@ fn note(text: String, a: &Appearance) -> AnyElement {
         .into_any_element()
 }
 
-/// A row that opens what is under it.
-fn disclosure(id: SharedString, open: bool, a: &Appearance) -> gpui::Stateful<Div> {
-    div()
+/// A step's line: a glyph in the gutter, then what it did.
+fn row(id: SharedString, a: &Appearance) -> gpui::Stateful<Div> {
+    a.text(div(), &a.base.text_style.meta)
         .id(id)
+        .h(px(a.base.stream.row))
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(8.))
         .cursor_pointer()
-        .text_size(px(13.))
         .text_color(a.base.text.tertiary.0)
-        .hover(|el| el.text_color(a.base.text.secondary.0))
-        .child(
-            Icon::new(if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .size(px(12.)),
-        )
+        .hover(|el| el.text_color(a.base.text.primary.0))
 }
 
-/// A tool's icon and its most telling argument.
+fn gutter(glyph: AnyElement, a: &Appearance) -> Div {
+    div()
+        .w(px(a.base.stream.gutter - 8.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .child(glyph)
+}
+
 /// An entry in the stream's column, `gap` above the next.
-fn frame(body: AnyElement, gap: f32) -> AnyElement {
+fn frame(body: AnyElement, gap: f32, a: &Appearance) -> AnyElement {
     div()
         .w_full()
         .flex()
         .justify_center()
-        .px(px(20.))
+        .px(px(a.base.stream.pad_x))
         .pb(px(gap))
-        .child(div().w_full().max_w(px(MEASURE)).child(body))
+        .child(div().w_full().max_w(px(a.base.stream.measure)).child(body))
         .into_any_element()
 }
 
@@ -1209,11 +1305,14 @@ fn summary(tool: &Tool) -> (IconName, String) {
     (icon, home(&arg))
 }
 
-/// What a tool was given and what it returned, for its open card.
-fn detail(ix: usize, tool: &Tool, a: &Appearance) -> Vec<AnyElement> {
+/// What a tool was given and what it returned, for its open card, and how
+/// many lines of it the clamp hides.
+fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement>, usize) {
     let input = &tool.input;
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+    let clamp = (!full).then_some(a.base.stream.clamp_lines);
     let mut out = Vec::new();
+    let mut hidden = 0;
     match tool.name.as_str() {
         "Bash" => {
             if !text("description").is_empty() {
@@ -1225,17 +1324,33 @@ fn detail(ix: usize, tool: &Tool, a: &Appearance) -> Vec<AnyElement> {
                 );
             }
             out.push(
-                code(format!("in-{ix}"), format!("$ {}", text("command")), a).into_any_element(),
+                code(
+                    format!("in-{ix}"),
+                    &format!("$ {}", text("command")),
+                    None,
+                    a,
+                )
+                .0,
             );
         }
-        "Edit" => out.push(diff(text("old_string"), text("new_string"), a)),
+        "Edit" => {
+            let (el, h) = diff(text("old_string"), text("new_string"), clamp, a);
+            out.push(el);
+            hidden += h;
+        }
         "MultiEdit" => {
             for e in input["edits"].as_array().into_iter().flatten() {
                 let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default();
-                out.push(diff(s("old_string"), s("new_string"), a));
+                let (el, h) = diff(s("old_string"), s("new_string"), clamp, a);
+                out.push(el);
+                hidden += h;
             }
         }
-        "Write" => out.push(diff("", text("content"), a)),
+        "Write" => {
+            let (el, h) = diff("", text("content"), clamp, a);
+            out.push(el);
+            hidden += h;
+        }
         "Agent" | "Task" => out.push(
             fences::markdown(
                 SharedString::from(format!("prompt-{ix}")),
@@ -1244,14 +1359,12 @@ fn detail(ix: usize, tool: &Tool, a: &Appearance) -> Vec<AnyElement> {
             .into_any_element(),
         ),
         "Read" | "Grep" | "Glob" | "WebFetch" | "WebSearch" | "TodoWrite" | "AskUserQuestion" => {}
-        _ => out.push(
-            code(
-                format!("in-{ix}"),
-                serde_json::to_string_pretty(input).unwrap_or_default(),
-                a,
-            )
-            .into_any_element(),
-        ),
+        _ => {
+            let json = serde_json::to_string_pretty(input).unwrap_or_default();
+            let (el, h) = code(format!("in-{ix}"), &json, clamp, a);
+            out.push(el);
+            hidden += h;
+        }
     }
     let edits = matches!(tool.name.as_str(), "Edit" | "MultiEdit" | "Write");
     match &tool.result {
@@ -1259,14 +1372,20 @@ fn detail(ix: usize, tool: &Tool, a: &Appearance) -> Vec<AnyElement> {
         Some(Outcome { ok, text }) if text.trim().is_empty() => out.push(
             div()
                 .text_color(a.base.text.tertiary.0)
-                .child(if *ok { "(no output)" } else { "failed" })
+                .child(if *ok { "No output" } else { "Failed" })
                 .into_any_element(),
         ),
-        Some(Outcome { ok, text }) => out.push(
-            code(format!("out-{ix}"), text.clone(), a)
-                .when(!ok, |el| el.text_color(a.base.status.danger.color.0))
-                .into_any_element(),
-        ),
+        Some(Outcome { ok, text }) => {
+            let (el, h) = code(format!("out-{ix}"), text, clamp, a);
+            out.push(match ok {
+                true => el,
+                false => div()
+                    .text_color(a.base.status.danger.color.0)
+                    .child(el)
+                    .into_any_element(),
+            });
+            hidden += h;
+        }
         None => out.push(
             div()
                 .text_color(a.base.text.tertiary.0)
@@ -1274,7 +1393,7 @@ fn detail(ix: usize, tool: &Tool, a: &Appearance) -> Vec<AnyElement> {
                 .into_any_element(),
         ),
     }
-    out
+    (out, hidden)
 }
 
 fn todos(input: &Value, a: &Appearance) -> Div {
@@ -1287,74 +1406,157 @@ fn todos(input: &Value, a: &Appearance) -> Div {
             _ => (IconName::Circle, a.base.text.tertiary.0),
         };
         div()
+            .h(px(a.base.stream.row))
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(
+            .child(gutter(
                 Icon::new(icon)
-                    .size(px(a.base.icon.size_small))
-                    .text_color(color),
-            )
+                    .size(px(13.))
+                    .text_color(color)
+                    .into_any_element(),
+                a,
+            ))
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .when(status == "completed", |el| {
                         el.line_through().text_color(a.base.text.tertiary.0)
                     })
                     .child(t["content"].as_str().unwrap_or_default().to_string()),
             )
     });
-    div()
-        .px(px(14.))
-        .pb(px(10.))
+    a.text(div(), &a.base.text_style.meta)
+        .pl(px(a.base.stream.gutter))
+        .pb(px(4.))
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .text_color(a.base.text.secondary.0)
         .children(rows)
 }
 
-fn code(id: impl Into<SharedString>, text: String, a: &Appearance) -> gpui::Stateful<Div> {
-    a.text(div(), &a.base.text_style.code)
+/// `text` in a well, its first `clamp` lines when given, and how many lines
+/// that hides.
+fn code(
+    id: impl Into<SharedString>,
+    text: &str,
+    clamp: Option<usize>,
+    a: &Appearance,
+) -> (AnyElement, usize) {
+    let total = text.lines().count();
+    let keep = clamp.unwrap_or(total).min(total);
+    let shown = match keep < total {
+        true => text.lines().take(keep).collect::<Vec<_>>().join("\n"),
+        false => text.to_string(),
+    };
+    let el = a
+        .text(div(), &a.base.text_style.code)
         .id(id.into())
-        .max_h(px(OUTPUT_HEIGHT))
-        .overflow_y_scroll()
-        .px(px(10.))
+        .px(px(12.))
         .py(px(8.))
-        .rounded(px(a.frame.radius.chip))
+        .rounded(px(a.frame.radius.control))
         .bg(a.base.surface.well.0)
         .text_color(a.base.text.secondary.0)
-        .child(text)
+        .child(shown)
+        .into_any_element();
+    (el, total - keep)
 }
 
-/// `before` taken out and `after` put in, a line each.
-fn diff(before: &str, after: &str, a: &Appearance) -> AnyElement {
+/// Lines added and taken out by an edit.
+fn changes(tool: &Tool) -> Option<(usize, usize)> {
+    let s = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let pairs: Vec<(String, String)> = match tool.name.as_str() {
+        "Edit" => vec![(s(&tool.input, "old_string"), s(&tool.input, "new_string"))],
+        "MultiEdit" => tool.input["edits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| (s(e, "old_string"), s(e, "new_string")))
+            .collect(),
+        "Write" => vec![(String::new(), s(&tool.input, "content"))],
+        _ => return None,
+    };
+    Some(pairs.iter().fold((0, 0), |(add, del), (before, after)| {
+        let d = TextDiff::from_lines(before.as_str(), after.as_str());
+        d.iter_all_changes()
+            .fold((add, del), |(add, del), c| match c.tag() {
+                ChangeTag::Insert => (add + 1, del),
+                ChangeTag::Delete => (add, del + 1),
+                ChangeTag::Equal => (add, del),
+            })
+    }))
+}
+
+/// `before` against `after`, line by line with three lines of context; at
+/// most `clamp` lines unless it is None, and how many that hides.
+fn diff(before: &str, after: &str, clamp: Option<usize>, a: &Appearance) -> (AnyElement, usize) {
     let s = &a.base.status;
-    let line = |sign: &'static str, text: &str, color: gpui::Hsla| {
+    let d = TextDiff::from_lines(before, after);
+    let mut lines: Vec<Option<(ChangeTag, String)>> = Vec::new();
+    for (i, group) in d.grouped_ops(3).iter().enumerate() {
+        if i > 0 {
+            lines.push(None);
+        }
+        for op in group {
+            lines.extend(d.iter_changes(op).map(|c| {
+                Some((
+                    c.tag(),
+                    c.value().trim_end_matches(['\n', '\r']).to_string(),
+                ))
+            }));
+        }
+    }
+    let total = lines.len();
+    let keep = clamp.map_or(total, |c| c * 2).min(total);
+    let rows = lines.into_iter().take(keep).map(|line| {
+        let Some((tag, text)) = line else {
+            return div()
+                .px(px(12.))
+                .text_color(a.base.text.tertiary.0)
+                .child("⋯");
+        };
+        let (sign, color, fill) = match tag {
+            ChangeTag::Insert => ("+", s.ok.color.0, Some(s.ok.color.0.alpha(0.10))),
+            ChangeTag::Delete => ("−", s.danger.color.0, Some(s.danger.color.0.alpha(0.10))),
+            ChangeTag::Equal => (" ", a.base.text.tertiary.0, None),
+        };
         div()
-            .px(px(10.))
+            .px(px(12.))
             .flex()
-            .gap(px(8.))
-            .bg(color.alpha(0.08))
-            .child(div().flex_shrink_0().text_color(color).child(sign))
+            .gap(px(10.))
+            .when_some(fill, |el, f| el.bg(f))
+            .child(
+                div()
+                    .w(px(8.))
+                    .flex_shrink_0()
+                    .text_color(color)
+                    .child(sign),
+            )
             .child(
                 div()
                     .min_w_0()
-                    .text_color(a.base.text.primary.0)
-                    .child(text.to_string()),
+                    .text_color(match tag {
+                        ChangeTag::Equal => a.base.text.secondary.0,
+                        _ => a.base.text.primary.0,
+                    })
+                    .child(text),
             )
-    };
-    let gone = before
-        .lines()
-        .filter(|_| !before.is_empty())
-        .map(|l| line("−", l, s.danger.color.0));
-    let added = after.lines().map(|l| line("+", l, s.ok.color.0));
-    a.text(div(), &a.base.text_style.code)
+    });
+    let el = a
+        .text(div(), &a.base.text_style.code)
         .py(px(6.))
         .overflow_hidden()
-        .rounded(px(a.frame.radius.chip))
+        .rounded(px(a.frame.radius.control))
         .bg(a.base.surface.well.0)
-        .children(gone)
-        .children(added)
-        .into_any_element()
+        .children(rows)
+        .into_any_element();
+    (el, total - keep)
 }
 
 /// One question of an open `AskUserQuestion`, its options as rows to pick.
@@ -1456,7 +1658,7 @@ fn dock(icon: IconName, title: &str, color: gpui::Hsla, a: &Appearance) -> Div {
         .gap(px(12.))
         .rounded(px(a.frame.radius.panel))
         .border_1()
-        .border_color(color.alpha(0.4))
+        .border_color(a.frame.panel.hairline.0)
         .bg(a.surface(appearance::Surface::Card))
         .child(
             div()
@@ -1464,8 +1666,11 @@ fn dock(icon: IconName, title: &str, color: gpui::Hsla, a: &Appearance) -> Div {
                 .items_center()
                 .gap(px(8.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color)
-                .child(Icon::new(icon).size(px(a.base.icon.size_small)))
+                .child(
+                    Icon::new(icon)
+                        .size(px(a.base.icon.size_small))
+                        .text_color(color),
+                )
                 .child(title.to_string()),
         )
 }
