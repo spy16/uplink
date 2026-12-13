@@ -594,13 +594,20 @@ impl Stream {
         });
     }
 
-    /// Page keys and turn jumps, ahead of the composer.
-    fn keys(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Page keys, turn jumps and ⌃C, ahead of the composer. ⌃C stops the
+    /// turn under way, or clears the composer, as it does in Claude Code;
+    /// otherwise it is left alone, since a second one there quits.
+    fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
         let page = self.list.viewport_bounds().size.height * 0.85;
         let empty = self.composer.read(cx).value().is_empty();
+        let ctrl = m.control && !m.platform && !m.alt && !m.shift;
         match k.key.as_str() {
+            "c" if ctrl && self.since.is_some() => self.press(vec!["C-c".into()], window, cx),
+            "c" if ctrl && !empty => self
+                .composer
+                .update(cx, |c, cx| c.set_value("", window, cx)),
             "pageup" if !m.modified() => self.list.scroll_by(-page),
             "pagedown" if !m.modified() => self.list.scroll_by(page),
             "up" if m.alt && !m.platform => self.turn(true),
@@ -863,6 +870,17 @@ impl Stream {
                 ))
                 .child(label)
                 .child(clock(since))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_color(a.base.text.tertiary.0)
+                        .child(widgets::keycap("⌃C", cx))
+                        .child("stop"),
+                )
         });
         let agents = self.agents.iter().map(|agent| {
             let doing = agent.doing.as_ref().map(|t| {

@@ -322,7 +322,8 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   - A finished run of steps between two messages folds to one row: chevron, "n steps", tool names, failures.
 - **Note**: a slash command, a compaction or an interruption — tertiary meta after an 18px rule.
 - **Activity**, one bar above the dock while anything runs, a `row` each: the turn (tertiary spinner, what it is
-  doing — "Thinking", "Running Bash · …" — breathing between 50% and 100%, time since the turn started); each
+  doing — "Thinking", "Running Bash · …" — breathing between 50% and 100%, time since the turn started, and
+  `⌃C stop` at the right); each
   subagent at work (bot glyph, description, its latest tool call, time running; a subagent is at work while its
   `subagents/<id>.meta.json` has no `finished` and its log moved in the last 10 minutes); each message Claude has
   queued ("Queued" and its first line) until the transcript says it was taken.
@@ -339,7 +340,8 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   chosen show as 56px thumbnails with a remove ×; each is sent as its own pasted path, which Claude Code attaches.
   ↵ sends (as a paste, so it queues while Claude works); the text stays in the field until the send succeeds.
   Your images show above your bubble, 220 high at most.
-- **Keys**: PgUp / PgDn scroll a page; ⌥↑ / ⌥↓ go to your previous / next message; ⌘↓ (composer empty) back to
+- **Keys**: ⌃C stops the turn under way (it is sent to the session, as in Claude Code), or clears the composer
+  when no turn runs; PgUp / PgDn scroll a page; ⌥↑ / ⌥↓ go to your previous / next message; ⌘↓ (composer empty) back to
   the latest.
 - **States**: "Reading the session…" until the transcript is found; "Nothing said yet. Write below to start."
   when it is empty.
