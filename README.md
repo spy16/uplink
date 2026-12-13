@@ -27,6 +27,8 @@ quitting the app, and `uplink attach` opens the same session from any terminal.
 - **Control, schedules, notes, Slack.** A front-desk agent for what has no unit yet, timed commands, durable notes
   the agents keep, and a Slack bot that hands messages to your agents.
 
+<p align="center"><img src="docs/images/stream.png" alt="A unit's agent in the stream view: its reply with a status card, folded steps, and the composer"></p>
+
 Native macOS, Rust on [GPUI](https://www.gpui.rs). Built mostly by agents working inside Uplink, and reviewed
 before it merges; that is the badge.
 
