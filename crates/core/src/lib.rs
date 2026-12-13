@@ -36,6 +36,7 @@ pub mod theme;
 pub mod time;
 pub mod transcript;
 pub mod unit;
+pub mod watch;
 pub mod when;
 pub mod workspace;
 

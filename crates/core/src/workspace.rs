@@ -15,7 +15,7 @@ use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
 use crate::config::{Git, Github, Reviews};
 use crate::control::{self, Source};
-use crate::feedback::{self, Outbox};
+use crate::feedback::{self, News, Outbox};
 use crate::github::{self, Cache};
 use crate::http;
 use crate::note::{self, Note};
@@ -27,6 +27,7 @@ use crate::skills;
 use crate::store;
 use crate::time;
 use crate::unit::{self, Phase, State, Unit};
+use crate::watch::{self, Subject, Watches};
 use crate::when;
 use crate::{Error, Result};
 
@@ -61,6 +62,8 @@ const PRS: &str = "prs.state.json";
 const PRS_LOCK: &str = "prs.lock";
 const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
+const SLACK_SKILL: &str = "uplink-slack";
+const FEEDBACK_LOCK: &str = "feedback.lock";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
 /// are what an agent leaves in a unit's folder, and they carry whatever it
 /// was debugging.
@@ -276,14 +279,39 @@ impl Workspace {
     /// One fetch at a time across processes. Returns whether GitHub's answer
     /// changed.
     pub fn refresh_prs(&self, force: bool) -> Result<bool> {
+        self.refresh_github(force).map(|(changed, _)| changed)
+    }
+
+    /// Asks GitHub about the PRs units name, the PRs under review and what
+    /// units watch, when the poll is due, and routes what happened since the
+    /// last ask. Returns whether what the board shows changed, and the events.
+    pub fn refresh_github(&self, force: bool) -> Result<(bool, Vec<github::Event>)> {
         let _lock = store::lock(&self.internal(PRS_LOCK))?;
         let poll = self.github.poll_secs.unwrap_or(github::DEFAULT_POLL_SECS);
         let previous = self.prs();
         if !force && time::now_ms() < previous.next_ms(poll) {
-            return Ok(false);
+            return Ok((false, Vec::new()));
         }
-        let mut keys: Vec<github::Key> = self
-            .units()
+        let units = self.units();
+        let open: BTreeSet<&str> = units
+            .iter()
+            .filter(|u| u.state() != State::Closed)
+            .map(|u| u.slug.as_str())
+            .collect();
+        let watches = self.watches();
+        let watched = |pick: fn(&Subject) -> Option<&github::Key>| {
+            let mut keys: Vec<github::Key> = watches
+                .0
+                .iter()
+                .filter(|w| open.contains(w.unit.as_str()))
+                .filter_map(|w| pick(&w.subject))
+                .cloned()
+                .collect();
+            keys.sort();
+            keys.dedup();
+            keys
+        };
+        let mut keys: Vec<github::Key> = units
             .iter()
             .filter(|u| u.state() != State::Closed)
             .flat_map(|u| {
@@ -299,21 +327,104 @@ impl Workspace {
                 .into_iter()
                 .flat_map(|r| r.prs.into_iter().map(|p| p.key)),
         );
+        keys.extend(watched(|s| match s {
+            Subject::Pr { key } => Some(key),
+            _ => None,
+        }));
         keys.sort();
         keys.dedup();
-        let (cache, events) = github::fetch(&keys, &previous, &self.space.env)?;
+        let issues = watched(|s| match s {
+            Subject::Issue { key } => Some(key),
+            _ => None,
+        });
+        let runs = watched(|s| match s {
+            Subject::Run { key } => Some(key),
+            _ => None,
+        });
+        let (cache, events) = github::fetch(&keys, &issues, &runs, &previous, &self.space.env)?;
         let changed = cache.prs != previous.prs;
         cache.write(&self.internal(PRS))?;
-        let mut outbox = Outbox::read(&self.internal(feedback::FILE));
-        if self.reviews.feedback {
-            for e in events {
-                if let Some(slug) = self.owner_of(&e.key) {
-                    outbox.push(&slug, e);
-                }
+        for e in &events {
+            self.route(&News::Github(e.clone()))?;
+        }
+        Ok((changed, events))
+    }
+
+    /// Puts `news` in the outbox of each unit it is for: the units that watch
+    /// what it is about, and, with `[reviews] feedback`, the unit that owns
+    /// the PR. News that something finished ends the watches on it. Returns
+    /// the units.
+    pub fn route(&self, news: &News) -> Result<Vec<String>> {
+        let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
+        let mut watches = self.watches();
+        let mut units = match news {
+            News::Github(e) => watches.units(|s| s.github() == Some(&e.key)),
+            News::Slack(r) => watches.units(|s| {
+                matches!(s, Subject::Slack { channel, thread } if *channel == r.channel && *thread == r.thread)
+            }),
+        };
+        if let News::Github(e) = news
+            && self.reviews.feedback
+            && let Some(owner) = self.owner_of(&e.key)
+            && !units.contains(&owner)
+        {
+            units.push(owner);
+        }
+        if !units.is_empty() {
+            let path = self.internal(feedback::FILE);
+            let mut outbox = Outbox::read(&path);
+            for slug in &units {
+                outbox.push(slug, news.clone());
+            }
+            outbox.write(&path)?;
+        }
+        if let News::Github(e) = news
+            && e.kind.ends()
+        {
+            let before = watches.0.len();
+            watches.0.retain(|w| w.subject.github() != Some(&e.key));
+            if watches.0.len() != before {
+                watches.write(&self.internal(watch::FILE))?;
             }
         }
-        outbox.write(&self.internal(feedback::FILE))?;
-        Ok(changed)
+        Ok(units)
+    }
+
+    /// What units watch, beyond the PRs they name.
+    pub fn watches(&self) -> Watches {
+        Watches::read(&self.internal(watch::FILE))
+    }
+
+    /// What `kind` and `args` name, as [`Subject::parse`] reads them under
+    /// the workspace's org.
+    pub fn subject(&self, kind: &str, args: &[String]) -> Result<Subject> {
+        Subject::parse(kind, args, self.github.org.as_deref())
+    }
+
+    /// Watches `subject` for `slug`; false when it was already.
+    pub fn watch(&self, slug: &str, subject: Subject) -> Result<bool> {
+        self.unit(slug)?;
+        let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
+        let mut w = self.watches();
+        let added = w.add(subject, slug);
+        w.write(&self.internal(watch::FILE))?;
+        Ok(added)
+    }
+
+    /// Stops watching `subject` for `slug`; false when it was not.
+    pub fn unwatch(&self, slug: &str, subject: &Subject) -> Result<bool> {
+        let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
+        let mut w = self.watches();
+        let removed = w.remove(subject, Some(slug));
+        w.write(&self.internal(watch::FILE))?;
+        Ok(removed)
+    }
+
+    /// Whether any unit watches the Slack thread `thread` in `channel`.
+    pub fn watches_thread(&self, channel: &str, thread: &str) -> bool {
+        self.watches().0.iter().any(|w| {
+            matches!(&w.subject, Subject::Slack { channel: c, thread: t } if c == channel && t == thread)
+        })
     }
 
     // ----- reviews -----
@@ -587,9 +698,10 @@ impl Workspace {
         changed
     }
 
-    /// Hands each unit's waiting PR events to its agent, if it can take them
-    /// now; the rest wait for a later pass. Returns the units it reached.
+    /// Hands each unit's waiting news to its agent, if it can take it now;
+    /// the rest waits for a later pass. Returns the units it reached.
     pub fn deliver_feedback(&self) -> Result<Vec<String>> {
+        let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
         let path = self.internal(feedback::FILE);
         let mut outbox = Outbox::read(&path);
         if outbox.0.is_empty() {
@@ -610,13 +722,14 @@ impl Workspace {
             let ready = if alive {
                 u.idle()
             } else {
-                events.iter().any(|e| e.kind.actionable())
+                events.iter().any(News::actionable)
             };
             if !ready {
                 return true;
             }
-            if let Err(e) = self.prompt(slug, &feedback::compose(events, FEEDBACK_SKILL)) {
-                eprintln!("uplink: cannot hand {slug} its PR feedback: {e}");
+            let text = feedback::compose(events, FEEDBACK_SKILL, SLACK_SKILL);
+            if let Err(e) = self.prompt(slug, &text) {
+                eprintln!("uplink: cannot hand {slug} its news: {e}");
                 return true;
             }
             reached.push(slug.clone());

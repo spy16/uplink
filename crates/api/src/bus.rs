@@ -1,8 +1,13 @@
-use std::sync::Mutex;
+//! A workspace's event bus. The host's watchers, the GitHub poll and the
+//! plugins publish on it; views, plugins and the delivery to agents
+//! subscribe, each to what it cares about.
+
+use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
+use uplink_core::feedback::Reply;
+use uplink_core::github;
 
-/// Something a view may need to redraw for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Units changed on disk or by a command.
@@ -22,7 +27,17 @@ pub enum Event {
         workspace: String,
         plugin: &'static str,
     },
+    /// Something happened on a PR, issue or run the workspace follows.
+    Github {
+        workspace: String,
+        event: github::Event,
+    },
+    /// A message in a Slack thread a unit watches.
+    Slack { workspace: String, reply: Reply },
 }
+
+/// What a subscriber wants to hear.
+pub type Filter = Arc<dyn Fn(&Event) -> bool + Send + Sync>;
 
 impl Event {
     pub fn workspace(&self) -> &str {
@@ -30,7 +45,9 @@ impl Event {
             Event::Units { workspace, .. }
             | Event::Activity { workspace, .. }
             | Event::Prs { workspace }
-            | Event::Plugin { workspace, .. } => workspace,
+            | Event::Plugin { workspace, .. }
+            | Event::Github { workspace, .. }
+            | Event::Slack { workspace, .. } => workspace,
         }
     }
 
@@ -41,28 +58,43 @@ impl Event {
                 slugs.iter().any(|s| s == slug)
             }
             Event::Prs { .. } => true,
-            Event::Plugin { .. } => false,
+            Event::Plugin { .. } | Event::Github { .. } | Event::Slack { .. } => false,
         }
+    }
+
+    /// Whether a view redraws for it: everything but news on its way to an
+    /// agent.
+    pub fn redraws(&self) -> bool {
+        !matches!(self, Event::Github { .. } | Event::Slack { .. })
     }
 }
 
 #[derive(Default)]
-pub(crate) struct Bus {
-    subscribers: Mutex<Vec<Sender<Event>>>,
+pub struct Bus {
+    subscribers: Mutex<Vec<(Filter, Sender<Event>)>>,
 }
 
 impl Bus {
-    pub fn subscribe(&self) -> Receiver<Event> {
+    /// Everything published from now on that `filter` keeps.
+    pub fn subscribe(
+        &self,
+        filter: impl Fn(&Event) -> bool + Send + Sync + 'static,
+    ) -> Receiver<Event> {
         let (tx, rx) = async_channel::unbounded();
-        self.lock().push(tx);
+        self.join(Arc::new(filter), tx);
         rx
     }
 
     pub fn publish(&self, event: Event) {
-        self.lock().retain(|tx| tx.try_send(event.clone()).is_ok());
+        self.lock()
+            .retain(|(keep, tx)| !keep(&event) || tx.try_send(event.clone()).is_ok());
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Sender<Event>>> {
+    pub(crate) fn join(&self, filter: Filter, tx: Sender<Event>) {
+        self.lock().push((filter, tx));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(Filter, Sender<Event>)>> {
         self.subscribers.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

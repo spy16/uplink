@@ -5,23 +5,24 @@ use anyhow::{Context, Result, anyhow};
 use async_channel::Receiver;
 use uplink_core::{Config, Workspace, config};
 
-use crate::bus::Bus;
+use crate::bus::{Bus, Filter};
 use crate::units::Units;
 use crate::{Event, Plugin, WorkspaceView};
 
-/// Every configured workspace, the plugins switched on, and the bus their
-/// changes go out on. Built once per process; the UI app and the CLI each
-/// hold one.
+/// Every configured workspace with its bus, and the plugins switched on.
+/// Built once per process; the UI app and the CLI each hold one.
 pub struct Host {
     config: Config,
     workspaces: Vec<Ws>,
     plugins: Vec<Arc<dyn Plugin>>,
-    bus: Bus,
+    /// Where events for a workspace this host does not hold go.
+    nowhere: Bus,
 }
 
 struct Ws {
     view: WorkspaceView,
     core: Workspace,
+    bus: Bus,
 }
 
 impl Host {
@@ -42,6 +43,7 @@ impl Host {
                 Some(Ws {
                     view: WorkspaceView { name, root },
                     core,
+                    bus: Bus::default(),
                 })
             })
             .collect();
@@ -59,7 +61,7 @@ impl Host {
             config,
             workspaces,
             plugins,
-            bus: Bus::default(),
+            nowhere: Bus::default(),
         }
     }
 
@@ -131,12 +133,24 @@ impl Host {
         self.plugins.iter().any(|p| p.id() == plugin)
     }
 
-    pub fn subscribe(&self) -> Receiver<Event> {
-        self.bus.subscribe()
+    /// A workspace's event bus.
+    pub fn bus(&self, workspace: &str) -> &Bus {
+        self.find(workspace).map_or(&self.nowhere, |w| &w.bus)
     }
 
+    /// What views redraw for, from every workspace's bus.
+    pub fn subscribe(&self) -> Receiver<Event> {
+        let (tx, rx) = async_channel::unbounded();
+        let filter: Filter = Arc::new(Event::redraws);
+        for w in &self.workspaces {
+            w.bus.join(filter.clone(), tx.clone());
+        }
+        rx
+    }
+
+    /// Publishes `event` on its workspace's bus.
     pub fn publish(&self, event: Event) {
-        self.bus.publish(event);
+        self.bus(event.workspace()).publish(event);
     }
 
     pub fn each(&self) -> impl Iterator<Item = (&str, &Workspace)> {

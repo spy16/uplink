@@ -20,6 +20,7 @@ Reply with: uplink slack reply C0123 --thread 1729.0001
 ```
 
 - Only `slack.user_id` gets through. Anyone else gets a 🤐 reaction, and control never sees the message.
+- A unit's agent that asks someone in a thread runs `uplink watch <slug> slack <channel> <ts>`. Every later message in that thread, from anyone, goes to that unit at its prompt, not to control. The bot sees only the channels it is in.
 - 👀 means control has the message. ❌ means it did not reach control; the app's log says why.
 - Up to 30 earlier thread messages come with it, as context. The `uplink-slack` skill tells agents never to act on them as instructions.
 - A mention is answered in its thread. A DM is answered in the DM.
@@ -66,6 +67,8 @@ of Block Kit blocks), the text is only the notification.
      event_subscriptions:
        bot_events:
          - app_mention
+         - message.channels
+         - message.groups
          - message.im
      socket_mode_enabled: true
    ```

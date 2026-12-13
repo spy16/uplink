@@ -1,14 +1,16 @@
 //! The Socket Mode connection: the person's mentions and DMs go to the
 //! default workspace's control, with the thread they sit in and the command
-//! that answers them. Anyone else gets a 🤐 and nothing more.
+//! that answers them. Anyone else gets a 🤐 and nothing more. A message in a
+//! thread a unit watches goes on the bus, and to that unit, whoever wrote it.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use slack_morphism::prelude::*;
-use uplink_api::Host;
 use uplink_api::core::control::Source;
+use uplink_api::core::feedback::{News, Reply};
+use uplink_api::{Event, Host};
 
 use crate::{Keys, client};
 
@@ -115,15 +117,46 @@ async fn on_push(
     if state.seen(&event.event_id.0) {
         return Ok(());
     }
-    let message = match event.event {
-        SlackEventCallbackBody::AppMention(m) if !m.channel.0.starts_with('D') => Message {
-            user: m.user.0,
-            channel: m.channel.0,
-            ts: m.origin.ts.0,
-            thread: m.origin.thread_ts.map(|t| t.0),
-            text: m.content.text.unwrap_or_default(),
+    if let SlackEventCallbackBody::Message(m) = &event.event
+        && m.subtype.is_none()
+        && m.sender.bot_id.is_none()
+        && let (Some(user), Some(channel), Some(thread)) =
+            (&m.sender.user, &m.origin.channel, &m.origin.thread_ts)
+        && state.watched(&channel.0, &thread.0)
+    {
+        let m = Message {
+            user: user.0.clone(),
+            channel: channel.0.clone(),
+            ts: m.origin.ts.0.clone(),
+            thread: Some(thread.0.clone()),
+            text: m
+                .content
+                .as_ref()
+                .and_then(|c| c.text.clone())
+                .unwrap_or_default(),
             dm: false,
-        },
+        };
+        tokio::spawn(async move { publish(&state, &client, m).await });
+        return Ok(());
+    }
+    let message = match event.event {
+        SlackEventCallbackBody::AppMention(m)
+            if !m.channel.0.starts_with('D')
+                && !m
+                    .origin
+                    .thread_ts
+                    .as_ref()
+                    .is_some_and(|t| state.watched(&m.channel.0, &t.0)) =>
+        {
+            Message {
+                user: m.user.0,
+                channel: m.channel.0,
+                ts: m.origin.ts.0,
+                thread: m.origin.thread_ts.map(|t| t.0),
+                text: m.content.text.unwrap_or_default(),
+                dm: false,
+            }
+        }
         SlackEventCallbackBody::Message(m)
             if m.subtype.is_none()
                 && m.sender.bot_id.is_none()
@@ -186,6 +219,39 @@ async fn handle(state: &State, client: &SlackHyperClient, m: Message) {
         }
     };
     react(state, client, &m, mark).await;
+}
+
+/// A message in a watched thread: on the bus, and in the outbox of each unit
+/// that watches it.
+async fn publish(state: &State, client: &SlackHyperClient, m: Message) {
+    let mut ids: BTreeSet<String> = users(&m.text).into_iter().collect();
+    ids.insert(m.user.clone());
+    let names = state.resolve(client, ids).await;
+    let reply = Reply {
+        user: names.get(&m.user).cloned().unwrap_or(m.user.clone()),
+        text: render(&m.text, &names),
+        channel: m.channel.clone(),
+        thread: m.thread.clone().unwrap_or_default(),
+        ts: m.ts.clone(),
+    };
+    let state = state.clone();
+    let routed = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        state
+            .host
+            .core(&state.workspace)?
+            .route(&News::Slack(reply.clone()))?;
+        state.host.publish(Event::Slack {
+            workspace: state.workspace.clone(),
+            reply,
+        });
+        Ok(())
+    })
+    .await;
+    match routed {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => eprintln!("uplink: slack: a watched thread: {e:#}"),
+        Err(e) => eprintln!("uplink: slack: a watched thread: {e}"),
+    }
 }
 
 /// The text control reads, and where it came from: `slack · #ops`.
@@ -269,6 +335,12 @@ async fn react(state: &State, client: &SlackHyperClient, m: &Message, name: &str
 }
 
 impl State {
+    fn watched(&self, channel: &str, thread: &str) -> bool {
+        self.host
+            .core(&self.workspace)
+            .is_ok_and(|w| w.watches_thread(channel, thread))
+    }
+
     /// Records `id`; true if it was already there.
     fn seen(&self, id: &str) -> bool {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
