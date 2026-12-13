@@ -1,10 +1,12 @@
 # Third party
 
-No source from another project is copied into this repository. The one git-pinned dependency is below; crates.io dependencies are in `Cargo.lock`.
+No source from another project is copied into this repository. The UI is built on these crates; every
+dependency and its version is in `Cargo.lock`.
 
-| Dependency | From | Rev | Licence |
-| --- | --- | --- | --- |
-| `gpui`, `gpui_platform` | `zed-industries/zed` | `aed37547d8543000494fb69101c05daec5891068` (v1.24.4) | Apache-2.0 |
+| Crate | From | Licence |
+| --- | --- | --- |
+| `gpui-pre`, `gpui-pre-platform` 0.3.9 (GPUI) | `zed-industries/zed` | Apache-2.0 |
+| `gpui-kit`, `gpui-component`, `gpui-base` 0.8.0 | `longbridge/gpui-kit` | Apache-2.0 |
 
 ## Theme palettes
 

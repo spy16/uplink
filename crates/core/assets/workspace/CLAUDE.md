@@ -15,24 +15,24 @@ Above the README's closing `---`, uplink owns every byte. Below it, you do.
 - The body is yours: a few lines of brief under the `# Title`, then the sections below. Keep it short — the person reads it tired, between other things.
 
 ```markdown
-# Candle gap on resume
+# Login loop on expiry
 
-Writer drops the first bucket after a gap: the aggregator keys on arrival, not exchange time. Fix: key on exchange time, backfill on resume. #feed
+The app redirects in a loop when a session expires: the middleware refreshes before it checks expiry. Fix: check expiry first, refresh once. #auth
 
 ## Tasks
 
-- [x] `@agent` key buckets on exchange time → feed#134
-- [ ] `@alex` review feed#134
-- [ ] `@you` `!deploy` roll out after 15:30
+- [x] `@agent` check expiry before refresh → web#134
+- [ ] `@alex` review web#134
+- [ ] `@you` `!deploy` roll out after 18:00
 
 ## PRs
 
-- feed#134
-- feed#141 after feed#134
+- web#134
+- web#141 after web#134
 
 ## Notes
 
-- [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+- [login-loop § Root cause](../../notes/auth/login-loop.md#root-cause)
 ```
 
 ## Tasks are how the board knows whose turn it is

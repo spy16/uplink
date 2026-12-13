@@ -133,7 +133,7 @@ filters as chips with counts: All · Unread · @you · @agent (F cycles them). T
 - Veil over the whole window, then the overlay panel **640 wide**, horizontally centred, top **92**.
 - **Query row** 58 high, bottom hairline: 20px accent search icon, input (17/400, caret colour accent), `esc` keycap.
 - **Groups**: label row (`B.type.label`, padding 12/20/6) with optional context text after the label
-  (e.g. "This unit  Backfill 1m candles for NSE").
+  (e.g. "This unit  Rotate the staging API keys").
 - **Item** height 36, 8px side margin, radius `F.radius.control`: icon (secondary; accent when selected), label, right side =
   shortcut keycaps OR a lane tag (8px dot + lane name, 11.5 secondary) for "Open" items.
   Selected: `accent.soft` fill + 1px inset `accent.line`; its shortcut keycap turns accent/ink.

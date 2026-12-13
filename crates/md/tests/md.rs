@@ -9,24 +9,24 @@ working: true
 session: d8eed3fc
 ---
 
-# Candle gap on resume
+# Login loop on expiry
 
-The aggregator keys on packet arrival, not exchange time. #feed #group/market-data
+The middleware refreshes before it checks expiry. #web #group/auth
 
 ## Tasks
 
-- [x] `@agent` write the candle aggregation [feed#134](https://github.com/acme/feed/pull/134)
-- [ ] `@agent` backfill the gap bucket on resume [feed#141](https://github.com/acme/feed/pull/141)
-- [ ] `@alex` review [feed#141](https://github.com/acme/feed/pull/141)
+- [x] `@agent` check expiry before refresh [web#134](https://github.com/acme/web/pull/134)
+- [ ] `@agent` redirect once after refresh [web#141](https://github.com/acme/web/pull/141)
+- [ ] `@alex` review [web#141](https://github.com/acme/web/pull/141)
 - [ ] `@you` set the retention config in AWS
 
 ## PRs
 
-- [feed#141](https://github.com/acme/feed/pull/141) after [feed#134](https://github.com/acme/feed/pull/134)
+- [web#141](https://github.com/acme/web/pull/141) after [web#134](https://github.com/acme/web/pull/134)
 
 ## Notes
 
-- [candle-gap § Root cause](../../notes/market-data/candle-gap.md#root-cause)
+- [login-loop § Root cause](../../notes/auth/login-loop.md#root-cause)
 "#;
 
 #[test]
@@ -35,29 +35,29 @@ fn reads_the_whole_unit() {
 
     assert_eq!(d.front().get("session"), Some("d8eed3fc"));
     assert!(d.front().flag("working"));
-    assert_eq!(d.title(), Some("Candle gap on resume"));
+    assert_eq!(d.title(), Some("Login loop on expiry"));
     let (above, below) = d.prose();
-    assert!(above.starts_with("The aggregator keys"));
+    assert!(above.starts_with("The middleware refreshes"));
     assert!(below.starts_with("## PRs") && below.contains("## Notes"));
-    assert_eq!(d.tags(), ["feed", "group/market-data"]);
+    assert_eq!(d.tags(), ["web", "group/auth"]);
 
     assert_eq!(d.progress(), (1, 4));
     assert_eq!(d.tasks()[2].actor, Actor::Person("alex".into()));
     assert_eq!(d.tasks()[3].actor, Actor::You);
     assert_eq!(
         d.tasks()[1].text,
-        "backfill the gap bucket on resume [feed#141](https://github.com/acme/feed/pull/141)"
+        "redirect once after refresh [web#141](https://github.com/acme/web/pull/141)"
     );
 
     let (i, next) = d.next_task().unwrap();
     assert_eq!(i, 1);
-    assert_eq!(next.refs[0].label(), "feed#141");
+    assert_eq!(next.refs[0].label(), "web#141");
 
     assert_eq!(d.prs().len(), 1);
-    assert_eq!(d.prs()[0].after[0].label(), "feed#134");
+    assert_eq!(d.prs()[0].after[0].label(), "web#134");
     assert_eq!(
         d.notes()[0].target,
-        "../../notes/market-data/candle-gap.md#root-cause"
+        "../../notes/auth/login-loop.md#root-cause"
     );
 }
 
@@ -66,14 +66,14 @@ fn ticking_touches_one_byte_and_nothing_else() {
     let mut d = Doc::parse(UNIT);
     assert!(d.tick(1));
 
-    let before = UNIT.replace("- [ ] `@agent` backfill", "- [x] `@agent` backfill");
+    let before = UNIT.replace("- [ ] `@agent` redirect", "- [x] `@agent` redirect");
     assert_eq!(d.source(), before, "only the marker may change");
     assert_eq!(d.progress(), (2, 4));
 }
 
 #[test]
 fn loose_input_normalises() {
-    let loose = "# Thing\n\n## Tasks\n\n* [x] agent: do the first bit\n- [ ] @alex review feed#141\n- [ ] **you** deploy it\n- [ ] fix: the parser crashes\n";
+    let loose = "# Thing\n\n## Tasks\n\n* [x] agent: do the first bit\n- [ ] @alex review web#141\n- [ ] **you** deploy it\n- [ ] fix: the parser crashes\n";
     let mut d = Doc::parse(loose);
 
     assert_eq!(d.tasks()[0].actor, Actor::Agent);
@@ -86,7 +86,7 @@ fn loose_input_normalises() {
     d.normalise();
     assert_eq!(
         d.source(),
-        "# Thing\n\n## Tasks\n\n- [x] `@agent` do the first bit\n- [ ] `@alex` review feed#141\n- [ ] `@you` deploy it\n- [ ] `@you` fix: the parser crashes\n"
+        "# Thing\n\n## Tasks\n\n- [x] `@agent` do the first bit\n- [ ] `@alex` review web#141\n- [ ] `@you` deploy it\n- [ ] `@you` fix: the parser crashes\n"
     );
 }
 
@@ -178,13 +178,13 @@ fn frontmatter_round_trips_and_appears_when_missing() {
 
 #[test]
 fn bare_refs_expand_to_links() {
-    let mut d = Doc::parse("# Thing\n\n## Tasks\n\n- [ ] `@you` merge feed#141\n");
+    let mut d = Doc::parse("# Thing\n\n## Tasks\n\n- [ ] `@you` merge web#141\n");
     assert_eq!(d.tasks()[0].refs[0].url, None);
 
     d.expand_refs(|repo, n| Some(format!("https://github.com/acme/{repo}/pull/{n}")));
     assert!(
         d.source()
-            .contains("[feed#141](https://github.com/acme/feed/pull/141)")
+            .contains("[web#141](https://github.com/acme/web/pull/141)")
     );
 }
 

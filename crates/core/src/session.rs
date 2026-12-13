@@ -432,12 +432,12 @@ mod tests {
             name: "home".into(),
             env: Env::new(),
         };
-        assert_eq!(name(&main, "candle-gap"), "uplink-candle-gap");
-        assert_eq!(name(&home, "candle-gap"), "uplink-home~candle-gap");
-        assert_eq!(slug_of(&main, "uplink-candle-gap"), Some("candle-gap"));
-        assert_eq!(slug_of(&home, "uplink-home~candle-gap"), Some("candle-gap"));
-        assert_eq!(slug_of(&main, "uplink-home~candle-gap"), None);
-        assert_eq!(slug_of(&home, "uplink-candle-gap"), None);
+        assert_eq!(name(&main, "login-loop"), "uplink-login-loop");
+        assert_eq!(name(&home, "login-loop"), "uplink-home~login-loop");
+        assert_eq!(slug_of(&main, "uplink-login-loop"), Some("login-loop"));
+        assert_eq!(slug_of(&home, "uplink-home~login-loop"), Some("login-loop"));
+        assert_eq!(slug_of(&main, "uplink-home~login-loop"), None);
+        assert_eq!(slug_of(&home, "uplink-login-loop"), None);
         assert_eq!(slug_of(&main, "someone-elses-session"), None);
         assert_eq!(
             attach_argv(&main, "x").join(" "),

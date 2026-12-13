@@ -4,185 +4,163 @@
 
 <h1 align="center">Uplink</h1>
 
-<p align="center"><b>One person, a crew of agents, and a board of what needs you.</b></p>
+<p align="center"><b>Mission control for a crew of coding agents.</b></p>
 
 <p align="center">
   <a href="https://github.com/spy16/uplink/actions/workflows/ci.yml"><img src="https://github.com/spy16/uplink/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/rust-1.89%2B-orange?logo=rust" alt="Rust 1.89+">
-  <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+">
-  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-8A63D2" alt="Agents">
+  <img src="https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20silicon-black?logo=apple" alt="macOS 14+, Apple silicon">
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20%7C%20Codex-8A63D2" alt="Agents: Claude Code, Codex">
   <img src="https://img.shields.io/badge/slopware-d97757" alt="slopware">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-A native macOS app in Rust on
-[GPUI](https://www.gpui.rs), and a CLI that runs anywhere tmux does.
+You run five agents at once and lose track of which one is waiting on you. Uplink gives each piece of work a
+**unit**: one Markdown file, one agent session. A board sorts every unit by whose turn it is: yours, the agent's,
+or someone else's. Each agent is its CLI's own TUI in tmux, so every feature works as shipped, sessions survive
+quitting the app, and `uplink attach` opens the same session from any terminal.
 
-- **Units**: one piece of work, one agent session, one Markdown file. The board shows whose turn each one is.
-- **Stream view**: a Claude session as a rendered conversation (Markdown, diagrams, images, questions), with
-  its terminal one key away.
-- **Reviews**: hand over PRs, read the agent's drafts, keep or drop comments, submit. [docs/reviews.md](docs/reviews.md)
-- **Control, schedules, notes, Slack**: a front desk agent, timed commands, durable notes, and a bot that
-  hands Slack messages to your agents. [docs/slack.md](docs/slack.md)
+- **Board.** Your turn, working, owed, deferred. Pin a few units for the week; a preview shows the unit's summary,
+  PRs and next tasks.
+- **Stream view.** A Claude session as a readable conversation, with its terminal one key (`⌘T`) away.
+- **PRs.** Each unit's PRs, with state and checks from `gh`. Hand PRs to a reviewer agent, keep or drop its draft
+  comments, submit.
+- **Control, schedules, notes, Slack.** A front-desk agent for what has no unit yet, timed commands, durable notes
+  the agents keep, and a Slack bot that hands messages to your agents.
 
-## Setup
+Native macOS, Rust on [GPUI](https://www.gpui.rs). Built mostly by agents working inside Uplink, and reviewed
+before it merges; that is the badge.
 
-### Install
+## Install
 
-Needs macOS 14+, Rust 1.89+, the Xcode command line tools, `tmux`, `gh`, and `claude` or `codex` signed in.
+Needs macOS 14+ on Apple silicon, `tmux`, `gh`, and [Claude Code](https://docs.claude.com/en/docs/claude-code)
+or [Codex](https://github.com/openai/codex), signed in.
 
 ```sh
-xcode-select --install
-curl https://sh.rustup.rs -sSf | sh
 brew install tmux gh && gh auth login
-
-git clone https://github.com/spy16/uplink && cd uplink
-scripts/bundle.sh                                  # target/Uplink.app, ad-hoc signed
-cp -R target/Uplink.app /Applications/
-ln -sf /Applications/Uplink.app/Contents/MacOS/uplink ~/.local/bin/uplink   # any directory on PATH
+npm install -g @anthropic-ai/claude-code && claude    # sign in once
 ```
 
-To update: `git pull && scripts/bundle.sh`, quit Uplink, copy the app over again. Agent sessions run on
-Uplink's own tmux server (`tmux -L uplink ls`), so quitting the app never ends them.
-
-### Workspaces
+**From a release.** Download `Uplink-<version>-arm64.zip` from
+[Releases](https://github.com/spy16/uplink/releases/latest), unzip it into `/Applications`. The build is not
+notarized, so clear the quarantine flag once:
 
 ```sh
-uplink init ~/uplink/work
+xattr -dr com.apple.quarantine /Applications/Uplink.app
 ```
 
-Then name it in `~/.uplink/config.toml`:
+**From source** (Rust 1.89+, Xcode command line tools):
+
+```sh
+git clone https://github.com/spy16/uplink && cd uplink
+scripts/bundle.sh                     # target/Uplink.app, ad-hoc signed
+cp -R target/Uplink.app /Applications/
+```
+
+Then put the CLI on your PATH. Agents call `uplink` to update their units, so this step is required:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf /Applications/Uplink.app/Contents/MacOS/uplink ~/.local/bin/uplink   # or any directory on PATH
+```
+
+## First unit
+
+```sh
+uplink init ~/uplink                  # a workspace; the first time, also ~/.uplink/config.toml
+open -a Uplink
+uplink new "Try Uplink"               # prints the slug: try-uplink
+uplink send try-uplink "Plan a weekend trip to the coast: three options, one table."
+```
+
+The unit moves to **Working** while the agent runs and back to **Your turn** when it stops. `↵` on the board opens
+it: the agent's stream, its tasks and its PRs. `uplink attach try-uplink` is the same session in your
+own terminal.
+
+| Key | Does |
+| --- | --- |
+| `⌘K` | command palette: every action, every unit |
+| `⌘N` | new unit |
+| `j` `k` `↵` | move on the board, open a unit |
+| `⌘⇧J` | the next unit on you |
+| `⌘T` | stream ↔ terminal |
+| `⌘↵` | start the unit's agent |
+| `d` `t` `x` `p` | defer, add a task, close, pin for the week |
+
+## How it works
+
+- A **workspace** is a folder: `units/<slug>/README.md` per unit, `notes/`, and `.uplink/` for state.
+- A unit's tasks say whose turn it is: `` - [ ] `@agent` … ``, `` `@you` ``, or a person's name. The agent writes
+  the plan as tasks and ticks them through `uplink task done`; hooks tell Uplink when it is working, asking or
+  done. [UNIT.md](UNIT.md) is the file format.
+- Sessions run on Uplink's own tmux server (`tmux -L uplink ls`). Quitting the app ends none of them.
+- `uplink --help` lists the verbs; agents get the same list in the workspace's `CLAUDE.md`.
+
+More: [architecture](docs/architecture.md) · [the look and themes](docs/ui.md) · [reviews](docs/reviews.md) ·
+[Slack](docs/slack.md).
+
+## What it does on its own
+
+| Runs by default | Off until you set it |
+| --- | --- |
+| **Control**, the workspace's standing agent, starts with the app and is restarted if it stops (`[plugins] control = false` turns it off) | **PR feedback**: reviews, failing checks and merges on a unit's PRs typed into its agent (`[reviews] feedback = true`). A PR comment is untrusted text the agent will read |
+| **Hooks** in each session's settings call `uplink` to update the unit's turn | **Auto review**: picks up PRs by rule and may post reviews (`[reviews.auto]`) |
+| **Polling** GitHub through `gh` for the PRs units name | **Git sync**: commits and pushes the workspace (`[git] sync`) |
+| | **Slack** (`[plugins] slack = true`) and **Remote Control** (`[agent] remote_control = true`) |
+
+Uplink sets no permission mode: each agent asks for permissions as its own settings say. Codex runs with
+`sandbox_mode = "workspace-write"`. Uplink stops only sessions on its own tmux socket.
+
+## Configure
+
+`~/.uplink/config.toml` is the base; a workspace's `.uplink/config.toml` overrides it for that workspace. A
+mistake in either is reported on stderr and that file is ignored.
 
 ```toml
-workspace = "~/uplink/work"            # the default
+workspace = "~/uplink"                 # the default when a command is not run inside one
 
-[workspaces.work]
+[workspaces.work]                      # more workspaces, each with its own environment
 root = "~/uplink/work"
-env = { GH_CONFIG_DIR = "~/.config/gh-work" }
+env = { GH_CONFIG_DIR = "~/.config/gh-work", CLAUDE_CONFIG_DIR = "~/.claude-work" }
 
-[workspaces.home]
-root = "~/uplink/home"
-env = { CLAUDE_CONFIG_DIR = "~/.claude-home" }   # another Claude account
+[agent]
+kind = "claude"                        # or "codex"
+args = []                              # before anything uplink adds
+stream = true                          # false: terminal only
+remote_control = false                 # true: reach sessions from claude.ai and the Claude app
 
 [github]
-org = "acme"                           # bare repo names (`api#12`) are under it
+org = "acme"                           # bare `api#12` refs are acme/api#12
 
-[plugins]                              # all on unless switched off
+[reviews]
+feedback = false
+
+[plugins]                              # each on by default unless noted
+control = true
 reviews = true
 schedules = true
 notes = true
-control = true
-slack = false                          # off unless switched on
-sync = true
-```
+slack = false                          # off by default
+sync = true                            # needs [git] sync too
 
-Everything a workspace runs (its agents, `git`, `gh`, schedule commands) gets its `env`. A workspace's own
-`.uplink/config.toml` overrides the base file for that workspace; `[plugins] reviews = false` there switches a
-plugin off in that workspace only.
-
-A workspace that is a git clone can sync itself: set `[git] sync = "15m"` in its `.uplink/config.toml` and the app
-commits what `.gitignore` lets through, rebases on the upstream and pushes, on that interval. The status bar shows the
-last sync; click it to sync now. A rebase that conflicts is undone and the status turns red until you reconcile it by
-hand. `.cache/` is ignored, for anything that must not be committed.
-
-### Agent
-
-Claude Code unless the config says otherwise:
-
-```toml
-[agent]
-kind = "codex"                         # claude (default) or codex
-command = "/opt/homebrew/bin/codex"    # optional: else the kind's name on PATH
-args = ["--search"]                    # optional: before anything uplink adds
-stream = false                         # terminal only; on by default, ⌘T flips
-```
-
-A Codex workspace gets `AGENTS.md` and `.agents/skills/`, and its account comes from `CODEX_HOME` in `env`. Codex
-runs with `sandbox_mode = "workspace-write"` so a unit's checkouts are writable; `-s …` in `args` overrides it.
-
-### Reviews
-
-**Manual.** Nothing to set up beyond `gh auth login`. Hand over PRs and a Claude session drafts a review of each;
-you keep, drop or edit comments and submit from the app:
-
-- Reviews page: `N`, then PR links or `owner/repo#n`, a note for the reviewer under them
-- ⌘K: paste one or more PR links → *Review N PRs together*
-- `uplink review <pr>… [-m <note>]`, or DM the Slack bot "review api#12"
-
-**Auto.** The review loop picks up PRs by rule and posts its drafts on its own, unless a draft raises you. Off
-until a workspace's `.uplink/config.toml` has:
-
-```toml
-[reviews.auto]
-approve = false                        # true: may approve a clean PR on its own
-since = "2026-12-01"                   # never picks up a PR last updated before this day
-
-[[reviews.auto.rule]]
-repos = ["api", "web"]
-requested = true                       # only PRs that ask you for a review by name
-
-[[reviews.auto.rule]]
-repos = ["proto"]
-authors = ["alex"]
-paths = ["proto/**"]                   # globs over the PR's changed files
-```
-
-Every field and how posting decides: [docs/reviews.md](docs/reviews.md#the-review-loop).
-
-### Slack
-
-Tag the bot in a channel or DM it, and control gets the message; agents answer in the thread as the bot.
-
-1. Create an app at <https://api.slack.com/apps> → *From a manifest*, with the manifest in
-   [docs/slack.md](docs/slack.md#set-up).
-2. *Basic Information* → *App-Level Tokens*: make one with `connections:write` (the `xapp-` token).
-3. Install the app to your Slack workspace; *OAuth & Permissions* gives the `xoxb-` bot token.
-4. Copy your member ID: your Slack profile → ⋯ → *Copy member ID*.
-5. Add to `~/.uplink/config.toml` (only the base file may set `[slack]`), then restart Uplink:
-
-   ```toml
-   [slack]
-   bot_token = "xoxb-…"
-   app_token = "xapp-…"
-   user_id = "U…"                      # only you get through
-
-   [plugins]
-   slack = true
-   ```
-
-6. `/invite @uplink` in each channel you tag it in.
-
-### Schedules
-
-Shell commands on a timer, run while the app is open. In a workspace's `.uplink/schedules.toml`:
-
-```toml
-[[schedule]]
-title = "standup"
-crontab = "30 9 * * 1-5"
-command = "uplink send standup 'Post the standup summary'"
-enabled = true
-```
-
-Or `uplink sched add <title> <when> <command…>`, where `when` is a crontab, `@every 1h` or `tomorrow 9am`.
-
-### Control and notes
-
-Nothing to set up. Control is the workspace's standing agent: it takes what you say before you decide where it
-belongs, and Slack messages land there. Notes are the workspace's `notes/**/*.md`, which agents keep through
-`uplink note`.
-
-### Look
-
-Twelve themes (Tokyo Night, Catppuccin, Nord, Dracula, Gruvbox, Rosé Pine, One Dark, Solarized, GitHub, Uplink
-Dark and Light) or your own, backdrops, frames and terminal font: [docs/ui.md](docs/ui.md#themes).
-
-```toml
 [appearance]
-theme = "tokyo-night"
+theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
 ```
 
-## Development
+- **Reviews**: hand PRs over from the Reviews page (`N`), from `⌘K` by pasting links, or
+  `uplink review <pr>…`. Auto review rules: [docs/reviews.md](docs/reviews.md#the-review-loop).
+- **Slack**: a Socket Mode app, five steps: [docs/slack.md](docs/slack.md#set-up).
+- **Schedules**: `uplink sched add standup "30 9 * * 1-5" "uplink send standup 'Post the summary'"`, or
+  `.uplink/schedules.toml`. They run while the app is open.
+- **Git sync**: a workspace that is a git clone, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
+  what `.gitignore` lets through, rebases and pushes on that interval. Put scratch files under `.cache/`.
+
+## Limits
+
+- macOS 14+ on Apple silicon only. The CLI is plain Rust over tmux, but only macOS is built and tested.
+- The stream view reads Claude Code transcripts; a Codex unit shows its terminal.
+- Release builds are not notarized yet.
+
+## Develop
 
 ```sh
 cargo run -p uplink-app                # the app
@@ -190,9 +168,5 @@ cargo run -p uplink-cli -- ls          # the CLI
 cargo fmt --all && cargo clippy --workspace --all-targets --no-deps -- -D warnings && cargo test --workspace
 ```
 
-[DESIGN.md](DESIGN.md) is the design, [UNIT.md](UNIT.md) the unit file, [PLAN.md](PLAN.md) the build plan.
-Third-party notices: [THIRD_PARTY.md](THIRD_PARTY.md).
-
-## License
-
-[MIT](LICENSE).
+[CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY.md](THIRD_PARTY.md) ·
+[MIT](LICENSE)

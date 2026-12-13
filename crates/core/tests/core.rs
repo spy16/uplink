@@ -17,8 +17,8 @@ fn scratch(label: &str) -> std::path::PathBuf {
 fn turn_falls_out_of_the_next_task() {
     let root = scratch("turn");
     let ws = Workspace::create(&root).unwrap();
-    let u = ws.new_unit("Candle gap on resume").unwrap();
-    assert_eq!(u.slug, "candle-gap-on-resume");
+    let u = ws.new_unit("Login loop on expiry").unwrap();
+    assert_eq!(u.slug, "login-loop-on-expiry");
     assert_eq!(u.state(), State::Open);
 
     // No tasks yet: yours, to say what happens next.
@@ -31,7 +31,7 @@ fn turn_falls_out_of_the_next_task() {
             &u.slug,
             Actor::Person("alex".into()),
             None,
-            "review feed#141",
+            "review web#141",
         )
         .unwrap();
     assert_eq!(u.progress(), (0, 2));
@@ -106,40 +106,43 @@ fn a_moved_note_keeps_its_links() {
     let root = scratch("notes");
     let ws = Workspace::create(&root).unwrap();
     let note = ws
-        .new_note("Candle gap", "## Root cause\n\nKeys on arrival time.\n")
+        .new_note(
+            "Login loop",
+            "## Root cause\n\nRefreshes before the expiry check.\n",
+        )
         .unwrap();
-    assert_eq!(note.id, "candle-gap");
-    assert_eq!(note.section("root-cause").unwrap(), "Keys on arrival time.");
+    assert_eq!(note.id, "login-loop");
+    assert_eq!(
+        note.section("root-cause").unwrap(),
+        "Refreshes before the expiry check."
+    );
 
     let u = ws.new_unit("Fix it").unwrap();
     std::fs::write(
         u.file(),
-        "# Fix it\n\n## Notes\n\n- [Candle gap § Root cause](../../notes/candle-gap.md#root-cause)\n",
+        "# Fix it\n\n## Notes\n\n- [Login loop § Root cause](../../notes/login-loop.md#root-cause)\n",
     )
     .unwrap();
 
     let other = ws
-        .new_note("Feed lag", "Same cause as [the gap](candle-gap.md).\n")
+        .new_note("Logout bug", "Same cause as [the gap](login-loop.md).\n")
         .unwrap();
-    let (notes, units) = ws.backlinks("candle-gap");
+    let (notes, units) = ws.backlinks("login-loop");
     assert_eq!((notes.len(), units.len()), (1, 1));
 
     // The agent reorganises the tree; only the directory part rots.
-    let moved = root.join("notes/market-data");
+    let moved = root.join("notes/auth");
     std::fs::create_dir_all(&moved).unwrap();
-    std::fs::rename(&note.path, moved.join("candle-gap.md")).unwrap();
+    std::fs::rename(&note.path, moved.join("login-loop.md")).unwrap();
 
     assert_eq!(ws.repair_links().unwrap(), 2);
     let u = ws.unit(&u.slug).unwrap();
     assert_eq!(
         u.doc.notes()[0].target,
-        "../../notes/market-data/candle-gap.md#root-cause"
+        "../../notes/auth/login-loop.md#root-cause"
     );
     let text = std::fs::read_to_string(&other.path).unwrap();
-    assert!(
-        text.contains("[the gap](market-data/candle-gap.md)"),
-        "{text}"
-    );
+    assert!(text.contains("[the gap](auth/login-loop.md)"), "{text}");
     assert_eq!(ws.repair_links().unwrap(), 0, "a repaired link stays put");
 
     std::fs::remove_dir_all(&root).ok();

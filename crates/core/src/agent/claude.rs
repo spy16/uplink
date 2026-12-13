@@ -338,15 +338,15 @@ mod tests {
     #[test]
     fn hooks_are_valid_json_and_report_every_phase() {
         let root = std::env::temp_dir().join(format!("uplink-hooks-{}", std::process::id()));
-        let v = hooks(&root, "candle-gap");
+        let v = hooks(&root, "login-loop");
         let cmd = |event: &str, i: usize| {
             v["hooks"][event][i]["hooks"][0]["command"]
                 .as_str()
                 .unwrap()
                 .to_string()
         };
-        assert!(cmd("PermissionRequest", 0).ends_with("turn candle-gap asking"));
-        assert!(cmd("Stop", 0).ends_with("turn candle-gap you"));
+        assert!(cmd("PermissionRequest", 0).ends_with("turn login-loop asking"));
+        assert!(cmd("Stop", 0).ends_with("turn login-loop you"));
         assert_eq!(v["hooks"]["Notification"][2]["matcher"], "idle_prompt");
         std::fs::remove_dir_all(&root).ok();
     }
