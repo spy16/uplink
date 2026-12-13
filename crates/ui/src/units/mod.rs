@@ -8,7 +8,6 @@ mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::assets::IconName as AnyIcon;
-use gpui_kit::component::IconName;
 use uplink_api::{Kind, Lane, Row, Target};
 
 use crate::{
@@ -40,7 +39,7 @@ impl UiPlugin for Core {
         vec![Page {
             route: board_route(),
             title: "Board".into(),
-            icon: IconName::Inbox,
+            icon: gpui_kit::assets::IconName::Inbox,
             pinned: false,
             badge: on_you,
             live: None,

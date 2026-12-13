@@ -1,10 +1,8 @@
 use anyhow::Result;
-use std::sync::Arc;
-use uplink_api::core::Workspace;
 use uplink_api::core::control::{self, Source};
-use uplink_api::core::{session, spawn};
+use uplink_api::core::{Turn, Workspace};
 
-use uplink_api::{Attach, Host, Locate, Plugin};
+use uplink_api::{Host, Plugin};
 
 pub const ID: &str = "control";
 
@@ -21,29 +19,11 @@ impl Plugin for Control {
     }
 }
 
-/// Starts control if it is down; `true` if it did.
-pub fn up(host: &Host, ws: &str) -> Result<bool> {
-    Ok(host.core(ws)?.control_up()?)
-}
-
-/// Whether control's session is up.
-pub fn live(host: &Host, ws: &str) -> bool {
-    host.core(ws)
-        .is_ok_and(|w| session::alive_at(&control::session(w.space())))
-}
-
-pub fn attach(host: &Host, ws: &str) -> Result<Attach> {
-    let w = host.core(ws)?;
-    let space = w.space();
-    let locate: Locate = Arc::new(|host, ws| {
-        let w = host.core(ws).ok()?;
-        control::transcript(w.root(), w.space(), &**w.agent())
-    });
-    Ok(Attach {
-        argv: control::attach_argv(space),
-        env: spawn::environment(&space.env).into_iter().collect(),
-        session: control::session(space),
-        transcript: w.agent().streams().then_some(locate),
+/// Whether control is mid-turn.
+pub fn working(host: &Host, ws: &str) -> bool {
+    host.core(ws).is_ok_and(|w| {
+        w.unit(control::NAME)
+            .is_ok_and(|u| u.turn(w.live(&u)) == Turn::Agent)
     })
 }
 

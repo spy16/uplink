@@ -259,3 +259,31 @@ fn a_pinned_unit_is_on_you_only_when_it_asks() {
     ));
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn control_becomes_a_pinned_unit_on_its_old_conversation() {
+    use uplink_core::{control, session};
+    let root = scratch("control");
+    let ws = Workspace::create(&root).unwrap();
+    std::fs::write(
+        root.join(".uplink/control.state.json"),
+        r#"{"session":"abc","instructions":"x"}"#,
+    )
+    .unwrap();
+
+    let u = ws.ensure_control().unwrap();
+    assert!(u.pinned());
+    assert_eq!(u.session(), Some("abc"));
+    assert_eq!(u.workdir(), ws.root(), "control runs in the workspace root");
+    assert!(ws.close(control::NAME, "").is_err());
+
+    let name = session::name(ws.space(), control::NAME);
+    assert_eq!(
+        name,
+        control::session(ws.space()),
+        "the running session is kept"
+    );
+    assert_eq!(session::slug_of(ws.space(), &name), Some(control::NAME));
+
+    std::fs::remove_dir_all(&root).ok();
+}

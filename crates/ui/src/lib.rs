@@ -68,6 +68,7 @@ gpui_kit::assets::icon_assets!(
         Lock,
         Palette,
         MessageSquare,
+        RadioTower,
         SquarePen,
         Terminal,
         Wrench,

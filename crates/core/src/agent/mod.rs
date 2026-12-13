@@ -32,8 +32,6 @@ const MAX_CHARS: usize = 90;
 pub enum Hooks<'a> {
     /// A unit's: every phase, to the unit's file.
     Unit(&'a str),
-    /// Control's: only which conversation it is on.
-    Control,
     /// A review's, by id: only which conversation it is on.
     Review(&'a str),
 }

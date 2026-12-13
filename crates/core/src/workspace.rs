@@ -227,33 +227,50 @@ impl Workspace {
 
     // ----- control -----
 
-    /// Starts the workspace's control session if it is not running.
-    pub fn control_up(&self) -> Result<bool> {
-        control::up(&self.root, &self.space, &*self.agent)
+    /// The pinned unit control is, made on first use with the conversation
+    /// control was on before it was a unit.
+    pub fn ensure_control(&self) -> Result<Unit> {
+        if let Ok(u) = self.unit(control::NAME) {
+            return Ok(u);
+        }
+        let mut front = format!("{}: true\n", unit::PINNED);
+        let old = control::State::read(&self.root).session;
+        if !old.is_empty() {
+            front.push_str(&format!("{}: {old}\n", unit::SESSION));
+        }
+        self.write_unit(
+            control::NAME,
+            "Control",
+            "The standing agent: anything said before it is decided where it belongs.",
+            &front,
+        )
     }
 
-    /// Hands `body` to control — from ⌘K, the CLI, or anything that pipes
-    /// into it later. See [`control`].
+    /// Starts control if it is down and not deferred; true when it started it.
+    pub fn control_up(&self) -> Result<bool> {
+        if self.ensure_control()?.state() == State::Deferred {
+            return Ok(false);
+        }
+        self.start(control::NAME, None)
+    }
+
+    /// Hands `body` to control — from ⌘K, the CLI, Slack — headed with where
+    /// it came from.
     pub fn tell_control(&self, body: &str, source: &Source) -> Result<()> {
-        control::tell(&self.root, &self.space, &*self.agent, body, source)
+        self.ensure_control()?;
+        self.prompt(control::NAME, &control::compose(body, source))
     }
 
     /// What a SessionStart hook reports: the conversation the agent is on
     /// now, kept so the next start resumes it. No slug: control.
     pub fn keep_session(&self, slug: Option<&str>, id: &str) -> Result<()> {
-        let Some(slug) = slug else {
-            return control::keep(&self.root, id);
-        };
+        let slug = slug.unwrap_or(control::NAME);
         if self.unit(slug)?.session() != Some(id) {
             self.update(slug, |d| {
                 d.set_front(unit::SESSION, id);
             })?;
         }
         Ok(())
-    }
-
-    pub fn control_activity(&self) -> Option<String> {
-        control::activity(&self.root, &self.space, &*self.agent)
     }
 
     // ----- PRs -----
@@ -1286,11 +1303,27 @@ impl Workspace {
             }
             return Ok(false);
         }
+        // The agent keeps a conversation's first system prompt across
+        // resumes, so control's new instructions need a new conversation.
+        let instructions = match slug == control::NAME {
+            true => Some(control::instructions(&self.root)?),
+            false => None,
+        };
+        let renewed = instructions
+            .as_ref()
+            .is_some_and(|i| *i != control::State::read(&self.root).instructions);
         // Without a conversation to resume, start a new one under a new id:
         // reusing the old one fails if a transcript exists after all.
-        let resume = u
-            .session()
-            .is_some_and(|s| !s.is_empty() && self.agent.exists(&self.space, &u.path, s));
+        let resume = !renewed
+            && u.session()
+                .is_some_and(|s| !s.is_empty() && self.agent.exists(&self.space, u.workdir(), s));
+        if let Some(i) = instructions.as_ref().filter(|_| renewed) {
+            control::State {
+                session: String::new(),
+                instructions: i.clone(),
+            }
+            .write(&self.root)?;
+        }
         // An agent that names its own conversation reports it from its
         // SessionStart hook.
         let id = (!resume).then(|| self.agent.picks_id().then(session::new_id));
@@ -1305,7 +1338,15 @@ impl Workspace {
             // is drawing.
             d.set_front(unit::STARTING, "true");
         })?;
-        session::spawn(&self.root, &self.space, &u, &*self.agent, resume, prompt)
+        session::spawn(
+            &self.root,
+            &self.space,
+            &u,
+            &*self.agent,
+            resume,
+            instructions.as_deref(),
+            prompt,
+        )
     }
 
     /// `text` as the unit's next input, starting its agent if it has to —

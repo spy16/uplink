@@ -1,15 +1,8 @@
 use std::collections::HashMap;
 
-use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Global, KeyBinding, SharedString, Task, Window,
-    actions, div, prelude::*,
-};
-use gpui_kit::component::IconName;
-use uplink_ui::appearance::{self, Surface};
-use uplink_ui::stream::AgentPane;
-use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, navigate, prompt, widgets,
-};
+use gpui::{App, Global, KeyBinding, Window, actions};
+use uplink_api::core::control;
+use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt, unit_route};
 
 use crate::api::{self, ID};
 
@@ -17,15 +10,8 @@ actions!(control, [OpenControl]);
 
 pub struct ControlUi;
 
-struct ControlScreen {
-    terminal: Option<Entity<AgentPane>>,
-    error: Option<SharedString>,
-    focus_handle: FocusHandle,
-    _starting: Task<()>,
-}
-
 fn route() -> Route {
-    Route::new(ID, "session")
+    unit_route(control::NAME)
 }
 
 impl UiPlugin for ControlUi {
@@ -37,18 +23,19 @@ impl UiPlugin for ControlUi {
         vec![Page {
             route: route(),
             title: "control".into(),
-            icon: IconName::SquareTerminal,
+            icon: gpui_kit::assets::IconName::RadioTower,
             pinned: true,
             badge: None,
             live: cx
-                .try_global::<Up>()
-                .and_then(|up| up.0.get(&*ctx::workspace(cx)).copied()),
+                .try_global::<Working>()
+                .and_then(|w| w.0.get(&*ctx::workspace(cx)).copied()),
             alert: false,
         }]
     }
 
-    fn open(&self, _: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
-        Some(Box::new(cx.new(|cx| ControlScreen::new(window, cx))))
+    /// The page is the unit's, which the units plugin opens.
+    fn open(&self, _: &Route, _: &mut Window, _: &mut App) -> Option<Box<dyn AnyScreen>> {
+        None
     }
 
     fn commands(&self, _: &App) -> Vec<Command> {
@@ -67,7 +54,7 @@ impl UiPlugin for ControlUi {
                 navigate(route(), window, cx)
             })
             .key("⌘0")
-            .icon(IconName::SquareTerminal),
+            .icon(gpui_kit::assets::IconName::RadioTower),
         ]
     }
 
@@ -91,94 +78,20 @@ impl UiPlugin for ControlUi {
         cx.on_action(|_: &OpenControl, cx| {
             uplink_ui::in_window(cx, |window, cx| navigate(route(), window, cx))
         });
-        watch_up(cx);
+        watch_working(cx);
     }
 }
 
-impl ControlScreen {
-    /// Starts control if it is down, off the main thread, then attaches.
-    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
-        let starting = ctx::load_in(
-            window,
-            cx,
-            |host, ws| api::up(host, ws).and_then(|_| api::attach(host, ws)),
-            |this, attach, window, cx| {
-                match attach.and_then(|a| AgentPane::spawn("control", a, window, cx)) {
-                    Ok(t) => {
-                        window.focus(&t.read(cx).focus_handle(cx), cx);
-                        this.terminal = Some(t);
-                    }
-                    Err(e) => this.error = Some(format!("{e:#}").into()),
-                }
-                cx.notify();
-            },
-        );
-        Self {
-            terminal: None,
-            error: None,
-            focus_handle: cx.focus_handle(),
-            _starting: starting,
-        }
-    }
-}
-
-impl Screen for ControlScreen {
-    fn title(&self, _: &App) -> SharedString {
-        "control".into()
-    }
-
-    fn subtitle(&self, cx: &App) -> Vec<Span> {
-        vec![Span::text(format!(
-            "The standing agent · {}",
-            ctx::workspace(cx)
-        ))]
-    }
-
-    fn live(&self, _: &App) -> bool {
-        self.terminal.is_some()
-    }
-
-    fn hints(&self) -> Vec<Hint> {
-        Vec::new()
-    }
-}
-
-impl Focusable for ControlScreen {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match &self.terminal {
-            Some(t) => t.read(cx).focus_handle(cx),
-            None => self.focus_handle.clone(),
-        }
-    }
-}
-
-impl Render for ControlScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let a = appearance::get(cx);
-        widgets::panel(Surface::Terminal, cx)
-            .track_focus(&self.focus_handle)
-            .size_full()
-            .overflow_hidden()
-            .child(match &self.terminal {
-                Some(t) => t.clone().into_any_element(),
-                None => div()
-                    .text_color(a.base.text.secondary.0)
-                    .child(self.error.clone().unwrap_or_default())
-                    .into_any_element(),
-            })
-    }
-}
-
-/// Whether each workspace's control is up, asked of tmux off the main thread.
+/// Whether each workspace's control is mid-turn, asked off the main thread.
 #[derive(Default)]
-struct Up(HashMap<String, bool>);
+struct Working(HashMap<String, bool>);
 
-impl Global for Up {}
+impl Global for Working {}
 
 /// Asks again after each event, and redraws the sidebar when the answer
 /// changes.
-fn watch_up(cx: &mut App) {
-    cx.set_global(Up::default());
+fn watch_working(cx: &mut App) {
+    cx.set_global(Working::default());
     let host = ctx::host(cx);
     let rx = host.subscribe();
     cx.spawn(async move |cx| {
@@ -188,10 +101,10 @@ fn watch_up(cx: &mut App) {
                 let (h, name) = (host.clone(), ws.clone());
                 let live = cx
                     .background_executor()
-                    .spawn(async move { api::live(&h, &name) })
+                    .spawn(async move { api::working(&h, &name) })
                     .await;
                 cx.update(|cx| {
-                    let was = cx.global_mut::<Up>().0.insert(ws, live);
+                    let was = cx.global_mut::<Working>().0.insert(ws, live);
                     if was != Some(live) {
                         uplink_ui::refresh_pages(cx);
                     }

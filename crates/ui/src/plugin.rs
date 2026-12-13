@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, Hsla, KeyBinding, SharedString, Window};
-use gpui_kit::component::IconName;
 use uplink_api::Lane;
 
 use crate::AnyScreen;
@@ -21,7 +20,7 @@ pub struct Route {
 pub struct Page {
     pub route: Route,
     pub title: SharedString,
-    pub icon: IconName,
+    pub icon: gpui_kit::assets::IconName,
     /// Listed under Pinned rather than with the screens.
     pub pinned: bool,
     /// How many items there wait on you.
