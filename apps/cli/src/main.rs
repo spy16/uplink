@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
-use uplink_api::core::{agent, session};
+use uplink_api::core::{agent, config, session};
 use uplink_api::{Attach, Host, Lane, Mark, Turn, units::Units};
 
 /// The side bar of a PR card in Slack: something blocks, or only a decision.
@@ -305,9 +305,24 @@ fn main() {
 fn exec(cli: Cli) -> Result<()> {
     let cmd = cli.cmd.unwrap_or(Cmd::Ls);
     if let Cmd::Init { path } = &cmd {
-        let root = path.clone().unwrap_or(std::env::current_dir()?);
+        let root = std::path::absolute(path.clone().unwrap_or(std::env::current_dir()?))?;
         Host::init(&root)?;
         println!("{}", root.display());
+        let known = config::Config::load(None).workspaces();
+        if !known.iter().any(|(_, r)| config::same(r, &root)) {
+            let base = config::base_path();
+            if base.exists() {
+                eprintln!(
+                    "uplink: add `workspace = \"{}\"` to {} to make it the default",
+                    root.display(),
+                    base.display()
+                );
+            } else {
+                std::fs::create_dir_all(base.parent().unwrap_or(&root))?;
+                std::fs::write(&base, format!("workspace = \"{}\"\n", root.display()))?;
+                eprintln!("uplink: wrote {} with it as the default", base.display());
+            }
+        }
         return Ok(());
     }
     let host = Host::load(Vec::new());

@@ -1,0 +1,21 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/bundle.sh
+      - run: ditto -c -k --keepParent target/Uplink.app "Uplink-${GITHUB_REF_NAME}-arm64.zip"
+      - run: gh release create "$GITHUB_REF_NAME" "Uplink-${GITHUB_REF_NAME}-arm64.zip" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

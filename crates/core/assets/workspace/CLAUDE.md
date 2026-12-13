@@ -73,7 +73,7 @@ The workspace can sync itself to git: whatever `.gitignore` lets through is comm
 ## Verbs
 
 ```sh
-uplink ls [--all]                         # the queue
+uplink ls                                 # the queue
 uplink show <slug>                        # a unit, with PR states
 uplink new <title…>                       # uplink picks the slug
 uplink task ls|add|done|undo|mark <slug> …
@@ -82,7 +82,7 @@ uplink surface <slug>
 uplink close <slug> -m <what happened>    # stops the agent, moves the unit to closed/
 uplink reopen <slug>                      # moves closed/<slug> back to units/, open
 uplink send <slug> <text…>                # hand another unit's agent something; `control` reaches control
-uplink checkout <slug> [<repo>] [--label x]   # a worktree to change code in; bare lists them
+uplink checkout <slug> <repo> [<label>]   # a worktree to change code in, on <slug>[-<label>]
 uplink note ls | new <title…> | add <id> <body…> | read <id>[#heading]
 uplink review <pr>… [-m <note>]           # one reviewer session for these PRs; ls · attach <id>
 uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin

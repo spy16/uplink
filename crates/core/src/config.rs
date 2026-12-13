@@ -92,6 +92,8 @@ pub struct AgentConfig {
     pub args: Vec<String>,
     /// Whether the app shows a session as a stream, besides its terminal.
     pub stream: bool,
+    /// Start Claude sessions with Remote Control, reachable from claude.ai.
+    pub remote_control: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -109,9 +111,6 @@ pub struct Entry {
 pub struct Github {
     pub org: Option<String>,
     pub poll_secs: Option<u64>,
-    /// Whether review comments, failing checks and merges on a unit's PRs are
-    /// handed to its agent. On unless set to false.
-    pub feedback: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -121,6 +120,9 @@ pub struct Reviews {
     pub max_rounds: u32,
     /// The review loop; off while absent.
     pub auto: Option<Auto>,
+    /// Hand review comments, failing checks and merges on a unit's PRs to its
+    /// agent. A comment is untrusted text the agent then reads.
+    pub feedback: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -170,6 +172,7 @@ impl Default for Reviews {
         Self {
             max_rounds: 4,
             auto: None,
+            feedback: false,
         }
     }
 }
@@ -181,13 +184,15 @@ impl Default for AgentConfig {
             command: None,
             args: Vec::new(),
             stream: true,
+            remote_control: false,
         }
     }
 }
 
 impl Config {
-    /// Both layers, merged. A missing or unparsable file is an empty layer —
-    /// a typo in config should cost you a setting, not the whole tool.
+    /// Both layers, merged. A missing or unparsable file is an empty layer,
+    /// and a value of the wrong type empties both; either is reported on
+    /// stderr.
     pub fn load(root: Option<&Path>) -> Self {
         let base = read(&base_path());
         let mut refused = Vec::new();
@@ -205,9 +210,10 @@ impl Config {
 
         let mut merged = base;
         merge(&mut merged, ws);
-        let mut cfg: Config = toml::Value::Table(merged)
-            .try_into()
-            .unwrap_or_else(|_| Config::default());
+        let mut cfg: Config = toml::Value::Table(merged).try_into().unwrap_or_else(|e| {
+            eprintln!("uplink: config ignored: {e}");
+            Config::default()
+        });
         cfg.refused = refused;
         cfg
     }
@@ -220,6 +226,7 @@ impl Config {
                 &self.agent.kind,
                 self.agent.command.as_deref(),
                 &self.agent.args,
+                self.agent.remote_control,
             ))
             .with_github(self.github.clone())
             .with_reviews(self.reviews.clone())
@@ -381,10 +388,13 @@ fn basename(p: &Path) -> String {
 }
 
 fn read(path: &Path) -> toml::Table {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| raw.parse::<toml::Table>().ok())
-        .unwrap_or_default()
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return toml::Table::new();
+    };
+    raw.parse().unwrap_or_else(|e| {
+        eprintln!("uplink: {} ignored: {e}", path.display());
+        toml::Table::new()
+    })
 }
 
 /// Deep merge, `over` winning. Tables recurse so setting one key in a table

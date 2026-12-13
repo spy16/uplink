@@ -87,10 +87,19 @@ pub trait Agent: Send + Sync {
 
 /// The agent `kind` names — `claude` or `codex` — run as `command` when one
 /// is given. Anything else is Claude.
-pub fn from_config(kind: &str, command: Option<&str>, args: &[String]) -> Arc<dyn Agent> {
+pub fn from_config(
+    kind: &str,
+    command: Option<&str>,
+    args: &[String],
+    remote_control: bool,
+) -> Arc<dyn Agent> {
     match kind {
         "codex" => Arc::new(Codex::new(command.unwrap_or("codex"), args)),
-        _ => Arc::new(Claude::new(command.unwrap_or("claude"), args)),
+        _ => Arc::new(Claude::new(
+            command.unwrap_or("claude"),
+            args,
+            remote_control,
+        )),
     }
 }
 

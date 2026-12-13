@@ -9,7 +9,7 @@ uplink knows a PR only because the unit names it. Named, its state and checks sh
 
 ## Open
 
-1. Work in a checkout: `uplink checkout <slug> <repo>` prints its path — a worktree on branch `<slug>`, cut from a fresh fetch of the default branch. A second PR in the same repo is `uplink checkout <slug> <repo> --label <what>`, on `<slug>-<what>`. Never switch branches inside one.
+1. Work in a checkout: `uplink checkout <slug> <repo>` prints its path — a worktree on branch `<slug>`, cut from a fresh fetch of the default branch. A second PR in the same repo is `uplink checkout <slug> <repo> <what>`, on `<slug>-<what>`. Never switch branches inside one.
 2. Commit, push, and open a **draft** as soon as there is a reviewable shape: `gh pr create --draft --fill` (or `--title`/`--body`). Body: 2–4 lines — problem · fix · what is left.
 3. Record it in the unit README, under `## PRs`, one per line:
 
