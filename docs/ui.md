@@ -114,7 +114,8 @@ the frame's id.
   workspace, showing only that workspace's files; web links open in the
   browser. Drag its left edge to resize it. On a unit it shows the unit's
   brief, its README in full, and follows you from unit to unit until you open
-  another page. In ⌘K, `@` lists the unit's pages (its `.html` files), its
+  another page. Off a unit it hides, unless a file was opened in it on that
+  screen. In ⌘K, `@` lists the unit's pages (its `.html` files), its
   Brief, artifacts, Markdown files and PRs; ↵ opens a file in
   the pane, a URL in the browser. A page reloads when its file changes and
   calls uplink through `window.uplink` (the `uplink-page` skill). The view

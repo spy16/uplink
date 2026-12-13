@@ -20,8 +20,6 @@ use crate::unit::{Turn, Unit};
 pub enum Lane {
     /// Yours now — the ring you hop through.
     OnYou,
-    /// An agent is mid-turn.
-    Working,
     /// Someone else owes you the next task.
     Owed,
     /// Put down until a time, or indefinitely.
@@ -66,13 +64,19 @@ pub struct Entry {
 #[derive(Default)]
 pub struct Queue {
     pub on_you: Vec<Entry>,
-    pub working: Vec<Entry>,
     pub owed: Vec<Entry>,
     pub deferred: Vec<Entry>,
     pub pinned: Vec<Entry>,
 }
 
 // ===== public API =====
+
+impl Entry {
+    /// Its agent is mid-turn.
+    pub fn working(&self) -> bool {
+        self.turn == Turn::Agent
+    }
+}
 
 /// Sorts what is on you: [`Focus::Now`] with dialogs first, then urgent,
 /// then blocked; [`Focus::New`] and those by longest waiting; [`Focus::Seen`]
@@ -125,15 +129,20 @@ impl Queue {
         for unit in units {
             let live = live(&unit);
             let turn = unit.turn(live);
-            let lane = match &turn {
+            // A unit whose agent is mid-turn stays in the lane it will be in
+            // when the turn ends.
+            let after = match turn {
+                Turn::Agent => unit.turn(false),
+                ref t => t.clone(),
+            };
+            let lane = match &after {
                 Turn::Done => continue,
                 // Idle at its prompt is where a standing unit lives, not a
                 // turn of yours.
                 Turn::You | Turn::Waiting(_) if unit.pinned() && !unit.calls_you() => Lane::Pinned,
-                Turn::Agent => Lane::Working,
                 Turn::Waiting(_) => Lane::Owed,
                 Turn::Clock => Lane::Deferred,
-                Turn::You => Lane::OnYou,
+                Turn::You | Turn::Agent => Lane::OnYou,
             };
             let entry = Entry {
                 item: Item {
@@ -149,34 +158,30 @@ impl Queue {
             };
             match lane {
                 Lane::OnYou => q.on_you.push(entry),
-                Lane::Working => q.working.push(entry),
                 Lane::Owed => q.owed.push(entry),
                 Lane::Deferred => q.deferred.push(entry),
                 Lane::Pinned => q.pinned.push(entry),
             }
         }
         order(&mut q.on_you, |e| e.item);
-        for lane in [&mut q.working, &mut q.owed] {
-            lane.sort_by_key(|e| e.item.seen.unwrap_or(0));
-        }
+        q.owed.sort_by_key(|e| e.item.seen.unwrap_or(0));
         // Deferred reads as a calendar, so it is ordered by return date; the
         // ones with no date sit at the end because nothing brings them back.
         q.deferred
             .sort_by_key(|e| e.unit.until().unwrap_or(i64::MAX));
+        for lane in [&mut q.on_you, &mut q.owed, &mut q.deferred, &mut q.pinned] {
+            lane.sort_by_key(Entry::working);
+        }
         q
     }
 
     /// The next thing to look at, which is the whole point of `⌘⇧J`.
     pub fn next(&self) -> Option<&Entry> {
-        self.on_you.first()
+        self.on_you.iter().find(|e| !e.working())
     }
 
     pub fn len(&self) -> usize {
-        self.on_you.len()
-            + self.working.len()
-            + self.owed.len()
-            + self.deferred.len()
-            + self.pinned.len()
+        self.on_you.len() + self.owed.len() + self.deferred.len() + self.pinned.len()
     }
 
     pub fn is_empty(&self) -> bool {

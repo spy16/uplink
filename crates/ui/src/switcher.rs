@@ -53,7 +53,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         .iter()
         .filter(|s| s.lane == Lane::YourTurn)
         .flat_map(|s| s.rows.iter())
-        .filter(|r| r.kind == Kind::Unit && Some(&r.id) != here.as_ref())
+        .filter(|r| r.kind == Kind::Unit && !r.working && Some(&r.id) != here.as_ref())
         .cloned()
         .collect();
     let view = cx.new(|cx| Switcher {

@@ -140,12 +140,9 @@ impl Plugin for Reviews {
             count(Section::Reviewing),
             count(Section::Submitted),
         );
-        let lane = if drafts > 0 {
-            Lane::YourTurn
-        } else if reviewing > 0 {
-            Lane::Working
-        } else {
-            Lane::Owed
+        let lane = match drafts {
+            0 => Lane::Owed,
+            _ => Lane::YourTurn,
         };
         let raised = prs
             .iter()
@@ -164,6 +161,7 @@ impl Plugin for Reviews {
                 fresh: false,
                 mark: Some(Mark::Urgent),
                 live: false,
+                working: false,
                 week: false,
                 kind: Kind::Pr,
                 target: Target::Plugin {
@@ -188,6 +186,7 @@ impl Plugin for Reviews {
             fresh: false,
             mark: None,
             live: reviews.iter().any(|r| r.live),
+            working: reviewing > 0,
             week: false,
             kind: Kind::Pr,
             target: Target::Plugin {

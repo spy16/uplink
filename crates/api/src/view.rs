@@ -16,7 +16,6 @@ pub struct WorkspaceView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
     YourTurn,
-    Working,
     Owed,
     Deferred,
     Pinned,
@@ -46,6 +45,8 @@ pub struct Row {
     pub mark: Option<Mark>,
     /// Its agent's session is up.
     pub live: bool,
+    /// Its agent is mid-turn.
+    pub working: bool,
     /// Pinned for this week.
     pub week: bool,
     pub kind: Kind,
@@ -180,18 +181,11 @@ pub struct Attach {
 pub type Locate = Arc<dyn Fn(&Host, &str) -> Option<PathBuf> + Send + Sync>;
 
 impl Lane {
-    pub const ALL: [Lane; 5] = [
-        Lane::YourTurn,
-        Lane::Working,
-        Lane::Owed,
-        Lane::Deferred,
-        Lane::Pinned,
-    ];
+    pub const ALL: [Lane; 4] = [Lane::YourTurn, Lane::Owed, Lane::Deferred, Lane::Pinned];
 
     pub fn title(self) -> &'static str {
         match self {
             Lane::YourTurn => "Your turn",
-            Lane::Working => "Working",
             Lane::Owed => "Owed",
             Lane::Deferred => "Deferred",
             Lane::Pinned => "Pinned",

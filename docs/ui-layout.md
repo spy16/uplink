@@ -79,7 +79,8 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 
 Toolbar: "Board", subtitle counts (on you / working / owed).
 Content: one list of **lane panels**, every unit a row of the same shape: **This week**, **Your turn**,
-**Working**, **Owed**, **Deferred**. Empty lanes are hidden. `[appearance.board]`:
+**Owed**, **Deferred**. Empty lanes are hidden. A unit whose agent is mid-turn stays in the lane it will be in
+when the turn ends, last in it, its blob inside the turning ring; `⌘⇧J` and the switcher skip it. `[appearance.board]`:
 
 ```toml
 [appearance.board]

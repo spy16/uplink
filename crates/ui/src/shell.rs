@@ -68,8 +68,10 @@ pub struct Shell {
     overlay: Option<AnyView>,
     /// Each workspace's browser pane, from when it is first opened.
     panes: HashMap<SharedString, Entity<Browser>>,
-    /// The workspaces whose pane is open.
+    /// The workspaces whose pane is open. It shows on a unit, and on another
+    /// screen only for a page opened there, until the screen changes.
     browsing: HashSet<SharedString>,
+    loose: Option<SharedString>,
     /// The browser pane's share of the window's width.
     browser_width: f32,
     /// While the pane's edge is dragged: where the drag began, and the
@@ -122,6 +124,7 @@ impl Shell {
             overlay: None,
             panes: HashMap::new(),
             browsing: HashSet::new(),
+            loose: None,
             browser_width: BROWSER_WIDTH,
             resizing: None,
             focus_handle: cx.focus_handle(),
@@ -181,8 +184,17 @@ impl Shell {
         screen.focus(window, cx);
         self.screen = Some(screen);
         self.route = Some(route);
+        self.loose = None;
         self.follow(window, cx);
         cx.notify();
+    }
+
+    /// Whether the workspace's pane shows on the screen on show.
+    fn showing(&self, cx: &App) -> bool {
+        let workspace = ctx::workspace(cx);
+        self.browsing.contains(&workspace)
+            && (self.loose.as_ref() == Some(&workspace)
+                || self.screen.as_ref().is_some_and(|s| s.unit(cx).is_some()))
     }
 
     /// Shows the brief of the unit on show in the workspace's open pane,
@@ -509,10 +521,7 @@ impl Shell {
             Position::Bottom => (None, status),
         };
         let workspace = ctx::workspace(cx);
-        let pane = self
-            .panes
-            .get(&workspace)
-            .filter(|_| self.browsing.contains(&workspace));
+        let pane = self.panes.get(&workspace).filter(|_| self.showing(cx));
         let browser = pane.map(|pane| {
             let width = window * self.browser_width;
             div()
@@ -1033,7 +1042,9 @@ pub fn browse(url: &str, window: &mut Window, cx: &mut App) {
             shell
                 .pane(window, cx)
                 .update(cx, |b, cx| b.open(url, window, cx));
-            shell.browsing.insert(ctx::workspace(cx));
+            let workspace = ctx::workspace(cx);
+            shell.browsing.insert(workspace.clone());
+            shell.loose = Some(workspace);
             cx.notify();
         });
     }
@@ -1093,7 +1104,7 @@ impl Render for Shell {
         let a = appearance::get(cx);
         let content = self.screen.as_ref().map(|s| s.view());
         let workspace = ctx::workspace(cx);
-        let open = self.browsing.contains(&workspace) && self.overlay.is_none();
+        let open = self.showing(cx) && self.overlay.is_none();
         for (name, pane) in &self.panes {
             pane.update(cx, |b, _| b.show(open && *name == workspace));
         }
