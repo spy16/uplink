@@ -824,8 +824,8 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// The unit's blob, changing shape inside a turning ring while its agent
-/// works. A person badge says the move is a person's; `?` that the agent asks.
+/// The unit's creature, glowing in `color` while its agent works. A person
+/// badge says the move is a person's; `?` that the agent asks.
 fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let a = appearance::get(cx);
     let surface = a.surface(Panel::Card);
@@ -849,20 +849,7 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .when(r.lane == Lane::Deferred, |el| el.opacity(0.5))
-        .when(working, |el| {
-            el.child(div().absolute().inset_0().child(widgets::spinner(
-                SharedString::from(format!("ring-{}", r.id)),
-                color,
-                size,
-                cx,
-            )))
-        })
-        .child(avatar::blob(
-            slug,
-            if working { size - 8. } else { size },
-            live,
-            cx,
-        ))
+        .child(avatar::blob(slug, size, live.map(|id| (id, color)), cx))
         .when(person, |el| {
             el.child(
                 corner(div(), badge)

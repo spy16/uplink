@@ -26,6 +26,7 @@ tab_bar_height = 42
 tab_style = "pill"
 hint_bar_height = 30
 sidebar = "rail"
+rail_width = 40
 sidebar_panel = false
 status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "palette"] }
 
