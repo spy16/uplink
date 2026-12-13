@@ -1,11 +1,11 @@
-//! A unit's blob and a person's silhouette, both drawn from a name so they
+//! A unit's creature and a person's silhouette, both drawn from a name so they
 //! look the same every time.
 
 use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Canvas, ElementId, PathBuilder, Pixels,
+    Animation, AnimationExt, AnyElement, App, Bounds, Canvas, ElementId, Hsla, PathBuilder, Pixels,
     Point, Window, canvas, div, hsla, linear_color_stop, linear_gradient, point, prelude::*, px,
     white,
 };
@@ -13,19 +13,20 @@ use uplink_api::Lane;
 
 use crate::{appearance, widgets};
 
-const MORPH: Duration = Duration::from_millis(2600);
+const MORPH: Duration = Duration::from_millis(1800);
 
-/// The unit's blob, which changes shape while `live` names its animation.
-pub(super) fn blob(slug: &str, size: f32, live: Option<ElementId>, cx: &App) -> AnyElement {
+/// The unit's creature. While `live` names its animation and gives the
+/// colour of its outline, it changes shape, hops, looks around and glows.
+pub(super) fn blob(slug: &str, size: f32, live: Option<(ElementId, Hsla)>, cx: &App) -> AnyElement {
     let shape = Blob::new(slug);
     let el = div().size(px(size)).flex_shrink_0();
     match live.filter(|_| widgets::moving(cx)) {
-        Some(id) => el
+        Some((id, ring)) => el
             .with_animation(id, Animation::new(MORPH).repeat(), move |el, delta| {
-                el.child(shape.clone().canvas((1. - (delta * TAU).cos()) / 2.))
+                el.child(shape.clone().canvas(delta, Some(ring)))
             })
             .into_any_element(),
-        None => el.child(shape.canvas(0.)).into_any_element(),
+        None => el.child(shape.canvas(0., None)).into_any_element(),
     }
 }
 
@@ -54,12 +55,30 @@ pub(super) fn person(who: &str, cx: &App) -> Canvas<()> {
     .size_full()
 }
 
-/// Points around the centre at seeded radii; a second set to morph towards.
+/// Points around the centre at seeded radii, a second set to morph towards,
+/// and a seeded face.
 #[derive(Clone)]
 struct Blob {
     hue: f32,
     from: Vec<(f32, f32)>,
     to: Vec<(f32, f32)>,
+    eye_y: f32,
+    eye_dx: f32,
+    eye_r: f32,
+    /// Where each pupil looks, in turns.
+    looks: [f32; 2],
+    mouth: Mouth,
+    mouth_y: f32,
+    mouth_w: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Mouth {
+    Smile,
+    Oh,
+    Flat,
+    Wavy,
+    Grin,
 }
 
 impl Blob {
@@ -71,64 +90,117 @@ impl Blob {
             (0..n)
                 .map(|i| {
                     let angle = i as f32 / n as f32 * TAU;
-                    let radius = 30. + 16. * rng.next();
+                    let radius = 32. + 14. * rng.next();
                     (50. + radius * angle.cos(), 50. + radius * angle.sin())
                 })
                 .collect()
         };
         let from = ring();
         let to = ring();
-        Self { hue, from, to }
+        Self {
+            hue,
+            from,
+            to,
+            eye_y: 38. + 6. * rng.next(),
+            eye_dx: 12. + 5. * rng.next(),
+            eye_r: 8. + 4. * rng.next(),
+            looks: [rng.next(), rng.next()],
+            mouth: [
+                Mouth::Smile,
+                Mouth::Oh,
+                Mouth::Flat,
+                Mouth::Wavy,
+                Mouth::Grin,
+            ][(rng.next() * 5.) as usize % 5],
+            mouth_y: 64. + 5. * rng.next(),
+            mouth_w: 12. + 10. * rng.next(),
+        }
     }
 
-    /// `t` 0 draws `from`, 1 draws `to`.
-    fn canvas(self, t: f32) -> Canvas<()> {
+    /// `delta` runs 0 to 1 over one animation cycle; `ring` outlines the body.
+    fn canvas(self, delta: f32, ring: Option<Hsla>) -> Canvas<()> {
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let at = scaled(bounds);
+                let hop = if ring.is_some() {
+                    -6. * (delta * TAU * 2.).sin().abs()
+                } else {
+                    0.
+                };
+                let scale = scaled(bounds);
+                let at = |(x, y): (f32, f32)| scale((x, y + hop));
+                let unit = f32::from(bounds.size.width) / 100.;
+                let t = (1. - (delta * TAU).cos()) / 2.;
                 let pts: Vec<(f32, f32)> = (self.from.iter().zip(&self.to))
                     .map(|(a, b)| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
                     .collect();
-                let n = pts.len();
-                let mut path = PathBuilder::fill();
-                path.move_to(at(pts[0]));
-                for i in 0..n {
-                    let (p0, p1, p2, p3) = (
-                        pts[(i + n - 1) % n],
-                        pts[i],
-                        pts[(i + 1) % n],
-                        pts[(i + 2) % n],
-                    );
-                    path.cubic_bezier_to(
-                        at(p2),
-                        at((p1.0 + (p2.0 - p0.0) / 6., p1.1 + (p2.1 - p0.1) / 6.)),
-                        at((p2.0 - (p3.0 - p1.0) / 6., p2.1 - (p3.1 - p1.1) / 6.)),
-                    );
-                }
-                path.close();
                 let light = hsla(self.hue, 0.8, 0.64, 1.);
                 let deep = hsla((self.hue + 55. / 360.) % 1., 0.7, 0.46, 1.);
                 fill(
                     window,
-                    path,
+                    outline(&at, &pts, PathBuilder::fill()),
                     linear_gradient(
                         135.,
                         linear_color_stop(light, 0.),
                         linear_color_stop(deep, 1.),
                     ),
                 );
-                let shine: Vec<Point<Pixels>> = (0..24)
-                    .map(|i| {
-                        let (s, c) = (i as f32 / 24. * TAU).sin_cos();
-                        let (x, y) = (10. * c, 5.5 * s);
-                        let (rs, rc) = (-30f32).to_radians().sin_cos();
-                        at((38. + x * rc - y * rs, 33. + x * rs + y * rc))
-                    })
-                    .collect();
-                let mut gloss = PathBuilder::fill();
-                gloss.add_polygon(&shine, true);
-                fill(window, gloss, white().alpha(0.4));
+                if let Some(ring) = ring {
+                    for (width, alpha) in [(18., 0.3 * t), (7., 0.5 + 0.5 * t)] {
+                        let width = px((width * unit).max(2.));
+                        fill(
+                            window,
+                            outline(&at, &pts, PathBuilder::stroke(width)),
+                            ring.alpha(alpha),
+                        );
+                    }
+                }
+                let ink = hsla(self.hue, 0.5, 0.14, 1.);
+                for (side, look) in [(-1., self.looks[0]), (1., self.looks[1])] {
+                    let centre = (50. + side * self.eye_dx, self.eye_y);
+                    fill(window, circle(&at, centre, self.eye_r), white());
+                    let spin = if ring.is_some() { delta * side } else { 0. };
+                    let (sin, cos) = ((look + spin) * TAU).sin_cos();
+                    let reach = self.eye_r * 0.45;
+                    let pupil = (centre.0 + reach * cos, centre.1 + reach * sin);
+                    fill(window, circle(&at, pupil, self.eye_r * 0.5), ink);
+                }
+                let (y, half) = (self.mouth_y, self.mouth_w / 2.);
+                let stroke = || PathBuilder::stroke(px((4. * unit).max(1.)));
+                let mouth = match self.mouth {
+                    Mouth::Oh => circle(&at, (50., y + 2.), 4. + half / 4.),
+                    Mouth::Smile => {
+                        let mut path = stroke();
+                        path.move_to(at((50. - half, y)));
+                        path.curve_to(at((50. + half, y)), at((50., y + 10.)));
+                        path
+                    }
+                    Mouth::Flat => {
+                        let mut path = stroke();
+                        path.move_to(at((50. - half, y + 2.)));
+                        path.line_to(at((50. + half, y + 2.)));
+                        path
+                    }
+                    Mouth::Wavy => {
+                        let mut path = stroke();
+                        let step = self.mouth_w / 4.;
+                        path.move_to(at((50. - half, y + 2.)));
+                        for i in 1..=4 {
+                            let x = 50. - half + step * i as f32;
+                            let dip = if i % 2 == 0 { -4. } else { 4. };
+                            path.curve_to(at((x, y + 2.)), at((x - step / 2., y + 2. + dip)));
+                        }
+                        path
+                    }
+                    Mouth::Grin => {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(at((50. - half, y)));
+                        path.curve_to(at((50. + half, y)), at((50., y + 18.)));
+                        path.close();
+                        path
+                    }
+                };
+                fill(window, mouth, ink);
             },
         )
         .size_full()
@@ -166,6 +238,31 @@ fn circle(at: &impl Fn((f32, f32)) -> Point<Pixels>, (x, y): (f32, f32), r: f32)
     path.move_to(at((x - r, y)));
     path.arc_to(radii, px(0.), false, true, at((x + r, y)));
     path.arc_to(radii, px(0.), false, true, at((x - r, y)));
+    path.close();
+    path
+}
+
+/// A smooth closed curve through `pts`.
+fn outline(
+    at: &impl Fn((f32, f32)) -> Point<Pixels>,
+    pts: &[(f32, f32)],
+    mut path: PathBuilder,
+) -> PathBuilder {
+    let n = pts.len();
+    path.move_to(at(pts[0]));
+    for i in 0..n {
+        let (p0, p1, p2, p3) = (
+            pts[(i + n - 1) % n],
+            pts[i],
+            pts[(i + 1) % n],
+            pts[(i + 2) % n],
+        );
+        path.cubic_bezier_to(
+            at(p2),
+            at((p1.0 + (p2.0 - p0.0) / 6., p1.1 + (p2.1 - p0.1) / 6.)),
+            at((p2.0 - (p3.0 - p1.0) / 6., p2.1 - (p3.1 - p1.1) / 6.)),
+        );
+    }
     path.close();
     path
 }

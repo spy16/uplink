@@ -23,16 +23,18 @@ pub mod terminal;
 mod units;
 pub mod widgets;
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions, WindowBounds,
+    App, Bounds, KeyBinding, Menu, MenuItem, Pixels, SystemMenuType, TitlebarOptions, WindowBounds,
     WindowOptions, actions, prelude::*, px, size,
 };
 use gpui_kit::component::Root;
 use uplink_api::Host;
+use uplink_api::core::config;
 
 pub use boards::get as board;
 pub use ctx::{Ctx, concerns, host, subscribe, workspace};
@@ -49,6 +51,8 @@ use shell::Shell;
 
 /// How often the config and theme files are looked at.
 const RELOAD: Duration = Duration::from_secs(1);
+/// Where the window was last, under `~/.uplink`.
+const WINDOW: &str = "window.json";
 
 actions!(uplink, [Quit]);
 
@@ -148,7 +152,8 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         MenuItem::action("Quit Uplink", Quit),
     ])]);
 
-    let bounds = Bounds::centered(None, size(px(1320.), px(860.)), cx);
+    let bounds =
+        last_bounds().unwrap_or_else(|| Bounds::centered(None, size(px(1200.), px(860.)), cx));
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -161,7 +166,13 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         },
         |window, cx| {
             let shell = cx.new(|cx| Shell::new(all, window, cx));
-            cx.new(|cx| Root::new(shell, window, cx))
+            cx.new(|cx| {
+                cx.observe_window_bounds(window, |_, window, _| {
+                    save_bounds(window.window_bounds().get_bounds())
+                })
+                .detach();
+                Root::new(shell, window, cx)
+            })
         },
     )
     .expect("open window");
@@ -194,12 +205,26 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
 
 /// The look again, from the config and theme files as they are now.
 pub(crate) fn reload(cx: &mut App) {
-    appearance::init(&uplink_api::core::config::Config::load(None).appearance, cx);
+    appearance::init(&config::Config::load(None).appearance, cx);
     let lights = shell::traffic_lights(cx);
     for window in cx.windows() {
         let _ = window.update(cx, |_, window, _| window.set_traffic_light_position(lights));
     }
     cx.refresh_windows();
+}
+
+fn window_path() -> PathBuf {
+    config::base_path().with_file_name(WINDOW)
+}
+
+fn last_bounds() -> Option<Bounds<Pixels>> {
+    serde_json::from_slice(&std::fs::read(window_path()).ok()?).ok()
+}
+
+fn save_bounds(bounds: Bounds<Pixels>) {
+    if let Ok(json) = serde_json::to_vec(&bounds) {
+        let _ = std::fs::write(window_path(), json);
+    }
 }
 
 /// gpui-kit's assets and the extra icons.
