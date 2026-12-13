@@ -735,9 +735,13 @@ impl Shell {
     fn title(&self, cx: &mut Context<Self>) -> Div {
         let a = appearance::get(cx);
         let l = &a.frame.layout;
-        let (title, subtitle, live) = match &self.screen {
-            Some(s) => (s.title(cx), s.subtitle(cx), s.live(cx)),
+        let (title, subtitle, live, color) = match &self.screen {
+            Some(s) => (s.title(cx), s.subtitle(cx), s.live(cx), s.dot(cx)),
             None => Default::default(),
+        };
+        let dot = match color {
+            Some(c) => Some(widgets::dot("toolbar-live", c, live, cx)),
+            None => live.then(|| widgets::live_dot("toolbar-live", cx)),
         };
         let floating = l.toolbar_mode == ToolbarMode::Floating;
         div()
@@ -755,7 +759,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .when(live, |el| el.child(widgets::live_dot("toolbar-live", cx)))
+                    .children(dot)
                     .child(
                         a.text(div(), &a.base.text_style.title)
                             .text_size(px(l.toolbar_title_size))

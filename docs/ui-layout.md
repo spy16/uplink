@@ -254,11 +254,11 @@ Content: **Entries panel** (auto height) + **Output panel** (flex 1, surface `te
 
 ## 8. Unit page
 
-Toolbar: unit title, subtitle `<unit-slug> · <workspace>` (mono).
-Content: **status strip** (panel, `F.layout.status_strip_height`) + **tabbed pane** (flex 1). No right sidebar.
+Toolbar: a dot, then the unit title. The dot's colour is whose turn it is (working blue, your turn or asking warn,
+owed, deferred); it breathes while the agent runs. At the right: a 26px progress ring (accent over the empty pip
+colour, the percentage inside) and "started 3d ago".
+Content: the **tabbed pane**. No right sidebar.
 
-- Status strip: "Your turn" pill (warn tint, glowing dot) · pips (16×5) + "1 of 3" · "Next" + `@you` tag + next task (500) · spacer ·
-  agent state ("agent offline", grey dot / working blue when live).
 - **Tab bar** (`F.layout.tab_bar_height`, bottom hairline): **Agent ⌃1 · Shell ⌃2**. The brief, the
   unit's README in full, shows in the side pane. Each tab: 14px icon, label, extra (Agent = 6px state dot), small keycap.
   - `tab_style = "pill"`: 30-high rounded tabs (`F.radius.button`); active = white .08 fill + 2px accent underline + accent icon.

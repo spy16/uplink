@@ -17,6 +17,11 @@ pub trait Screen: Render + Focusable {
         false
     }
 
+    /// The colour of the dot that leads its title, over the live dot's.
+    fn dot(&self, _cx: &App) -> Option<Hsla> {
+        None
+    }
+
     /// Where it stands, at the toolbar's right.
     fn status(&self, _cx: &App) -> Option<AnyElement> {
         None
@@ -76,6 +81,7 @@ pub trait AnyScreen {
     fn title(&self, cx: &App) -> SharedString;
     fn subtitle(&self, cx: &App) -> Vec<Span>;
     fn live(&self, cx: &App) -> bool;
+    fn dot(&self, cx: &App) -> Option<Hsla>;
     fn status(&self, cx: &App) -> Option<AnyElement>;
     fn hints(&self, cx: &App) -> Vec<Hint>;
     fn commands(&self, cx: &App) -> Vec<Command>;
@@ -98,6 +104,10 @@ impl<T: Screen> AnyScreen for Entity<T> {
 
     fn live(&self, cx: &App) -> bool {
         self.read(cx).live(cx)
+    }
+
+    fn dot(&self, cx: &App) -> Option<Hsla> {
+        self.read(cx).dot(cx)
     }
 
     fn status(&self, cx: &App) -> Option<AnyElement> {

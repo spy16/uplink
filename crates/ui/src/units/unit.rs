@@ -2,8 +2,8 @@
 //! shell in its folder, a tab each. Its brief shows in the side pane.
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    SharedString, Task, Window, actions, div, point, prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, Hsla, SharedString,
+    Task, Window, actions, div, point, prelude::*, px,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -387,7 +387,12 @@ impl Screen for UnitScreen {
 
     fn status(&self, cx: &App) -> Option<AnyElement> {
         let view = self.view.as_ref()?;
-        Some(status(view, &appearance::get(cx)).into_any_element())
+        Some(status(view, &appearance::get(cx), cx).into_any_element())
+    }
+
+    fn dot(&self, cx: &App) -> Option<Hsla> {
+        let view = self.view.as_ref()?;
+        Some(turn_color(&view.turn, &appearance::get(cx)))
     }
 
     /// None: a terminal's keys go to the program, and the tabs show their own.
@@ -456,88 +461,27 @@ impl Render for UnitScreen {
     }
 }
 
-/// Whose turn it is, progress, the next task and how long since the unit
-/// opened, compact for the toolbar.
-fn status(view: &UnitView, a: &Appearance) -> Div {
+/// Whose turn it is, as the colour of the title's dot.
+fn turn_color(turn: &Turn, a: &Appearance) -> Hsla {
     let s = &a.base.status;
-    let (status, label) = match &view.turn {
-        Turn::Agent => (s.working, "Working".to_string()),
-        Turn::Asking => (s.warn, "Agent is asking".to_string()),
-        Turn::You => (s.warn, "Your turn".to_string()),
-        Turn::Waiting(name) => (s.owed, format!("Waiting on {name}")),
-        Turn::Deferred => (s.deferred, "Deferred".to_string()),
-        Turn::Done => (s.deferred, "Closed".to_string()),
-    };
+    match turn {
+        Turn::Agent => s.working.color.0,
+        Turn::Asking | Turn::You => s.warn.color.0,
+        Turn::Waiting(_) => s.owed.color.0,
+        Turn::Deferred | Turn::Done => s.deferred.color.0,
+    }
+}
+
+/// Progress and how long since the unit opened, compact for the toolbar.
+fn status(view: &UnitView, a: &Appearance, cx: &App) -> Div {
     let (done, total) = view.progress;
-    let pips = &a.base.progress_pips;
-    let next = view.tasks.iter().find(|t| !t.done);
     a.text(div(), &a.base.text_style.meta)
-        .min_w_0()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(
-            div()
-                .flex_shrink_0()
-                .px(px(8.))
-                .py(px(1.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .rounded_full()
-                .bg(a.tint(status))
-                .text_size(px(12.))
-                .text_color(status.color.0)
-                .font_weight(FontWeight::MEDIUM)
-                .child(div().size(px(6.)).rounded_full().bg(status.color.0))
-                .child(label),
-        )
         .when(total > 0, |el| {
-            el.child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(pips.gap))
-                            .children((0..total.min(10)).map(|i| {
-                                div()
-                                    .w(px(pips.width))
-                                    .h(px(pips.height))
-                                    .rounded_full()
-                                    .bg(if i < done {
-                                        a.accent.accent
-                                    } else {
-                                        pips.empty.0
-                                    })
-                            })),
-                    )
-                    .child(
-                        a.text(div(), &a.base.text_style.mono_meta)
-                            .text_color(a.base.text.secondary.0)
-                            .child(format!("{done}/{total}")),
-                    ),
-            )
-        })
-        .when_some(next, |el, t| {
-            el.child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(widgets::owner(&t.who, a))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(a.base.text.primary.0)
-                            .child(t.what.clone()),
-                    ),
-            )
+            el.child(widgets::progress_ring(done, total, 26., cx))
         })
         .when_some(view.opened, |el, opened| {
             el.child(
