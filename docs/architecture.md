@@ -52,6 +52,9 @@ A unit's README has Uplink's frontmatter above its closing `---` and the agent's
 | Deferred | units put down until a time |
 | Pinned | standing units such as `reviews`, shown only when they ask for you |
 
+Control is the pinned unit `control`. Its agent runs in the workspace root with `control.md` as its system
+prompt, a change to which starts a new conversation, and its tmux session is `uplink~<ws>~control`.
+
 A unit whose agent is mid-turn stays in the lane it will be in when the turn ends, last in it, with its activity
 line.
 

@@ -27,7 +27,7 @@ fn main() {
     );
     say(
         "spawned",
-        session::spawn(ws.root(), ws.space(), &u, &plain, false, None).unwrap(),
+        session::spawn(ws.root(), ws.space(), &u, &plain, false, None, None).unwrap(),
     );
     say("alive", session::alive(ws.space(), &u.slug));
     say("listed", session::list(ws.space()).contains(&u.slug));
@@ -41,7 +41,7 @@ fn main() {
     );
     say(
         "spawn is idempotent",
-        !session::spawn(ws.root(), ws.space(), &u, &plain, false, None).unwrap(),
+        !session::spawn(ws.root(), ws.space(), &u, &plain, false, None, None).unwrap(),
     );
     println!(
         "  attach → {}",
@@ -57,7 +57,7 @@ fn main() {
         &["-c".into(), "sleep 60".into(), "uplink".into()],
         false,
     );
-    session::spawn(ws.root(), ws.space(), &h, &hooked, false, None).unwrap();
+    session::spawn(ws.root(), ws.space(), &h, &hooked, false, None, None).unwrap();
     let settings = Claude::settings_path(ws.root(), &h.slug);
     say("hooks written", settings.exists());
     say(
@@ -73,7 +73,7 @@ fn main() {
     let broken = Claude::new("bash", &["--no-such-flag".into()], false);
     say(
         "instant exit is caught",
-        session::spawn(ws.root(), ws.space(), &b, &broken, false, None).is_err(),
+        session::spawn(ws.root(), ws.space(), &b, &broken, false, None, None).is_err(),
     );
 
     // ----- a deferral stops the agent; surfacing brings it back, prompted -----

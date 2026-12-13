@@ -119,7 +119,7 @@ impl UiPlugin for ReviewsUi {
         vec![Page {
             route: list_route(),
             title: "Reviews".into(),
-            icon: IconName::Github,
+            icon: gpui_kit::assets::IconName::Github,
             pinned: false,
             badge: counts(cx).map(|c| c.waiting),
             live: counts(cx).map(|c| !c.working.is_empty()),

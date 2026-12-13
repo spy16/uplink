@@ -20,6 +20,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::agent::{Agent, Hooks, SESSION_ENV};
+use crate::control;
 use crate::spawn::{self, Env};
 use crate::unit::Unit;
 use crate::{Error, Result, store};
@@ -51,6 +52,9 @@ pub struct Space {
 
 /// The tmux session for a unit.
 pub fn name(space: &Space, slug: &str) -> String {
+    if slug == control::NAME {
+        return control::session(space);
+    }
     match space.name.as_str() {
         "" => format!("{PREFIX}{slug}"),
         s => format!("{PREFIX}{s}~{slug}"),
@@ -60,6 +64,9 @@ pub fn name(space: &Space, slug: &str) -> String {
 /// The slug a session belongs to in `space`, or `None` for any other session.
 /// `~` cannot appear in a slug, so another space's session never matches.
 pub fn slug_of<'a>(space: &Space, session: &'a str) -> Option<&'a str> {
+    if session == control::session(space) {
+        return Some(control::NAME);
+    }
     let rest = session.strip_prefix(&name(space, ""))?;
     (!rest.contains('~')).then_some(rest)
 }
@@ -69,7 +76,7 @@ pub fn alive(space: &Space, slug: &str) -> bool {
 }
 
 /// Whether a tmux session of this exact name is up — for a session that is
-/// not a unit's, like control's.
+/// not a unit's, like a review's.
 pub fn alive_at(session: &str) -> bool {
     tmux(&["has-session", "-t", &exact(session)])
         .map(|o| o.status.success())
@@ -105,6 +112,7 @@ pub fn spawn(
     unit: &Unit,
     agent: &dyn Agent,
     resume: bool,
+    instructions: Option<&str>,
     prompt: Option<&str>,
 ) -> Result<bool> {
     let checkouts = crate::checkout::dir(&root.join(crate::workspace::INTERNAL), &unit.slug);
@@ -112,13 +120,13 @@ pub fn spawn(
     store::mkdir(&checkouts)?;
     let launch = Launch {
         session: &name(space, &unit.slug),
-        dir: &unit.path,
+        dir: unit.workdir(),
         extra: Some(&checkouts),
         env: &space.env,
         id: unit.session().filter(|s| !s.is_empty()),
         resume,
         hooks: Hooks::Unit(&unit.slug),
-        instructions: None,
+        instructions,
         prompt,
     };
     spawn_at(root, &launch, agent).map_err(|detail| Error::Session {

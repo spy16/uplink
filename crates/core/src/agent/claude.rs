@@ -19,8 +19,6 @@ const ARTIFACT_URL: &str = "https://claude.ai/artifact/";
 /// Hook wiring, written per session. Gitignored — it is machine state.
 const SESSIONS: &str = "sessions";
 const SETTINGS: &str = "settings.json";
-/// Control's folder under [`SESSIONS`]: `~` keeps it apart from every slug.
-const CONTROL_HOOKS: &str = "~control";
 /// A tool's most telling argument, first match wins.
 const ARG_KEYS: [&str; 7] = [
     "command",
@@ -65,7 +63,6 @@ impl Agent for Claude {
     fn argv(&self, root: &Path, l: &Launch) -> Result<Vec<String>> {
         let (folder, mut body) = match l.hooks {
             Hooks::Unit(slug) => (slug.to_string(), hooks(root, slug)),
-            Hooks::Control => (CONTROL_HOOKS.to_string(), start_hook(root, "session")),
             Hooks::Review(id) => (
                 format!("~review~{id}"),
                 start_hook(root, &format!("session --review {id}")),

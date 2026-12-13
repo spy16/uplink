@@ -50,7 +50,7 @@ impl UiPlugin for SchedulesUi {
         vec![Page {
             route: route(),
             title: "Schedules".into(),
-            icon: IconName::Calendar,
+            icon: gpui_kit::assets::IconName::Calendar,
             pinned: false,
             badge: (failed > 0).then_some(failed),
             live: None,

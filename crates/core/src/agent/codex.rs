@@ -62,7 +62,7 @@ impl Agent for Codex {
     fn argv(&self, root: &Path, l: &Launch) -> Result<Vec<String>> {
         let hooks: &[(&str, &str)] = match l.hooks {
             Hooks::Unit(_) => &UNIT_HOOKS,
-            Hooks::Control | Hooks::Review(_) => &UNIT_HOOKS[..1],
+            Hooks::Review(_) => &UNIT_HOOKS[..1],
         };
         let exe = cli_path();
         // Codex refuses `--add-dir` in a read-only sandbox, which is what an

@@ -48,7 +48,7 @@ impl UiPlugin for NotesUi {
         vec![Page {
             route: route(None),
             title: "Notes".into(),
-            icon: IconName::BookOpen,
+            icon: gpui_kit::assets::IconName::BookOpen,
             pinned: false,
             badge: None,
             live: None,

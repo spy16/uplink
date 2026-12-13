@@ -106,7 +106,7 @@ impl<'a> Units<'a> {
         let agent = self.ws.agent();
         let artifacts = u
             .session()
-            .and_then(|id| agent.transcript(self.ws.space(), &u.path, id))
+            .and_then(|id| agent.transcript(self.ws.space(), u.workdir(), id))
             .map(|t| agent.artifacts(&t))
             .unwrap_or_default();
         let mut pages = Vec::new();
@@ -246,11 +246,10 @@ impl<'a> Units<'a> {
     }
 
     /// Types `text` at the agent's prompt, starting it if it is down.
-    /// Types `text` at a unit's agent, or at control's for [`control::NAME`].
+    /// Types `text` at a unit's agent, starting it if it is down.
     pub fn send(&self, slug: &str, text: &str) -> Result<()> {
         if slug == control::NAME {
-            self.ws.tell_control(text, &control::Source::you())?;
-            return Ok(());
+            self.ws.control_up()?;
         }
         self.ws.prompt(slug, text)?;
         self.changed(slug);
@@ -274,7 +273,7 @@ impl<'a> Units<'a> {
         let locate: Locate = Arc::new(move |host, ws| {
             let w = host.core(ws).ok()?;
             let u = w.unit(&owner).ok()?;
-            w.agent().transcript(w.space(), &u.path, u.session()?)
+            w.agent().transcript(w.space(), u.workdir(), u.session()?)
         });
         Attach {
             argv: session::attach_argv(space, slug),
@@ -321,9 +320,7 @@ impl<'a> Units<'a> {
             return self.report(slug, phase);
         }
         let Some(id) = started else { return Ok(()) };
-        if session == control::session(space) {
-            self.ws.keep_session(None, id)?;
-        } else if let Some(review) = review::id_of(space, session) {
+        if let Some(review) = review::id_of(space, session) {
             self.ws.keep_review_session(review, id)?;
         }
         Ok(())
@@ -411,7 +408,9 @@ impl<'a> Units<'a> {
     }
 
     fn activity(&self, u: &Unit) -> Option<String> {
-        self.ws.agent().step(self.ws.space(), &u.path, u.session()?)
+        self.ws
+            .agent()
+            .step(self.ws.space(), u.workdir(), u.session()?)
     }
 }
 

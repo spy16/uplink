@@ -104,7 +104,7 @@ More: [architecture](docs/architecture.md) · [the look and themes](docs/ui.md) 
 
 | Runs by default | Off until you set it |
 | --- | --- |
-| **Control**, the workspace's standing agent, starts with the app and is restarted if it stops (`[plugins] control = false` turns it off) | **PR feedback**: reviews, failing checks and merges on a unit's PRs typed into its agent (`[reviews] feedback = true`). A PR comment is untrusted text the agent will read |
+| **Control**, the workspace's standing agent and a pinned unit, starts with the app and is restarted if it stops (`[plugins] control = false` turns it off) | **PR feedback**: reviews, failing checks and merges on a unit's PRs typed into its agent (`[reviews] feedback = true`). A PR comment is untrusted text the agent will read |
 | **Hooks** in each session's settings call `uplink` to update the unit's turn | **Auto review**: picks up PRs by rule and may post reviews (`[reviews.auto]`) |
 | **Polling** GitHub through `gh` for the PRs units name | **Git sync**: commits and pushes the workspace (`[git] sync`) |
 | | **Slack** (`[plugins] slack = true`) and **Remote Control** (`[agent] remote_control = true`) |

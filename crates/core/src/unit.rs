@@ -149,6 +149,14 @@ impl Unit {
         self.doc.front().flag(ASKING)
     }
 
+    /// Where its agent runs: its folder, or the workspace root for control.
+    pub fn workdir(&self) -> &Path {
+        match self.slug == crate::control::NAME {
+            true => self.path.ancestors().nth(2).unwrap_or(&self.path),
+            false => &self.path,
+        }
+    }
+
     pub fn pinned(&self) -> bool {
         self.doc.front().flag(PINNED)
     }
