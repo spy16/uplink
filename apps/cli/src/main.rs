@@ -77,7 +77,7 @@ enum Cmd {
     Start { slug: String },
     /// Attach this terminal to a unit's agent.
     Attach { slug: String },
-    /// Type text at a unit's agent, or control's as `control`, starting it if it is down.
+    /// Type text (or stdin) at a unit's agent, or control's as `control`, starting it if it is down.
     Send { slug: String, text: Vec<String> },
     /// The bottom of a unit's agent pane.
     Peek {
@@ -369,7 +369,7 @@ fn exec(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Attach { slug } => attach(units.attach(&slug))?,
-        Cmd::Send { slug, text } => units.send(&slug, &text.join(" "))?,
+        Cmd::Send { slug, text } => units.send(&slug, &message(text)?)?,
         Cmd::Peek { slug, lines } => print!("{}", units.peek(&slug, lines)?),
         Cmd::Kill { slug } => units.kill(&slug)?,
         Cmd::Review(args) => review(&host, &name, args)?,
