@@ -5,7 +5,7 @@ import { Creature } from "./creature";
 import { C, MONO, SANS } from "./theme";
 import icon from "../../../crates/ui/assets/icon/app.svg";
 
-const CREW = ["dark-mode-for-settings", "flaky-checkout-test", "candle-gap-on-resume", "search-feels-slow", "rate-limits-for-the-api"];
+const CREW = ["teach-the-ci-to-love-again", "rename-utils-to-utils2", "todo-app-attempt-47", "rewrite-it-in-rust", "center-the-div"];
 const WAITING = 2;
 
 export const SCENES = { crew: 120, logo: 75, board: 300, terminal: 165, features: 120, outro: 120 };
@@ -191,18 +191,18 @@ const Key: React.FC<{ at: number; label: string; x: number; y: number }> = ({ at
   );
 };
 
-const SLUG = "add-rate-limits-to-the-api";
+const SLUG = "exit-vim";
 const LINES: { at: number; text: string; out?: boolean }[] = [
-  { at: 12, text: 'uplink new "Add rate limits to the API"' },
-  { at: 52, text: SLUG, out: true },
-  { at: 66, text: `uplink send ${SLUG} "100 req/min per key, 429 with Retry-After"` },
+  { at: 12, text: 'uplink new "Exit vim"' },
+  { at: 40, text: SLUG, out: true },
+  { at: 56, text: `uplink send ${SLUG} "you have one job. no :q! cheating"` },
 ];
 
 const Terminal: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const born = spring({ frame: f - 52, fps, config: { damping: 8, mass: 0.8 } });
-  const sent = 112;
+  const born = spring({ frame: f - 40, fps, config: { damping: 8, mass: 0.8 } });
+  const sent = 100;
   return (
     <Night>
       <div style={{ position: "absolute", top: 120 }}>
@@ -261,12 +261,12 @@ const Terminal: React.FC = () => {
 };
 
 const FEATURES: [string, string, string][] = [
-  ["stream-view", "Stream view", "A Claude session as a readable conversation. ⌘T for its terminal."],
-  ["prs-and-reviews", "PRs and reviews", "State and checks from gh. A reviewer agent drafts the comments."],
-  ["control-desk", "Control", "A front-desk agent for work that has no unit yet."],
-  ["slack-bridge", "Slack", "A message in a thread becomes work for the right agent."],
-  ["schedules-and-notes", "Schedules and notes", "Timed commands. Notes the agents keep for you."],
-  ["tmux-forever", "Sessions survive", "Each agent is its own TUI in tmux. Quit the app; they keep going."],
+  ["stream-view", "Stream view", "A Claude session you can actually read. ⌘T when you miss the terminal."],
+  ["prs-and-reviews", "PRs and reviews", "A reviewer agent drafts the comments. You take the credit."],
+  ["control-desk", "Control", "A front desk for the 2am idea that has no home yet."],
+  ["slack-bridge", "Slack", "The \u201cquick ask\u201d in a thread becomes a unit, not your evening."],
+  ["schedules-and-notes", "Schedules and notes", "Timed commands. Notes the agents keep, so you don't have to."],
+  ["tmux-forever", "Sessions survive", "Each agent lives in tmux. Quit the app; they don't even notice."],
 ];
 
 const Features: React.FC = () => {
@@ -309,7 +309,7 @@ const Features: React.FC = () => {
   );
 };
 
-const PARADE = ["candle-gap-on-resume", "stream-view", "search-feels-slow", SLUG, "flaky-checkout-test", "control-desk", "dark-mode-for-settings"];
+const PARADE = ["todo-app-attempt-47", "stream-view", "fix-the-bug-the-fix-caused", SLUG, "rename-utils-to-utils2", "control-desk", "teach-the-ci-to-love-again"];
 
 const Outro: React.FC = () => {
   const f = useCurrentFrame();
@@ -340,6 +340,11 @@ const Outro: React.FC = () => {
       <div style={{ marginTop: 34 }}>
         <Headline at={36} size={40} color="#8FB0FF">
           <span style={{ fontFamily: MONO, fontWeight: 600, letterSpacing: 0 }}>github.com/spy16/uplink</span>
+        </Headline>
+      </div>
+      <div style={{ position: "absolute", bottom: 44 }}>
+        <Headline at={60} size={22} color="rgba(255,255,255,0.4)">
+          <span style={{ fontWeight: 500, letterSpacing: 0 }}>No agents were harmed. One is still trying to exit vim.</span>
         </Headline>
       </div>
     </Night>

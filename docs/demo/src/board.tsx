@@ -22,37 +22,37 @@ export const MOVE = 155;
 
 const FOCUS: Unit[] = [
   {
-    slug: "candle-gap-on-resume",
-    title: "Candle gap on resume",
-    ctx: "deploy after 15:30",
+    slug: "todo-app-attempt-47",
+    title: "Todo app, attempt #47",
+    ctx: "decide if done means done",
     who: "you",
     done: 8,
     total: 9,
     age: "now",
     prs: [
-      ["Key candle buckets on exchange time", "acme/mdp#134", "merged"],
-      ["Backfill the gap on resume", "acme/mdp#141", "open"],
+      ["Todo: a todo for adding todos", "acme/todo#46", "merged"],
+      ["Todo: mark \u201cmark as done\u201d as done", "acme/todo#47", "open"],
     ],
   },
   {
-    slug: "dark-mode-for-settings",
-    title: "Dark mode for settings",
-    ctx: "wire the theme toggle",
+    slug: "teach-the-ci-to-love-again",
+    title: "Teach the CI to love again",
+    ctx: "rerun until green",
     who: "agent",
     working: true,
     done: 5,
     total: 7,
     age: "2h",
     prs: [
-      ["Settings: theme tokens", "acme/web#86", "merged"],
-      ["Settings: dark mode toggle", "acme/web#88", "open"],
+      ["CI: retry the retry", "acme/ci#86", "merged"],
+      ["CI: green, honestly this time", "acme/ci#88", "open"],
     ],
   },
-  { slug: "flaky-checkout-test", title: "Flaky checkout test", ctx: "review api#212", who: "sam", done: 5, total: 6, age: "1d" },
+  { slug: "rename-utils-to-utils2", title: "Rename utils.ts to utils2.ts", ctx: "argue about the name", who: "sam", done: 5, total: 6, age: "1d" },
   {
-    slug: "rate-limits-for-the-api",
-    title: "Rate limits for the public API",
-    ctx: "load test at 2k rps",
+    slug: "rewrite-it-in-rust",
+    title: "Rewrite it in Rust",
+    ctx: "rewrite the Rust in Rust",
     who: "agent",
     working: true,
     done: 2,
@@ -62,10 +62,10 @@ const FOCUS: Unit[] = [
 ];
 
 const DECK: Unit[] = [
-  { slug: "migrate-ci-to-arm64", title: "Migrate CI to arm64 runners", ctx: "approve the runner cost", who: "you", done: 6, total: 9, age: "2d" },
-  { slug: "search-feels-slow", title: "Search results feel slow", ctx: "profile the query planner", who: "agent", working: true, done: 3, total: 10, age: "3d" },
-  { slug: "onboarding-email-copy", title: "Onboarding email copy", ctx: "review the draft", who: "alex", done: 4, total: 5, age: "5d" },
-  { slug: "weekend-trip-planner", title: "Weekend trip planner", ctx: "No open tasks", who: null, done: 10, total: 10, age: "16d" },
+  { slug: "center-the-div", title: "Center the div", ctx: "confirm: centred on my machine", who: "you", done: 6, total: 9, age: "2d" },
+  { slug: "fix-the-bug-the-fix-caused", title: "Fix the bug the fix caused", ctx: "bisect 4,096 commits", who: "agent", working: true, done: 3, total: 10, age: "3d" },
+  { slug: "make-the-logo-bigger", title: "Make the logo bigger", ctx: "make it pop", who: "alex", done: 4, total: 5, age: "5d" },
+  { slug: "read-the-docs", title: "Read the docs", ctx: "No open tasks", who: null, done: 10, total: 10, age: "16d" },
 ];
 
 export const Board: React.FC = () => {
@@ -74,7 +74,7 @@ export const Board: React.FC = () => {
   const finished = frame >= FINISH;
   const focus = FOCUS.map((u, i) =>
     i === 1 && finished
-      ? { ...u, working: false, who: "you", ctx: "review the toggle → web#88", done: 6, age: "now" }
+      ? { ...u, working: false, who: "you", ctx: "review: green, honestly → ci#88", done: 6, age: "now" }
       : u,
   );
   const selected = frame >= MOVE ? 1 : 0;
