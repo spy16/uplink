@@ -1,14 +1,13 @@
 import React from "react";
 import { AbsoluteFill, Img, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { Board } from "./board";
+import { Chaos, Dev } from "./chaos";
 import { Creature } from "./creature";
 import { C, MONO, SANS } from "./theme";
 import icon from "../../../crates/ui/assets/icon/app.svg";
 
-const CREW = ["teach-the-ci-to-love-again", "rename-utils-to-utils2", "todo-app-attempt-47", "rewrite-it-in-rust", "center-the-div"];
-const WAITING = 2;
 
-export const SCENES = { crew: 120, logo: 75, board: 300, terminal: 165, features: 120, outro: 120 };
+export const SCENES = { chaos: 180, logo: 75, board: 300, terminal: 165, features: 120, outro: 120 };
 export const LENGTH = Object.values(SCENES).reduce((a, b) => a + b, 0);
 
 export const Ad: React.FC = () => {
@@ -24,7 +23,7 @@ export const Ad: React.FC = () => {
   };
   return (
     <AbsoluteFill style={{ background: C.night, fontFamily: SANS }}>
-      {scene(SCENES.crew, <Crew />)}
+      {scene(SCENES.chaos, <Chaos />)}
       {scene(SCENES.logo, <Logo />)}
       {scene(SCENES.board, <BoardScene />)}
       {scene(SCENES.terminal, <Terminal />)}
@@ -66,47 +65,6 @@ const Headline: React.FC<{ children: React.ReactNode; at: number; size?: number;
   );
 };
 
-const Crew: React.FC = () => {
-  const f = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const ask = 58;
-  const asking = f >= ask;
-  const gap = 260;
-  return (
-    <Night>
-      <div style={{ position: "absolute", top: 230, height: 120, display: "flex", alignItems: "center" }}>
-        {asking ? (
-          <Headline at={ask}>
-            Which one is <span style={{ color: "#F5B53D" }}>waiting on you?</span>
-          </Headline>
-        ) : (
-          <Headline at={4}>You run five agents at once.</Headline>
-        )}
-      </div>
-      <div style={{ display: "flex", gap: gap - 190, marginTop: 220 }}>
-        {CREW.map((slug, i) => {
-          const pop = spring({ frame: f - 10 - i * 5, fps, config: { damping: 9, mass: 0.7 } });
-          const me = i === WAITING;
-          const bounce = me && asking ? -Math.abs(Math.sin(((f - ask) / fps) * Math.PI * 3)) * 26 * Math.max(0, 1 - (f - ask) / 50) : 0;
-          const lookAt = Math.atan2(0, (WAITING - i) * gap) / (Math.PI * 2);
-          return (
-            <div key={slug} style={{ transform: `translateY(${bounce}px) scale(${pop * (me && asking ? 1.12 : 1)})` }}>
-              <Creature
-                slug={slug}
-                size={190}
-                live={asking ? (me ? "#F5B53D" : undefined) : C.glow}
-                look={asking && !me ? lookAt : undefined}
-                blinkAt={asking ? [ask + 30 + i * 3] : []}
-                style={me && asking ? { filter: "drop-shadow(0 0 40px rgba(245,181,61,0.55))" } : undefined}
-              />
-            </div>
-          );
-        })}
-      </div>
-    </Night>
-  );
-};
-
 const Logo: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -127,7 +85,7 @@ const Logo: React.FC = () => {
 };
 
 const CAPTIONS: [number, React.ReactNode][] = [
-  [0, "Every piece of work is a unit."],
+  [0, "All of it. One calm board."],
   [100, <>The board knows <b style={{ color: C.yourTurn }}>whose turn</b> it is.</>],
   [195, "Agents work. You step in when it's yours."],
 ];
@@ -320,9 +278,16 @@ const Outro: React.FC = () => {
         {PARADE.map((slug, i) => {
           const p = spring({ frame: f - i * 4, fps, config: { damping: 9 } });
           return (
-            <div key={slug} style={{ transform: `scale(${p})` }}>
-              <Creature slug={slug} size={120} live={C.glow} />
-            </div>
+            <React.Fragment key={slug}>
+              {i === 3 && (
+                <div style={{ transform: `scale(${spring({ frame: f, fps, config: { damping: 12 } })})`, marginTop: -40 }}>
+                  <Dev mood="calm" size={150} />
+                </div>
+              )}
+              <div style={{ transform: `scale(${p})` }}>
+                <Creature slug={slug} size={120} live={C.glow} />
+              </div>
+            </React.Fragment>
           );
         })}
       </div>
