@@ -85,8 +85,8 @@ const Logo: React.FC = () => {
 };
 
 const CAPTIONS: [number, React.ReactNode][] = [
-  [0, "All of it. One calm board."],
-  [100, <>The board knows <b style={{ color: C.yourTurn }}>whose turn</b> it is.</>],
+  [0, "All of it. One calm board of blips."],
+  [100, <>A blip lights up when it's <b style={{ color: C.yourTurn }}>your turn</b>.</>],
   [195, "Agents work. You step in when it's yours."],
 ];
 
@@ -165,7 +165,7 @@ const Terminal: React.FC = () => {
     <Night>
       <div style={{ position: "absolute", top: 120 }}>
         <Headline at={4} size={68}>
-          One command. <span style={{ color: "#8FB0FF" }}>An agent on it.</span>
+          One command. <span style={{ color: "#8FB0FF" }}>A blip on it.</span>
         </Headline>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 90, marginTop: 120 }}>
@@ -210,7 +210,7 @@ const Terminal: React.FC = () => {
             <Creature slug={SLUG} size={230} live={f >= sent ? C.glow : undefined} blinkAt={[80]} />
           </div>
           <div style={{ fontSize: 26, fontWeight: 600, opacity: born, color: f >= sent ? "#8FB0FF" : "rgba(255,255,255,0.7)" }}>
-            {f >= sent ? "working…" : "new unit"}
+            {f >= sent ? "working…" : "a new blip"}
           </div>
         </div>
       </div>
@@ -309,7 +309,7 @@ const Outro: React.FC = () => {
       </div>
       <div style={{ position: "absolute", bottom: 44 }}>
         <Headline at={60} size={22} color="rgba(255,255,255,0.4)">
-          <span style={{ fontWeight: 500, letterSpacing: 0 }}>No agents were harmed. One is still trying to exit vim.</span>
+          <span style={{ fontWeight: 500, letterSpacing: 0 }}>No blips were harmed. One is still trying to exit vim.</span>
         </Headline>
       </div>
     </Night>

@@ -80,7 +80,7 @@ Hints are listed per screen below. When `separator = "hairline"` it gets a top h
 Toolbar: "Board", subtitle counts (on you / working / owed).
 Content: one list of **lane panels**, every unit a row of the same shape: **Focus**, **On deck**,
 **Owed**, **Deferred**. Empty lanes are hidden. A unit whose agent is mid-turn stays in the lane it will be in
-when the turn ends, last in it, its blob inside the turning ring; `⌘⇧J` and the switcher skip it. `[appearance.board]`:
+when the turn ends, last in it, its blip hopping; `⌘⇧J` and the switcher skip it. `[appearance.board]`:
 
 ```toml
 [appearance.board]
@@ -103,14 +103,15 @@ filters as chips with counts: All · Unread · @you · @agent (F cycles them). T
 
 | col | width | content |
 |---|---|---|
-| owner | 34 (22 compact) | the unit's blob, with a person badge when a person's move is next |
+| owner | 34 (22 compact) | the unit's blip, with a person badge when a person's move is next |
 | text | 1fr | title (`row_title`, ellipsis) over context (`meta`, secondary, ellipsis) |
 | mark | auto | the next task's mark as a pill, when it has one |
 | side | auto | progress as 10 blocks over the age (mono, "12h", "in 13h"); a selected row's age leads with an accent ↵ keycap |
 
-- **Blob**: a closed curve of 5–7 points around the centre, radii and hue seeded from the slug, so a unit
-  looks the same everywhere. Gradient from the hue (s .8, l .64) to hue + 55° (s .7, l .46), with a white .4
-  shine. A unit whose agent is mid-turn has a turning `status.working` ring around a smaller blob that morphs.
+- **Blip**: the unit's creature. A closed curve of 5–7 points around the centre, radii, hue and face seeded from the
+  slug, so a unit looks the same everywhere. Gradient from the hue (s .8, l .64) to hue + 55° (s .7, l .46); two googly
+  eyes and one of five mouths (smile, oh, flat, wavy, grin). A unit whose agent is mid-turn morphs, hops, spins its
+  pupils and glows with a `status.working` outline.
   Deferred at .5 opacity.
 - **Badge** (bottom right, .55 of the tile): a head-and-shoulders silhouette when the next move is a person's,
   in `lane.your_turn` for you, a hue from the name for anyone else. Asking: a `status.warn` "?" at the top right.
@@ -132,11 +133,11 @@ filters as chips with counts: All · Unread · @you · @agent (F cycles them). T
   `status.danger`.
 
 **Preview** (`preview = true`), 420 wide: a banner in the colour of whose move it is (a 135° gradient to a hue
-.08 on), white text: the unit's blob (52) beside the state ("Agent stopped", "Your turn"), the title, pills (done / total, open tasks for
+.08 on), white text: the unit's blip (52) beside the state ("Agent stopped", "Your turn"), the title, pills (done / total, open tasks for
 the agent and for you, open PRs) and a progress bar. Under it: **Summary**, one or two sentences built from the
 state and the open tasks; **Pull requests**, at most 4, open → draft → merged → closed and the README's order
 within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
-led by an 18px avatar (the blob for the agent, the silhouette for a person, with the name for anyone but you).
+led by an 18px avatar (the blip for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
 - Hints: `↵ Open · J K Move · P Focus · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
