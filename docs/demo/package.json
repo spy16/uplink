@@ -1,6 +1,7 @@
 {
   "name": "uplink-demo",
   "private": true,
+  "license": "WTFPL",
   "scripts": {
     "studio": "remotion studio",
     "render": "remotion render Ad out/uplink.mp4",

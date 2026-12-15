@@ -8,3 +8,5 @@ npm run studio     # live preview
 npm run render     # out/uplink.mp4
 npm run gif        # out/uplink.gif, half size
 ```
+
+The demo source and the video it renders are under the [WTFPL](LICENSE). Remotion has [its own license](https://www.remotion.dev/license).
