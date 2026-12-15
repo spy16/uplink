@@ -16,7 +16,6 @@ mod plugin;
 mod prompt;
 mod screen;
 mod shell;
-mod slow;
 pub mod stream;
 mod switcher;
 pub mod terminal;
@@ -120,7 +119,6 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         host,
         workspace: workspace.into(),
     });
-    slow::watch(cx);
     boards::install(cx);
 
     let mut all: Vec<Rc<dyn UiPlugin>> = vec![Rc::new(units::Core)];
