@@ -111,12 +111,15 @@ pub struct Pr {
     pub mine: Option<Mine>,
 }
 
-/// A review you submitted: its state and the commit it was made at.
+/// A review you submitted: its state, the commit it was made at, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mine {
     /// `APPROVED` · `CHANGES_REQUESTED` · `COMMENTED` · `DISMISSED`.
     pub state: String,
     pub commit: String,
+    /// RFC 3339; empty in a cache written before it was fetched.
+    #[serde(default)]
+    pub at: String,
 }
 
 /// A line comment in a submitted review.
@@ -520,7 +523,7 @@ pub fn search(
             " s{i}: search(query: {terms:?}, type: ISSUE, first: 100) {{ nodes {{ ... on PullRequest \
              {{ number updatedAt headRefOid repository {{ nameWithOwner }} author {{ __typename login }} \
              mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
-             {{ nodes {{ state commit {{ oid }} }} }} \
+             {{ nodes {{ state submittedAt commit {{ oid }} }} }} \
              reviewRequests(first: 20) {{ nodes {{ requestedReviewer {{ ... on User {{ login }} }} }} }} }} }} }}"
         ));
     }
@@ -557,6 +560,7 @@ pub fn search(
                 mine: n["mine"]["nodes"][0]["state"].as_str().map(|state| Mine {
                     state: state.into(),
                     commit: str_of(&n["mine"]["nodes"][0]["commit"]["oid"]),
+                    at: str_of(&n["mine"]["nodes"][0]["submittedAt"]),
                 }),
                 requested: n["reviewRequests"]["nodes"]
                     .as_array()
@@ -661,7 +665,7 @@ fn query(items: &[(&Key, bool)], base: Option<&Cache>, viewer: &str) -> String {
              {{ state isDraft title reviewDecision url updatedAt headRefOid additions deletions \
              author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved }} }} \
              mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
-             {{ nodes {{ state commit {{ oid }} }} }} \
+             {{ nodes {{ state submittedAt commit {{ oid }} }} }} \
              commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{timeline} }} }}"
         ));
     }
@@ -706,6 +710,7 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
             .map(|state| Mine {
                 state: state.into(),
                 commit: str_of(&node["mine"]["nodes"][0]["commit"]["oid"]),
+                at: str_of(&node["mine"]["nodes"][0]["submittedAt"]),
             }),
     };
     let Some(old) = old else {

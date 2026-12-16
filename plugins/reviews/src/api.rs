@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
-use uplink_api::core::review::{self, Draft, Review};
+use uplink_api::core::review::{self, Draft, Next, Review};
 use uplink_api::core::{Workspace, spawn, time};
 use uplink_api::{Attach, Host, Kind, Lane, Locate, Mark, Plugin, Row, Target};
 
@@ -71,6 +71,8 @@ pub struct PrView {
     pub mine: Option<Mine>,
     /// Why its draft waits for you: see [`review::PrReview::raised`].
     pub raised: Option<String>,
+    /// Where it stands for a re-review.
+    pub next: Next,
 }
 
 impl ReviewView {
@@ -285,7 +287,7 @@ pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Revi
 pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
     let p = pr(host, ws, key)?;
     let text = match &p.draft {
-        Some(d) if p.stale() => review::again(key, &d.head, &p.head),
+        Some(d) if p.stale() => review::again(key, &d.head, &p.head, p.unresolved),
         _ => format!("Review {key} again from the start, and hand over a new draft."),
     };
     ask(host, ws, &p, &text)
@@ -507,6 +509,7 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
     let cache = ws.prs();
     let space = ws.space();
     let max_rounds = ws.max_rounds();
+    let now = time::now_ms();
     ws.reviews()
         .into_iter()
         .map(|r| ReviewView {
@@ -519,6 +522,7 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
                     let pr = cache.prs.get(&p.key);
                     PrView {
                         raised: p.raised(r.auto, max_rounds).map(str::to_string),
+                        next: pr.map_or(Next::Quiet, |pr| review::next(&p, pr, max_rounds, now)),
                         review: r.id.clone(),
                         title: pr.map_or_else(|| p.key.clone(), |p| p.title.clone()),
                         author: pr.map(|p| p.author.clone()).unwrap_or_default(),

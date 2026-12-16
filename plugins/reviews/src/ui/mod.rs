@@ -38,6 +38,7 @@ actions!(
         PrevPr,
         Search,
         ClearSearch,
+        Group,
     ]
 );
 
@@ -241,6 +242,7 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("o", OpenOnGitHub, list),
             KeyBinding::new("r", Again, list),
             KeyBinding::new("x", Forget, list),
+            KeyBinding::new("g", Group, list),
             KeyBinding::new("/", Search, list),
             KeyBinding::new("escape", ClearSearch, list),
             KeyBinding::new("s", Submit, pr),

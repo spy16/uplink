@@ -680,6 +680,7 @@ impl Workspace {
     /// re-reviews that are due. Returns whether anything changed.
     pub fn review_rounds(&self) -> bool {
         let cache = self.prs();
+        let now = time::now_ms();
         let mut changed = false;
         for mut r in self.reviews() {
             let before = r.prs.len();
@@ -694,9 +695,9 @@ impl Workspace {
                 let Some(pr) = cache.prs.get(&p.key) else {
                     continue;
                 };
-                if review::needs_round(p, Some(pr), self.reviews.max_rounds) {
+                if review::next(p, pr, self.reviews.max_rounds, now) == review::Next::Due {
                     let since = pr.mine.as_ref().map_or("", |m| m.commit.as_str());
-                    asks.push(review::again(&p.key, since, &pr.head));
+                    asks.push(review::again(&p.key, since, &pr.head, pr.unresolved));
                     p.asked = Some(review::state(pr));
                     p.round += 1;
                     if let Some(d) = &mut p.draft {

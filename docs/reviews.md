@@ -81,7 +81,11 @@ uplink review amend <pr> <how…>          # as M
 
 A table, one row per PR, under Needs you, Reviewing and With authors: PR,
 title (and the ask, when raised), author, type, blocking and nit counts,
-round, checks, size and how long it has stood there. The sidebar's Reviews
+round, checks, size and how long it has stood there. Under With authors, the
+title says what the author did since your review and when that earns a
+re-review: `pushed · 2 threads open · re-review in 7h`, `re-review due`,
+`re-review asked`. G groups the rows by review instead, one section per batch
+you handed over. The sidebar's Reviews
 shows a live dot while a session drafts and a badge with the drafts waiting
 on you; the status bar says the same on every screen. `/` searches by
 repo, number, title, author or type; each word fuzzy, whole-word matches
@@ -137,12 +141,13 @@ else `gh auth token`.
 
 - **Merged or closed:** the PR leaves its review. A review with no PR left
   goes, and its session stops.
-- **`review::needs_round`:** a re-review is asked when you have a review on
-  GitHub that is not an approval, no thread is unresolved, the round is
-  below `[reviews] max_rounds` (default 4: the first review and 3 re-reviews), and since your submit either
-  the head moved past your review and the draft, or more threads were
-  resolved with no push. It is asked once per head and resolved count. The
-  ask is typed into the session, which starts if it is down.
+- **`review::next`:** a re-review is asked when you have a review on GitHub
+  that is not an approval, the round is below `[reviews] max_rounds`
+  (default 4: the first review and 3 re-reviews), the author pushed past your
+  review and the draft or resolved more threads since your submit, and either
+  no thread is open or the push is 12 hours past your review. It is asked
+  once per head and resolved count. The ask is typed into the session, which
+  starts if it is down.
 
 Nothing is asked while the app is closed.
 
