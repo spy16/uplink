@@ -275,6 +275,11 @@ impl Workspace {
 
     // ----- PRs -----
 
+    /// `[github] org`: the owner of a bare `repo#n`.
+    pub fn org(&self) -> Option<&str> {
+        self.github.org.as_deref()
+    }
+
     /// What GitHub last said about each PR, keyed `owner/repo#n`.
     pub fn prs(&self) -> Cache {
         Cache::read(&self.internal(PRS))

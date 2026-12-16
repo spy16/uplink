@@ -15,6 +15,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, TextView};
 use mermaid_rs_renderer::{RenderOptions, Theme};
 
+use super::refs;
 use crate::appearance::{self, Appearance, Mode};
 
 // ===== constants =====
@@ -30,11 +31,13 @@ type Drawn = Result<Arc<Image>, String>;
 
 // ===== public API =====
 
-/// `text` as Markdown, with the fences drawn as widgets.
-pub fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
+/// `text` as Markdown, with the fences drawn as widgets and GitHub refs as
+/// pills; `org` owns a bare `repo#n`.
+pub fn markdown(id: impl Into<ElementId>, text: &str, org: Option<&str>) -> TextView {
     NAMES.iter().fold(
-        TextView::markdown(id, text)
+        TextView::markdown(id, refs::link(text, org).into_owned())
             .selectable(true)
+            .plugin(refs::Pill)
             .markdown_block_parser(parse),
         |view, name| view.markdown_block_renderer(*name, render),
     )
