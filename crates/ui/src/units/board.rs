@@ -319,7 +319,7 @@ impl BoardScreen {
                         .flex()
                         .items_center()
                         .gap(px(14.))
-                        .child(avatar::blob(&u.slug, EMBLEM, None, cx))
+                        .child(avatar::blob(&u.slug, EMBLEM, None, false, cx))
                         .child(
                             div()
                                 .min_w_0()
@@ -369,7 +369,7 @@ impl BoardScreen {
                 .items_start()
                 .gap(px(8.))
                 .child(match t.who.as_str() {
-                    "agent" => avatar::blob(&u.slug, NEXT_AVATAR, None, cx),
+                    "agent" => avatar::blob(&u.slug, NEXT_AVATAR, None, false, cx),
                     who => avatar::person(who, cx)
                         .size(px(NEXT_AVATAR))
                         .flex_shrink_0()
@@ -833,6 +833,7 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let slug = r.id.strip_prefix("unit:").unwrap_or(&r.id);
     let badge = (size * 0.55).round();
     let person = !working && !r.asking && r.who != "agent";
+    let asleep = !working && !r.asking && r.since.is_some_and(|t| now_ms() - t >= STALE_MS);
     let live = working.then(|| ElementId::from(SharedString::from(format!("blob-{}", r.id))));
     let corner = |el: Div, d: f32| {
         el.absolute()
@@ -849,7 +850,13 @@ fn avatar(r: &ApiRow, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .when(r.lane == Lane::Deferred, |el| el.opacity(0.5))
-        .child(avatar::blob(slug, size, live.map(|id| (id, color)), cx))
+        .child(avatar::blob(
+            slug,
+            size,
+            live.map(|id| (id, color)),
+            asleep,
+            cx,
+        ))
         .when(person, |el| {
             el.child(
                 corner(div(), badge)

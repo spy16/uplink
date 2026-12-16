@@ -17,16 +17,23 @@ const MORPH: Duration = Duration::from_millis(1800);
 
 /// The unit's creature. While `live` names its animation and gives the
 /// colour of its outline, it changes shape, hops, looks around and glows.
-pub(super) fn blob(slug: &str, size: f32, live: Option<(ElementId, Hsla)>, cx: &App) -> AnyElement {
+/// `asleep`, and still, it shuts its eyes, snores and drools.
+pub(super) fn blob(
+    slug: &str,
+    size: f32,
+    live: Option<(ElementId, Hsla)>,
+    asleep: bool,
+    cx: &App,
+) -> AnyElement {
     let shape = Blob::new(slug);
     let el = div().size(px(size)).flex_shrink_0();
     match live.filter(|_| widgets::moving(cx)) {
         Some((id, ring)) => el
             .with_animation(id, Animation::new(MORPH).repeat(), move |el, delta| {
-                el.child(shape.clone().canvas(delta, Some(ring)))
+                el.child(shape.clone().canvas(delta, Some(ring), false))
             })
             .into_any_element(),
-        None => el.child(shape.canvas(0., None)).into_any_element(),
+        None => el.child(shape.canvas(0., None, asleep)).into_any_element(),
     }
 }
 
@@ -118,7 +125,7 @@ impl Blob {
     }
 
     /// `delta` runs 0 to 1 over one animation cycle; `ring` outlines the body.
-    fn canvas(self, delta: f32, ring: Option<Hsla>) -> Canvas<()> {
+    fn canvas(self, delta: f32, ring: Option<Hsla>, asleep: bool) -> Canvas<()> {
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -156,6 +163,11 @@ impl Blob {
                     }
                 }
                 let ink = hsla(self.hue, 0.5, 0.14, 1.);
+                let stroke = |w: f32| PathBuilder::stroke(px((w * unit).max(1.)));
+                if asleep {
+                    sleep(window, &at, &stroke, &self, ink);
+                    return;
+                }
                 for (side, look) in [(-1., self.looks[0]), (1., self.looks[1])] {
                     let centre = (50. + side * self.eye_dx, self.eye_y);
                     fill(window, circle(&at, centre, self.eye_r), white());
@@ -166,7 +178,7 @@ impl Blob {
                     fill(window, circle(&at, pupil, self.eye_r * 0.5), ink);
                 }
                 let (y, half) = (self.mouth_y, self.mouth_w / 2.);
-                let stroke = || PathBuilder::stroke(px((4. * unit).max(1.)));
+                let stroke = || stroke(4.);
                 let mouth = match self.mouth {
                     Mouth::Oh => circle(&at, (50., y + 2.), 4. + half / 4.),
                     Mouth::Smile => {
@@ -204,6 +216,42 @@ impl Blob {
             },
         )
         .size_full()
+    }
+}
+
+/// Shut eyes, a small open mouth with a drop of drool, and zzz off the top
+/// right.
+fn sleep(
+    window: &mut Window,
+    at: &impl Fn((f32, f32)) -> Point<Pixels>,
+    stroke: &impl Fn(f32) -> PathBuilder,
+    b: &Blob,
+    ink: Hsla,
+) {
+    for side in [-1., 1.] {
+        let (x, y, r) = (50. + side * b.eye_dx, b.eye_y, b.eye_r);
+        let mut lid = stroke(4.);
+        lid.move_to(at((x - r, y)));
+        lid.curve_to(at((x + r, y)), at((x, y + r)));
+        fill(window, lid, ink);
+    }
+    let y = b.mouth_y + 2.;
+    fill(window, circle(at, (50., y), 4.), ink);
+    let drool = hsla(0.55, 0.85, 0.78, 1.);
+    let mut drip = stroke(2.5);
+    drip.move_to(at((52.5, y + 2.)));
+    drip.line_to(at((54., y + 10.)));
+    fill(window, drip, drool);
+    fill(window, circle(at, (54., y + 12.), 3.), drool);
+    for (x, y, s) in [(60., 30., 7.), (71., 17., 9.), (84., 1., 11.)] {
+        for (w, color) in [(5.5, white()), (2.5, ink)] {
+            let mut z = stroke(w);
+            z.move_to(at((x, y)));
+            z.line_to(at((x + s, y)));
+            z.line_to(at((x, y + s)));
+            z.line_to(at((x + s, y + s)));
+            fill(window, z, color);
+        }
     }
 }
 
