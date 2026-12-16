@@ -12,9 +12,9 @@ use uplink_api::core::review::Next;
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection, SelectNext, SelectPrev, ToList};
-use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, toast, widgets};
 
-use super::{Again, ClearSearch, Forget, Group, OpenOnGitHub, OpenPr, Search, review_route};
+use super::{Again, ClearSearch, Forget, Group, OpenOnGitHub, OpenPr, Pause, Search, review_route};
 use crate::api::{self, PrView, ReviewView, Section};
 
 /// Column widths; the title takes the rest.
@@ -119,7 +119,13 @@ impl ReviewsScreen {
                         .map_or_else(|| r.title(), str::to_string)
                         .into(),
                     color: None,
-                    aside: Some(format!("{} PRs", r.prs.len()).into()),
+                    aside: Some(
+                        match r.paused {
+                            true => format!("{} PRs · re-review paused", r.prs.len()),
+                            false => format!("{} PRs", r.prs.len()),
+                        }
+                        .into(),
+                    ),
                     foldable: false,
                     rows: rows(&mut r.prs.iter()),
                 })
@@ -184,6 +190,18 @@ impl ReviewsScreen {
         );
     }
 
+    fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
+            return;
+        };
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::pause(host, ws, &key),
+            toast,
+        );
+    }
+
     fn forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
             return;
@@ -232,6 +250,7 @@ impl Screen for ReviewsScreen {
             Hint::new("R", "Review again"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
+            Hint::new("P", "Pause re-review"),
             Hint::new(
                 "G",
                 if self.by_review {
@@ -272,6 +291,7 @@ impl Render for ReviewsScreen {
             .on_action(cx.listener(|this, _: &ClearSearch, w, cx| this.clear_search(w, cx)))
             .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
+            .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
             .on_action(cx.listener(|this, _: &Group, _, cx| {
                 this.by_review = !this.by_review;
                 this.relist(cx);
@@ -517,6 +537,7 @@ fn progress(p: &PrView) -> Option<String> {
     };
     Some(match p.next {
         Next::Quiet => return None,
+        Next::Open { .. } | Next::Due if p.paused => format!("{open} · re-review paused"),
         Next::Open { due_ms: Some(due) } => {
             format!("pushed · {open} · re-review {}", fmt::ago(due))
         }

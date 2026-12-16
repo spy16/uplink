@@ -125,6 +125,7 @@ was asked.
 | A | approve the focused PR, with the kept comments and no body |
 | M | amend: your words, typed into the session |
 | R | review the focused PR again: asks the session for a new draft |
+| P | pause or resume the review's auto re-reviews; R still asks one (also on the list) |
 | X | stop watching the focused PR; a review with no PR left goes, and its session |
 | O | the highlighted comment's line, else the focused PR, on GitHub |
 
@@ -145,8 +146,8 @@ else `gh auth token`.
   that is not an approval, the round is below `[reviews] max_rounds`
   (default 4: the first review and 3 re-reviews), the author pushed past your
   review and the draft or resolved more threads since your submit, and either
-  no thread is open or the push is 12 hours past your review. It is asked
-  once per head and resolved count. The ask is typed into the session, which
+  no thread is open or the push is 12 hours past your review, and the review
+  is not paused (P). It is asked once per head and resolved count. The ask is typed into the session, which
   starts if it is down.
 
 Nothing is asked while the app is closed.

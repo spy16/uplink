@@ -19,8 +19,8 @@ use uplink_ui::stream::AgentPane;
 use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, PrevComment, PrevPr,
-    ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment, list_route,
+    Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, Pause, PrevComment,
+    PrevPr, ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment, list_route,
 };
 use crate::api::{self, PrView, ReviewView, Section};
 
@@ -377,6 +377,17 @@ impl ReviewScreen {
             },
             window,
             cx,
+        );
+    }
+
+    /// Pauses or resumes this review's re-reviews.
+    fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.focus.clone();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::pause(host, ws, &key),
+            toast,
         );
     }
 
@@ -992,11 +1003,15 @@ impl ReviewScreen {
                 "The PR fails as it is.".into()
             }
             (None, Verdict::Blocking) => "A comment blocks.".into(),
+            (None, Verdict::Submitted) if pr.paused => {
+                "Auto re-review is paused for this review. Press P to resume, or R for one now."
+                    .into()
+            }
             (None, Verdict::Submitted) if pr.round >= pr.max_rounds => {
                 "That was the last round. Press R for one more.".into()
             }
             (None, Verdict::Submitted) => format!(
-                "Round {} starts when the author pushes or resolves threads, and none is open.",
+                "Round {} starts when every thread is resolved, or 12 hours after your review if the author pushed.",
                 pr.round + 1
             ),
         };
@@ -1037,6 +1052,16 @@ impl ReviewScreen {
         let github = widgets::button("github", &format!("Open {name} on GitHub"), "O", false, cx)
             .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
             .into_any_element();
+        let paused = self.review.as_ref().is_some_and(|r| r.paused);
+        let label = match paused {
+            true => "Resume auto re-review",
+            false => "Pause auto re-review",
+        };
+        buttons.push(
+            widgets::button("pause", label, "P", false, cx)
+                .on_click(cx.listener(|this, _, w, cx| this.pause(w, cx)))
+                .into_any_element(),
+        );
         buttons.insert(
             if verdict == Verdict::Submitted {
                 0
@@ -1223,6 +1248,7 @@ impl Screen for ReviewScreen {
             Hint::new("Space", "Keep/drop"),
             Hint::new("R", "Again"),
             Hint::new("X", "Stop watching"),
+            Hint::new("P", "Pause re-review"),
             Hint::new("O", "GitHub"),
         ]);
         out
@@ -1254,6 +1280,7 @@ impl Render for ReviewScreen {
             .on_action(cx.listener(|this, _: &Edit, w, cx| this.edit(w, cx)))
             .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
+            .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
             .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))

@@ -68,6 +68,8 @@ pub struct Review {
     /// Picked up by the review loop: its drafts post on their own unless
     /// they are raised to you.
     pub auto: bool,
+    /// No re-review is asked on its own; R still asks one.
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
