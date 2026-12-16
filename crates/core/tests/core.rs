@@ -287,3 +287,22 @@ fn control_becomes_a_pinned_unit_on_its_old_conversation() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn a_closed_unit_frees_its_focus_pin() {
+    let root = scratch("week");
+    let ws = Workspace::create(&root).unwrap();
+    let slugs: Vec<String> = (0..uplink_core::workspace::WEEK_MAX)
+        .map(|i| ws.new_unit(&format!("unit {i}")).unwrap().slug)
+        .collect();
+    for slug in &slugs {
+        ws.set_week(slug, true).unwrap();
+    }
+    let extra = ws.new_unit("one more").unwrap().slug;
+    assert!(ws.set_week(&extra, true).is_err());
+
+    ws.close(&slugs[0], "done").unwrap();
+    assert!(!ws.week().contains(&slugs[0]));
+    ws.set_week(&extra, true).unwrap();
+    std::fs::remove_dir_all(&root).ok();
+}
