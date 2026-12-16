@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
-use uplink_api::core::review::{self, Draft, Review};
+use uplink_api::core::review::{self, Draft, Next, Review};
 use uplink_api::core::{Workspace, spawn, time};
 use uplink_api::{Attach, Host, Kind, Lane, Locate, Mark, Plugin, Row, Target};
 
@@ -46,6 +46,8 @@ pub struct ReviewView {
     pub live: bool,
     /// Picked up by the review loop.
     pub auto: bool,
+    /// Re-reviews wait for R.
+    pub paused: bool,
     pub prs: Vec<PrView>,
 }
 
@@ -71,6 +73,10 @@ pub struct PrView {
     pub mine: Option<Mine>,
     /// Why its draft waits for you: see [`review::PrReview::raised`].
     pub raised: Option<String>,
+    /// Where it stands for a re-review.
+    pub next: Next,
+    /// Its review's re-reviews wait for R.
+    pub paused: bool,
 }
 
 impl ReviewView {
@@ -281,11 +287,22 @@ pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Revi
 }
 
 /// Asks for `key`'s review again now: on new commits as a re-review, else
-/// from the start.
-pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
+/// from the start. Unless `force`, refuses when the draft read the head
+/// GitHub has now.
+pub fn again(host: &Host, ws: &str, key: &str, force: bool) -> Result<()> {
+    if !force {
+        host.core(ws)?.refresh_prs(true)?;
+    }
     let p = pr(host, ws, key)?;
+    if let Some(d) = p.draft.as_ref().filter(|d| !force && d.head == p.head) {
+        anyhow::bail!(
+            "{} has no new commits since the review of {}. Force it to review again.",
+            short(key),
+            &d.head[..d.head.len().min(7)]
+        );
+    }
     let text = match &p.draft {
-        Some(d) if p.stale() => review::again(key, &d.head, &p.head),
+        Some(d) if p.stale() => review::again(key, &d.head, &p.head, p.unresolved),
         _ => format!("Review {key} again from the start, and hand over a new draft."),
     };
     ask(host, ws, &p, &text)
@@ -348,6 +365,15 @@ pub fn attach(host: &Host, ws: &str, id: &str) -> Result<Attach> {
 }
 
 /// Stops watching `key`; a review left with no PR goes, and its session.
+/// Pauses or resumes the re-reviews of the review `key` is in; says which.
+pub fn pause(host: &Host, ws: &str, key: &str) -> Result<String> {
+    let (id, paused) = host.core(ws)?.pause_review(key)?;
+    Ok(match paused {
+        true => format!("Auto re-review paused for {id}"),
+        false => format!("Auto re-review resumed for {id}"),
+    })
+}
+
 pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
     host.core(ws)?.forget_review(key)?;
     Ok(())
@@ -507,11 +533,13 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
     let cache = ws.prs();
     let space = ws.space();
     let max_rounds = ws.max_rounds();
+    let now = time::now_ms();
     ws.reviews()
         .into_iter()
         .map(|r| ReviewView {
             live: review::live(space, &r.id),
             auto: r.auto,
+            paused: r.paused,
             prs: r
                 .prs
                 .into_iter()
@@ -519,6 +547,8 @@ fn views(ws: &Workspace) -> Vec<ReviewView> {
                     let pr = cache.prs.get(&p.key);
                     PrView {
                         raised: p.raised(r.auto, max_rounds).map(str::to_string),
+                        next: pr.map_or(Next::Quiet, |pr| review::next(&p, pr, max_rounds, now)),
+                        paused: r.paused,
                         review: r.id.clone(),
                         title: pr.map_or_else(|| p.key.clone(), |p| p.title.clone()),
                         author: pr.map(|p| p.author.clone()).unwrap_or_default(),

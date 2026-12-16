@@ -26,6 +26,7 @@ actions!(
         Amend,
         Edit,
         Again,
+        ForceAgain,
         Forget,
         OpenOnGitHub,
         NextComment,
@@ -38,6 +39,8 @@ actions!(
         PrevPr,
         Search,
         ClearSearch,
+        Group,
+        Pause,
     ]
 );
 
@@ -240,7 +243,10 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("enter", OpenPr, list),
             KeyBinding::new("o", OpenOnGitHub, list),
             KeyBinding::new("r", Again, list),
+            KeyBinding::new("shift-r", ForceAgain, list),
             KeyBinding::new("x", Forget, list),
+            KeyBinding::new("g", Group, list),
+            KeyBinding::new("p", Pause, list),
             KeyBinding::new("/", Search, list),
             KeyBinding::new("escape", ClearSearch, list),
             KeyBinding::new("s", Submit, pr),
@@ -249,7 +255,9 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("m", Amend, pr),
             KeyBinding::new("e", Edit, pr),
             KeyBinding::new("r", Again, pr),
+            KeyBinding::new("shift-r", ForceAgain, pr),
             KeyBinding::new("x", Forget, pr),
+            KeyBinding::new("p", Pause, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
             KeyBinding::new("space", ToggleComment, pr),
             KeyBinding::new("ctrl-1", ShowSummary, Some("Review")),

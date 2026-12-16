@@ -73,7 +73,7 @@ uplink review show <pr>                  # the draft, comments numbered, dropped
 uplink review submit <pr> [--drop 2,5]   # as S, after dropping comments 2 and 5
 uplink review submit --all <review|pr>   # as ⇧S
 uplink review approve <pr> [--drop 2,5]  # as A
-uplink review again <pr>                 # as R
+uplink review again <pr> [--force]       # as R; --force as ⇧R
 uplink review amend <pr> <how…>          # as M
 ```
 
@@ -81,7 +81,11 @@ uplink review amend <pr> <how…>          # as M
 
 A table, one row per PR, under Needs you, Reviewing and With authors: PR,
 title (and the ask, when raised), author, type, blocking and nit counts,
-round, checks, size and how long it has stood there. The sidebar's Reviews
+round, checks, size and how long it has stood there. Under With authors, the
+title says what the author did since your review and when that earns a
+re-review: `pushed · 2 threads open · re-review in 7h`, `re-review due`,
+`re-review asked`. G groups the rows by review instead, one section per batch
+you handed over. The sidebar's Reviews
 shows a live dot while a session drafts and a badge with the drafts waiting
 on you; the status bar says the same on every screen. `/` searches by
 repo, number, title, author or type; each word fuzzy, whole-word matches
@@ -120,7 +124,9 @@ was asked.
 | ⇧S | submit every PR with a draft you have not submitted, each as S would |
 | A | approve the focused PR, with the kept comments and no body |
 | M | amend: your words, typed into the session |
-| R | review the focused PR again: asks the session for a new draft |
+| R | review the focused PR again: asks the session for a new draft. Checks GitHub first, and refuses when the draft read the PR's head |
+| ⇧R | review it again even then |
+| P | pause or resume the review's auto re-reviews; R still asks one (also on the list) |
 | X | stop watching the focused PR; a review with no PR left goes, and its session |
 | O | the highlighted comment's line, else the focused PR, on GitHub |
 
@@ -137,12 +143,13 @@ else `gh auth token`.
 
 - **Merged or closed:** the PR leaves its review. A review with no PR left
   goes, and its session stops.
-- **`review::needs_round`:** a re-review is asked when you have a review on
-  GitHub that is not an approval, no thread is unresolved, the round is
-  below `[reviews] max_rounds` (default 4: the first review and 3 re-reviews), and since your submit either
-  the head moved past your review and the draft, or more threads were
-  resolved with no push. It is asked once per head and resolved count. The
-  ask is typed into the session, which starts if it is down.
+- **`review::next`:** a re-review is asked when you have a review on GitHub
+  that is not an approval, the round is below `[reviews] max_rounds`
+  (default 4: the first review and 3 re-reviews), the author pushed past your
+  review and the draft or resolved more threads since your submit, and either
+  no thread is open or the push is 12 hours past your review, and the review
+  is not paused (P). It is asked once per head and resolved count. The ask is typed into the session, which
+  starts if it is down.
 
 Nothing is asked while the app is closed.
 

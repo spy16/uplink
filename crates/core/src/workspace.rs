@@ -494,6 +494,7 @@ impl Workspace {
                 })
                 .collect(),
             auto,
+            paused: false,
         };
         review::write(&internal, &review)?;
         let _ = self.refresh_prs(true);
@@ -608,6 +609,17 @@ impl Workspace {
         self.keep_review(&r)
     }
 
+    /// Pauses or resumes the re-reviews of the review `key` is in; returns
+    /// its id and whether it is now paused.
+    pub fn pause_review(&self, key: &str) -> Result<(String, bool)> {
+        let mut r = self
+            .review_of(key)
+            .ok_or_else(|| Error::NoSuchReview(key.to_string()))?;
+        r.paused = !r.paused;
+        self.keep_review(&r)?;
+        Ok((r.id, r.paused))
+    }
+
     /// Takes the draft of `pr` that review `id`'s agent hands over; returns
     /// the PR's key.
     pub fn draft_review(&self, id: &str, pr: &str, text: &str) -> Result<github::Key> {
@@ -685,6 +697,7 @@ impl Workspace {
     /// re-reviews that are due. Returns whether anything changed.
     pub fn review_rounds(&self) -> bool {
         let cache = self.prs();
+        let now = time::now_ms();
         let mut changed = false;
         for mut r in self.reviews() {
             let before = r.prs.len();
@@ -699,9 +712,11 @@ impl Workspace {
                 let Some(pr) = cache.prs.get(&p.key) else {
                     continue;
                 };
-                if review::needs_round(p, Some(pr), self.reviews.max_rounds) {
+                if !r.paused
+                    && review::next(p, pr, self.reviews.max_rounds, now) == review::Next::Due
+                {
                     let since = pr.mine.as_ref().map_or("", |m| m.commit.as_str());
-                    asks.push(review::again(&p.key, since, &pr.head));
+                    asks.push(review::again(&p.key, since, &pr.head, pr.unresolved));
                     p.asked = Some(review::state(pr));
                     p.round += 1;
                     if let Some(d) = &mut p.draft {

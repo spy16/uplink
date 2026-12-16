@@ -1,4 +1,5 @@
-//! Every PR under review, one table row each, grouped by whose move it is.
+//! Every PR under review, one table row each, grouped by whose move it is
+//! or by the review it is in.
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, SharedString, Subscription,
@@ -7,12 +8,16 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use uplink_api::core::review::Next;
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection, SelectNext, SelectPrev, ToList};
-use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, widgets};
+use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, toast, widgets};
 
-use super::{Again, ClearSearch, Forget, OpenOnGitHub, OpenPr, Search, review_route};
+use super::{
+    Again, ClearSearch, ForceAgain, Forget, Group, OpenOnGitHub, OpenPr, Pause, Search,
+    review_route,
+};
 use crate::api::{self, PrView, ReviewView, Section};
 
 /// Column widths; the title takes the rest.
@@ -33,6 +38,8 @@ const GAP: f32 = 12.;
 pub struct ReviewsScreen {
     list: Entity<List<Item>>,
     reviews: Vec<ReviewView>,
+    /// Sections are reviews, not turns.
+    by_review: bool,
     search: Entity<InputState>,
     loading: Task<()>,
     _events: Task<()>,
@@ -67,6 +74,7 @@ impl ReviewsScreen {
         let mut screen = Self {
             list,
             reviews: Vec::new(),
+            by_review: false,
             search,
             loading: Task::ready(()),
             _events: events,
@@ -89,31 +97,57 @@ impl ReviewsScreen {
         self.relist(cx);
     }
 
-    /// The PRs the search finds, whole words first, by whose move it is.
+    /// The PRs the search finds, whole words first, by whose move it is or
+    /// by review.
     fn relist(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().to_lowercase();
         let terms: Vec<&str> = query.split_whitespace().collect();
         let lane = &appearance::get(cx).base.lane;
-        let section = |title: &str, color, of: Turn| {
-            let mut rows: Vec<(bool, Item)> = self
-                .prs()
-                .filter(|p| turn(p) == of)
-                .filter_map(|p| found(p, &terms).map(|whole| (!whole, Item(p.clone()))))
+        let rows = |prs: &mut dyn Iterator<Item = &PrView>| {
+            let mut rows: Vec<(bool, Turn, Item)> = prs
+                .filter_map(|p| found(p, &terms).map(|whole| (!whole, turn(p), Item(p.clone()))))
                 .collect();
-            rows.sort_by_key(|(far, _)| *far);
-            ListSection {
+            rows.sort_by_key(|(far, turn, _)| (*far, *turn));
+            rows.into_iter().map(|(_, _, item)| item).collect()
+        };
+        let sections = if self.by_review {
+            self.reviews
+                .iter()
+                .map(|r| ListSection {
+                    title: r
+                        .note
+                        .lines()
+                        .next()
+                        .filter(|n| !n.is_empty())
+                        .map_or_else(|| r.title(), str::to_string)
+                        .into(),
+                    color: None,
+                    aside: Some(
+                        match r.paused {
+                            true => format!("{} PRs · re-review paused", r.prs.len()),
+                            false => format!("{} PRs", r.prs.len()),
+                        }
+                        .into(),
+                    ),
+                    foldable: false,
+                    rows: rows(&mut r.prs.iter()),
+                })
+                .filter(|s| !s.rows.is_empty())
+                .collect()
+        } else {
+            let section = |title: &str, color, of: Turn| ListSection {
                 title: title.to_string().into(),
                 color: Some(color),
                 aside: None,
                 foldable: false,
-                rows: rows.into_iter().map(|(_, item)| item).collect(),
-            }
+                rows: rows(&mut self.prs().filter(|p| turn(p) == of)),
+            };
+            vec![
+                section("Needs you", lane.needs_you.0, Turn::You),
+                section("Reviewing", lane.working.0, Turn::Agent),
+                section("With authors", lane.owed.0, Turn::Author),
+            ]
         };
-        let sections = vec![
-            section("Needs you", lane.needs_you.0, Turn::You),
-            section("Reviewing", lane.working.0, Turn::Agent),
-            section("With authors", lane.owed.0, Turn::Author),
-        ];
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
         cx.notify();
     }
@@ -147,15 +181,27 @@ impl ReviewsScreen {
         }
     }
 
-    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn again(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
             return;
         };
         ctx::act(
             window,
             cx,
-            move |host, ws| api::again(host, ws, &key),
+            move |host, ws| api::again(host, ws, &key, force),
             |_, _, _| {},
+        );
+    }
+
+    fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
+            return;
+        };
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::pause(host, ws, &key),
+            toast,
         );
     }
 
@@ -205,8 +251,18 @@ impl Screen for ReviewsScreen {
             Hint::new("⌘F", "Search"),
             Hint::new("⌘N", "Review PRs"),
             Hint::new("R", "Review again"),
+            Hint::new("⇧R", "Force"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
+            Hint::new("P", "Pause re-review"),
+            Hint::new(
+                "G",
+                if self.by_review {
+                    "Group by turn"
+                } else {
+                    "Group by review"
+                },
+            ),
         ]
     }
 }
@@ -237,8 +293,14 @@ impl Render for ReviewsScreen {
                 this.search.update(cx, |s, cx| s.focus(window, cx))
             }))
             .on_action(cx.listener(|this, _: &ClearSearch, w, cx| this.clear_search(w, cx)))
-            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
+            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(false, w, cx)))
+            .on_action(cx.listener(|this, _: &ForceAgain, w, cx| this.again(true, w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
+            .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
+            .on_action(cx.listener(|this, _: &Group, _, cx| {
+                this.by_review = !this.by_review;
+                this.relist(cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| {
                 if let Some(url) = this.selected(cx).map(|p| p.url.clone()) {
                     cx.open_url(&url);
@@ -373,6 +435,19 @@ impl Row for Item {
                                     .child(why),
                             )
                         },
+                    )
+                    .when_some(
+                        progress(p).filter(|_| turn(p) == Turn::Author),
+                        |el, said| {
+                            el.child(
+                                a.text(div(), &types.meta)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(a.base.lane.owed.0)
+                                    .child(said),
+                            )
+                        },
                     ),
             )
             .child(
@@ -439,8 +514,8 @@ impl Row for Item {
     }
 }
 
-/// Whose move a PR waits on.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Whose move a PR waits on, in the order the list shows them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Turn {
     /// A draft you have not submitted.
     You,
@@ -457,6 +532,25 @@ fn turn(p: &PrView) -> Turn {
         Section::Draft => Turn::You,
         Section::Submitted => Turn::Author,
     }
+}
+
+/// What the author did since your review, and when it earns a re-review.
+fn progress(p: &PrView) -> Option<String> {
+    let open = match p.unresolved {
+        1 => "1 thread open".to_string(),
+        n => format!("{n} threads open"),
+    };
+    Some(match p.next {
+        Next::Quiet => return None,
+        Next::Open { .. } | Next::Due if p.paused => format!("{open} · re-review paused"),
+        Next::Open { due_ms: Some(due) } => {
+            format!("pushed · {open} · re-review {}", fmt::ago(due))
+        }
+        Next::Open { due_ms: None } => format!("{open} · re-review once resolved"),
+        Next::Due => "re-review due".into(),
+        Next::Asked => "re-review asked".into(),
+        Next::Capped => "changed · rounds spent, R to review again".into(),
+    })
 }
 
 /// Whether each term is in one of the PR's fields, its letters in order, and

@@ -46,6 +46,9 @@ const MERGES: &[&str] = &["blind", "skim", "careful"];
 const LAST_ROUND: &str = "the last round: re-reviews stop here";
 /// Why every auto review waits for you while `review.md` names no case to post.
 const NO_RAISE: &str = "review.md has no Raise section, so every draft waits for you";
+/// How long after your review new commits earn a re-review with threads still
+/// open.
+pub const PUSH_WAIT_MS: i64 = 12 * 60 * 60 * 1000;
 
 // ===== public types =====
 
@@ -65,6 +68,8 @@ pub struct Review {
     /// Picked up by the review loop: its drafts post on their own unless
     /// they are raised to you.
     pub auto: bool,
+    /// No re-review is asked on its own; R still asks one.
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -79,6 +84,22 @@ pub struct PrReview {
     pub asked: Option<String>,
     /// Threads resolved when you last submitted.
     pub resolved: Option<u32>,
+}
+
+/// Where a PR you reviewed stands for its next round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Not submitted, approved, or nothing new since your review.
+    Quiet,
+    /// The author moved but threads are open; with a push, the re-review is
+    /// due at this time anyway, in ms.
+    Open { due_ms: Option<i64> },
+    /// A re-review is due.
+    Due,
+    /// A re-review was asked in this state.
+    Asked,
+    /// The author moved, but the rounds are spent.
+    Capped,
 }
 
 /// The agent's draft, pinned to the head it read.
@@ -203,23 +224,35 @@ pub fn live(space: &Space, id: &str) -> bool {
     session::alive_at(&session(space, id))
 }
 
-/// Whether a re-review is due: once no thread is open and, since your last
-/// review, the author pushed or resolved more threads. Never after you
+/// Where `pr` stands for a re-review. One is due once, since your last
+/// review, the author pushed or resolved more threads, and either no thread
+/// is open or a push is [`PUSH_WAIT_MS`] past your review. Never after you
 /// approved, never past `max_rounds`, never twice in one state.
-pub fn needs_round(pr_review: &PrReview, pr: Option<&Pr>, max_rounds: u32) -> bool {
-    let Some(draft) = &pr_review.draft else {
-        return false;
+pub fn next(pr_review: &PrReview, pr: &Pr, max_rounds: u32, now_ms: i64) -> Next {
+    let (Some(draft), Some(mine)) = (&pr_review.draft, &pr.mine) else {
+        return Next::Quiet;
     };
-    let Some(pr) = pr else { return false };
-    let Some(mine) = &pr.mine else { return false };
     let pushed = mine.commit != pr.head && draft.head != pr.head;
     let resolved = pr_review.resolved.is_some_and(|n| pr.resolved > n);
-    mine.state != "APPROVED"
-        && !pr.head.is_empty()
-        && (pushed || resolved)
-        && pr_review.asked.as_deref() != Some(state(pr).as_str())
-        && pr.unresolved == 0
-        && pr_review.round < max_rounds
+    if mine.state == "APPROVED" || pr.head.is_empty() || !(pushed || resolved) {
+        return Next::Quiet;
+    }
+    if pr_review.asked.as_deref() == Some(state(pr).as_str()) {
+        return Next::Asked;
+    }
+    if pr_review.round >= max_rounds {
+        return Next::Capped;
+    }
+    let reviewed = Some(mine.at.as_str())
+        .filter(|at| !at.is_empty())
+        .or(draft.submitted.as_deref())
+        .and_then(time::from_rfc3339);
+    let due_ms = reviewed.filter(|_| pushed).map(|at| at + PUSH_WAIT_MS);
+    match due_ms {
+        _ if pr.unresolved == 0 => Next::Due,
+        Some(due) if now_ms >= due => Next::Due,
+        _ => Next::Open { due_ms },
+    }
 }
 
 /// An auto review's draft is raised unless `rules` (`review.md`) has a
@@ -237,14 +270,16 @@ pub fn state(pr: &Pr) -> String {
 }
 
 /// What a re-review of `key` is asked with: the author pushed past `since`
-/// to `head`, or resolved threads at it.
-pub fn again(key: &str, since: &str, head: &str) -> String {
-    if since == head {
-        format!(
+/// to `head`, or resolved threads at it; `open` threads are still open.
+pub fn again(key: &str, since: &str, head: &str, open: u32) -> String {
+    match (since == head, open) {
+        (true, _) => format!(
             "Re-review {key}: no new commits since {since}, but the author resolved threads, and none is open."
-        )
-    } else {
-        format!("Re-review {key}: new commits since {since}, and no thread is open.")
+        ),
+        (false, 0) => format!("Re-review {key}: new commits since {since}, and no thread is open."),
+        (false, n) => {
+            format!("Re-review {key}: new commits since {since}; {n} threads are still open.")
+        }
     }
 }
 
@@ -441,8 +476,15 @@ fn opening(review: &Review) -> String {
 mod tests {
     use super::*;
 
-    const MAX_ROUNDS: u32 = 4;
     use crate::github::Mine;
+
+    const MAX_ROUNDS: u32 = 4;
+    const REVIEWED: i64 = 1_800_000_000_000;
+    const SOON: i64 = REVIEWED + 60_000;
+
+    fn due(r: &PrReview, pr: &Pr) -> bool {
+        next(r, pr, MAX_ROUNDS, SOON) == Next::Due
+    }
 
     fn pr(head: &str, mine: Option<(&str, &str)>, unresolved: u32) -> Pr {
         Pr {
@@ -462,6 +504,7 @@ mod tests {
             mine: mine.map(|(state, commit)| Mine {
                 state: state.into(),
                 commit: commit.into(),
+                at: time::to_rfc3339(REVIEWED),
             }),
         }
     }
@@ -482,30 +525,17 @@ mod tests {
     #[test]
     fn a_re_review_waits_for_a_draft_your_review_a_push_and_resolved_threads() {
         let pushed = pr("b", Some(("COMMENTED", "a")), 0);
-        assert!(
-            !needs_round(&drafted(1, None), Some(&pushed), MAX_ROUNDS),
-            "no draft"
-        );
+        assert!(!due(&drafted(1, None), &pushed), "no draft");
         let r = drafted(1, Some("a"));
+        assert!(!due(&r, &pr("a", None, 0)), "not submitted");
+        assert!(!due(&r, &pr("a", Some(("COMMENTED", "a")), 0)), "no push");
         assert!(
-            !needs_round(&r, Some(&pr("a", None, 0)), MAX_ROUNDS),
-            "not submitted"
-        );
-        assert!(
-            !needs_round(&r, Some(&pr("a", Some(("COMMENTED", "a")), 0)), MAX_ROUNDS),
-            "no push"
-        );
-        assert!(
-            !needs_round(&r, Some(&pr("b", Some(("COMMENTED", "a")), 1)), MAX_ROUNDS),
+            !due(&r, &pr("b", Some(("COMMENTED", "a")), 1)),
             "a thread is open"
         );
-        assert!(needs_round(
-            &r,
-            Some(&pr("b", Some(("CHANGES_REQUESTED", "a")), 0)),
-            MAX_ROUNDS
-        ));
+        assert!(due(&r, &pr("b", Some(("CHANGES_REQUESTED", "a")), 0)));
         assert!(
-            !needs_round(&r, Some(&pr("b", Some(("APPROVED", "a")), 0)), MAX_ROUNDS),
+            !due(&r, &pr("b", Some(("APPROVED", "a")), 0)),
             "you approved"
         );
     }
@@ -532,53 +562,62 @@ mod tests {
         let mut resolved = pr("a", Some(("CHANGES_REQUESTED", "a")), 0);
         resolved.resolved = 2;
         let r = drafted(1, Some("a"));
-        assert!(needs_round(&r, Some(&resolved), MAX_ROUNDS));
+        assert!(due(&r, &resolved));
         let mut one_open = resolved.clone();
         one_open.unresolved = 1;
-        assert!(
-            !needs_round(&r, Some(&one_open), MAX_ROUNDS),
-            "a thread is still open"
-        );
+        assert!(!due(&r, &one_open), "a thread is still open");
         let mut same = drafted(1, Some("a"));
         same.resolved = Some(2);
-        assert!(
-            !needs_round(&same, Some(&resolved), MAX_ROUNDS),
-            "none resolved since"
-        );
+        assert!(!due(&same, &resolved), "none resolved since");
         let mut before = drafted(1, Some("a"));
         before.resolved = None;
-        assert!(
-            !needs_round(&before, Some(&resolved), MAX_ROUNDS),
-            "a submit that kept no count"
-        );
+        assert!(!due(&before, &resolved), "a submit that kept no count");
         let mut asked = drafted(1, Some("a"));
         asked.asked = Some(state(&resolved));
-        assert!(
-            !needs_round(&asked, Some(&resolved), MAX_ROUNDS),
-            "asked in this state"
-        );
+        assert!(!due(&asked, &resolved), "asked in this state");
         resolved.resolved = 3;
-        assert!(
-            needs_round(&asked, Some(&resolved), MAX_ROUNDS),
-            "a new state"
-        );
+        assert!(due(&asked, &resolved), "a new state");
     }
 
     #[test]
     fn a_re_review_stops_at_the_cap_at_a_drafted_head_and_once_asked() {
         let pushed = pr("b", Some(("COMMENTED", "a")), 0);
-        assert!(!needs_round(
-            &drafted(MAX_ROUNDS, Some("a")),
-            Some(&pushed),
-            MAX_ROUNDS
-        ));
+        assert!(!due(&drafted(MAX_ROUNDS, Some("a")), &pushed));
         assert!(
-            !needs_round(&drafted(2, Some("b")), Some(&pushed), MAX_ROUNDS),
+            !due(&drafted(2, Some("b")), &pushed),
             "already drafted at this head"
         );
         let mut asked = drafted(1, Some("a"));
         asked.asked = Some(state(&pushed));
-        assert!(!needs_round(&asked, Some(&pushed), MAX_ROUNDS));
+        assert!(!due(&asked, &pushed));
+    }
+
+    #[test]
+    fn a_push_earns_a_re_review_with_threads_open_12_hours_after_your_review() {
+        let open = pr("b", Some(("CHANGES_REQUESTED", "a")), 2);
+        let r = drafted(1, Some("a"));
+        let due_ms = REVIEWED + PUSH_WAIT_MS;
+        assert_eq!(
+            next(&r, &open, MAX_ROUNDS, SOON),
+            Next::Open {
+                due_ms: Some(due_ms)
+            }
+        );
+        assert_eq!(next(&r, &open, MAX_ROUNDS, due_ms), Next::Due);
+        let mut resolved = pr("a", Some(("CHANGES_REQUESTED", "a")), 1);
+        resolved.resolved = 1;
+        assert_eq!(
+            next(&r, &resolved, MAX_ROUNDS, due_ms),
+            Next::Open { due_ms: None },
+            "no push: only resolving every thread earns one"
+        );
+        let mut asked = drafted(1, Some("a"));
+        asked.asked = Some(state(&open));
+        assert_eq!(next(&asked, &open, MAX_ROUNDS, due_ms), Next::Asked);
+        assert_eq!(
+            next(&drafted(MAX_ROUNDS, Some("a")), &open, MAX_ROUNDS, due_ms),
+            Next::Capped
+        );
     }
 
     #[test]
