@@ -136,7 +136,7 @@ fn prose(line: &str, org: Option<&str>, out: &mut String) {
                 }
                 _ => 1,
             },
-            _ => 1,
+            _ => rest.chars().next().map_or(1, char::len_utf8),
         };
         i += next;
     }
@@ -232,6 +232,14 @@ mod tests {
             assert_eq!(linked(text), text, "{text}");
         }
         assert_eq!(linked("```\nweb#12\n```\n"), "```\nweb#12\n```\n");
+    }
+
+    #[test]
+    fn wide_characters_pass() {
+        assert_eq!(
+            linked("café → web#1 — ok"),
+            "café → [web#1](https://github.com/acme/web/pull/1) — ok"
+        );
     }
 
     #[test]
