@@ -670,7 +670,8 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             if let api::Taken::Posted(event) = taken {
                 println!("{}: posted, {}", api::short(&key), said(event));
             }
-            if host.config().plugins.get(uplink_slack::ID) == Some(&true) {
+            let config = host.config();
+            if config.plugins.get(uplink_slack::ID) == Some(&true) && config.reviews.slack {
                 let sent = api::find(host, ws, &key).and_then(|p| match p.raised {
                     Some(_) => notify_pr(host, &p),
                     None => Ok(()),
