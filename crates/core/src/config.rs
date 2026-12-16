@@ -123,6 +123,8 @@ pub struct Reviews {
     /// Hand review comments, failing checks and merges on a unit's PRs to its
     /// agent. A comment is untrusted text the agent then reads.
     pub feedback: bool,
+    /// DM a card for each draft raised to you, with `[plugins] slack`.
+    pub slack: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -173,6 +175,7 @@ impl Default for Reviews {
             max_rounds: 4,
             auto: None,
             feedback: false,
+            slack: true,
         }
     }
 }

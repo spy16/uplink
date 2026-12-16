@@ -135,6 +135,7 @@ org = "acme"                           # bare `api#12` refs are acme/api#12
 
 [reviews]
 feedback = false
+slack = true                           # DM a card for each draft raised to you
 
 [plugins]                              # each on by default unless noted
 control = true

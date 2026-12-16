@@ -57,7 +57,8 @@ draft is never posted on its own. It is a row of its own in On deck, in
 Now, reading `needs you: <ask>`, and the review page says the same over the
 buttons.
 
-With `[plugins] slack = true`, a raised draft also DMs you a card: a header
+With `[plugins] slack = true`, a raised draft also DMs you a card (off
+with `[reviews] slack = false`): a header
 naming the PR, the ask, then repo, author, kinds and the blocking and nit
 counts, with a red side bar when something blocks, else amber.
 `uplink slack pr <pr>` sends the same card for any PR under review.
