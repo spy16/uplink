@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use uplink_api::core::{agent, config, session};
-use uplink_api::{Attach, Host, Lane, Mark, Turn, units::Units};
+use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
 
 /// The side bar of a PR card in Slack: something blocks, or only a decision.
 const RED: &str = "#E01E5A";
@@ -442,6 +442,14 @@ fn hook_session() -> Option<String> {
 
 fn ls(units: &Units) {
     let board = units.board();
+    let slug = |r: &Row| r.id.strip_prefix("unit:").unwrap_or(&r.id).to_string();
+    let width = board
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .map(|r| slug(r).len())
+        .max()
+        .unwrap_or(0);
     for section in board.sections.iter().filter(|s| !s.rows.is_empty()) {
         if section.lane == Lane::Pinned {
             continue;
@@ -458,9 +466,9 @@ fn ls(units: &Units) {
                 .map(|m| format!("!{} ", m.name()))
                 .unwrap_or_default();
             println!(
-                "{} {:<34} {:>5}  {:<10} {}  {mark}{}",
+                "{} {:<width$} {:>5}  {:<10} {}  {mark}{}",
                 if row.fresh { "*" } else { " " },
-                cut(&row.title, 34),
+                slug(row),
                 progress,
                 cut(&row.who, 10),
                 since,
