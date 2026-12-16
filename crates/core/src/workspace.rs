@@ -1091,14 +1091,10 @@ impl Workspace {
         store::read_map(&self.internal(SEEN))
     }
 
-    /// The units pinned this week, in the order they were pinned. Pins from
-    /// before this Monday are over.
+    /// The open units pinned this week, in the order they were pinned. Pins
+    /// from before this Monday are over.
     pub fn week(&self) -> Vec<String> {
-        let start = time::week_start_local(time::now_ms());
-        let mut pins: Vec<(String, i64)> = store::read_map(&self.internal(WEEK))
-            .into_iter()
-            .filter(|(_, at)| *at >= start)
-            .collect();
+        let mut pins: Vec<(String, i64)> = self.pins().into_iter().collect();
         pins.sort_by_key(|(_, at)| *at);
         pins.into_iter().map(|(slug, _)| slug).collect()
     }
@@ -1106,10 +1102,7 @@ impl Workspace {
     /// Pins a unit for this week, at most [`WEEK_MAX`], or unpins it.
     pub fn set_week(&self, slug: &str, on: bool) -> Result<()> {
         self.unit(slug)?;
-        let path = self.internal(WEEK);
-        let start = time::week_start_local(time::now_ms());
-        let mut map = store::read_map(&path);
-        map.retain(|_, at| *at >= start);
+        let mut map = self.pins();
         match on {
             true if map.contains_key(slug) => return Ok(()),
             true if map.len() >= WEEK_MAX => {
@@ -1122,7 +1115,7 @@ impl Workspace {
                 map.remove(slug);
             }
         }
-        store::write_map(&path, &map)
+        store::write_map(&self.internal(WEEK), &map)
     }
 
     /// Every open unit in its lane. `live` answers whether a unit's session is
@@ -1662,6 +1655,14 @@ impl Workspace {
             return Ok(());
         }
         review::write(&internal, r)
+    }
+
+    /// This week's pins of open units, by when they were pinned.
+    fn pins(&self) -> BTreeMap<String, i64> {
+        let start = time::week_start_local(time::now_ms());
+        let mut map = store::read_map(&self.internal(WEEK));
+        map.retain(|slug, at| *at >= start && self.unit(slug).is_ok());
+        map
     }
 
     fn internal(&self, name: &str) -> PathBuf {
