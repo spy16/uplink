@@ -11,7 +11,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
 use uplink_api::core::{agent, config, session};
-use uplink_api::{Attach, Host, Lane, Mark, Turn, units::Units};
+use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
 
 /// The side bar of a PR card in Slack: something blocks, or only a decision.
 const RED: &str = "#E01E5A";
@@ -34,8 +34,12 @@ struct Cli {
 enum Cmd {
     /// Make a folder a workspace.
     Init { path: Option<PathBuf> },
-    /// What needs you, lane by lane.
-    Ls,
+    /// The slugs of open units, in board order.
+    Ls {
+        /// Lane by lane, with progress, whose turn and what it waits on.
+        #[arg(short, long)]
+        long: bool,
+    },
     /// A unit: its turn, tasks, PRs and checkouts.
     Show { slug: String },
     /// Open a unit; prints the slug it picked.
@@ -316,7 +320,7 @@ fn main() {
 }
 
 fn exec(cli: Cli) -> Result<()> {
-    let cmd = cli.cmd.unwrap_or(Cmd::Ls);
+    let cmd = cli.cmd.unwrap_or(Cmd::Ls { long: false });
     if let Cmd::Init { path } = &cmd {
         let root = std::path::absolute(path.clone().unwrap_or(std::env::current_dir()?))?;
         Host::init(&root)?;
@@ -348,7 +352,7 @@ fn exec(cli: Cli) -> Result<()> {
     let units = host.units(&name)?;
     match cmd {
         Cmd::Init { .. } => unreachable!(),
-        Cmd::Ls => ls(&units),
+        Cmd::Ls { long } => ls(&units, long),
         Cmd::Show { slug } => show(&units, &slug)?,
         Cmd::New { title, message } => {
             println!("{}", units.create(&title.join(" "), &message)?)
@@ -440,12 +444,24 @@ fn hook_session() -> Option<String> {
     session::started(&input)
 }
 
-fn ls(units: &Units) {
+fn ls(units: &Units, long: bool) {
     let board = units.board();
-    for section in board.sections.iter().filter(|s| !s.rows.is_empty()) {
-        if section.lane == Lane::Pinned {
-            continue;
-        }
+    let slug = |r: &Row| r.id.strip_prefix("unit:").unwrap_or(&r.id).to_string();
+    let sections = board.sections.iter().filter(|s| s.lane != Lane::Pinned);
+    if !long {
+        sections
+            .flat_map(|s| &s.rows)
+            .for_each(|r| println!("{}", slug(r)));
+        return;
+    }
+    let width = board
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .map(|r| slug(r).len())
+        .max()
+        .unwrap_or(0);
+    for section in sections.filter(|s| !s.rows.is_empty()) {
         println!("{} · {}", section.lane.title(), section.rows.len());
         for row in &section.rows {
             let progress = row
@@ -458,9 +474,9 @@ fn ls(units: &Units) {
                 .map(|m| format!("!{} ", m.name()))
                 .unwrap_or_default();
             println!(
-                "{} {:<34} {:>5}  {:<10} {}  {mark}{}",
+                "{} {:<width$} {:>5}  {:<10} {}  {mark}{}",
                 if row.fresh { "*" } else { " " },
-                cut(&row.title, 34),
+                slug(row),
                 progress,
                 cut(&row.who, 10),
                 since,
