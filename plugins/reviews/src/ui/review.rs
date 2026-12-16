@@ -1027,6 +1027,7 @@ impl ReviewScreen {
             ("Round", format!("{} of {}", pr.round, pr.max_rounds)),
             ("Open threads", pr.unresolved.to_string()),
             ("Drafted", drafted.unwrap_or("not yet".into())),
+            ("Submitted", submitted(pr).unwrap_or("not yet".into())),
         ];
         let sends = if draft.is_some_and(|d| d.blocking()) {
             "Request changes"
@@ -1453,6 +1454,19 @@ fn said(blocking: bool) -> &'static str {
     } else {
         "Review submitted on"
     }
+}
+
+/// `2h · changes requested`, once GitHub has the draft.
+fn submitted(p: &PrView) -> Option<String> {
+    let d = p.draft.as_ref()?;
+    let mine = p.mine.as_ref().filter(|m| m.commit == d.head);
+    let at = d.submitted.as_deref().or(mine.map(|m| m.at.as_str()))?;
+    let state = mine.map(|m| m.state.to_lowercase().replace('_', " "));
+    let parts: Vec<String> = [time::from_rfc3339(at).map(fmt::ago), state]
+        .into_iter()
+        .flatten()
+        .collect();
+    Some(parts.join(" · "))
 }
 
 fn comments(p: &PrView) -> &[Comment] {
