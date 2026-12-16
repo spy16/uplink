@@ -8,25 +8,25 @@ label = "Rail"
 description = "Icon rail and flat bars around one card."
 
 [layout]
-window_inset = 8
-panel_gap = 14
+window_inset = 6
+panel_gap = 8
 sidebar_width = 232
 sidebar_padding = [10, 8, 10, 8]
 panel_padding_x = 16
 separator = "gap"
 nav_active = "fill"
 toolbar_mode = "floating"
-toolbar_height = 40
+toolbar_height = 32
 toolbar_title_layout = "inline"
 toolbar_title_size = 16
 search_width = 280
-search_height = 34
+search_height = 28
 status_strip_height = 44
 tab_bar_height = 42
 tab_style = "pill"
-hint_bar_height = 30
+hint_bar_height = 26
 sidebar = "rail"
-rail_width = 40
+rail_width = 36
 sidebar_panel = false
 status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "palette"] }
 
