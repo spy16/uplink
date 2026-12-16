@@ -73,7 +73,7 @@ uplink review show <pr>                  # the draft, comments numbered, dropped
 uplink review submit <pr> [--drop 2,5]   # as S, after dropping comments 2 and 5
 uplink review submit --all <review|pr>   # as ⇧S
 uplink review approve <pr> [--drop 2,5]  # as A
-uplink review again <pr>                 # as R
+uplink review again <pr> [--force]       # as R; --force as ⇧R
 uplink review amend <pr> <how…>          # as M
 ```
 
@@ -124,7 +124,8 @@ was asked.
 | ⇧S | submit every PR with a draft you have not submitted, each as S would |
 | A | approve the focused PR, with the kept comments and no body |
 | M | amend: your words, typed into the session |
-| R | review the focused PR again: asks the session for a new draft |
+| R | review the focused PR again: asks the session for a new draft. Checks GitHub first, and refuses when the draft read the PR's head |
+| ⇧R | review it again even then |
 | P | pause or resume the review's auto re-reviews; R still asks one (also on the list) |
 | X | stop watching the focused PR; a review with no PR left goes, and its session |
 | O | the highlighted comment's line, else the focused PR, on GitHub |

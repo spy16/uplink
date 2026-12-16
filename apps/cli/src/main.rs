@@ -211,6 +211,9 @@ enum ReviewCmd {
     /// from the start.
     Again {
         pr: String,
+        /// Even when the draft read the PR's head.
+        #[arg(long)]
+        force: bool,
     },
     /// Ask the reviewer to change the draft.
     Amend {
@@ -698,7 +701,9 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             api::approve(host, ws, &key)?;
             println!("{}: approved", api::short(&key));
         }
-        Some(ReviewCmd::Again { pr }) => api::again(host, ws, &api::find(host, ws, &pr)?.key)?,
+        Some(ReviewCmd::Again { pr, force }) => {
+            api::again(host, ws, &api::find(host, ws, &pr)?.key, force)?
+        }
         Some(ReviewCmd::Amend { pr, how }) => {
             let key = api::find(host, ws, &pr)?.key;
             api::amend(host, ws, &key, &message(how)?)?;

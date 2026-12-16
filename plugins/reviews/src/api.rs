@@ -287,9 +287,20 @@ pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Revi
 }
 
 /// Asks for `key`'s review again now: on new commits as a re-review, else
-/// from the start.
-pub fn again(host: &Host, ws: &str, key: &str) -> Result<()> {
+/// from the start. Unless `force`, refuses when the draft read the head
+/// GitHub has now.
+pub fn again(host: &Host, ws: &str, key: &str, force: bool) -> Result<()> {
+    if !force {
+        host.core(ws)?.refresh_prs(true)?;
+    }
     let p = pr(host, ws, key)?;
+    if let Some(d) = p.draft.as_ref().filter(|d| !force && d.head == p.head) {
+        anyhow::bail!(
+            "{} has no new commits since the review of {}. Force it to review again.",
+            short(key),
+            &d.head[..d.head.len().min(7)]
+        );
+    }
     let text = match &p.draft {
         Some(d) if p.stale() => review::again(key, &d.head, &p.head, p.unresolved),
         _ => format!("Review {key} again from the start, and hand over a new draft."),

@@ -14,7 +14,10 @@ use uplink_ui::appearance::{self, Appearance, Surface};
 use uplink_ui::list::{List, Row, Section as ListSection, SelectNext, SelectPrev, ToList};
 use uplink_ui::{Hint, Screen, Span, ctx, fmt, navigate, toast, widgets};
 
-use super::{Again, ClearSearch, Forget, Group, OpenOnGitHub, OpenPr, Pause, Search, review_route};
+use super::{
+    Again, ClearSearch, ForceAgain, Forget, Group, OpenOnGitHub, OpenPr, Pause, Search,
+    review_route,
+};
 use crate::api::{self, PrView, ReviewView, Section};
 
 /// Column widths; the title takes the rest.
@@ -178,14 +181,14 @@ impl ReviewsScreen {
         }
     }
 
-    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn again(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.selected(cx).map(|p| p.key.clone()) else {
             return;
         };
         ctx::act(
             window,
             cx,
-            move |host, ws| api::again(host, ws, &key),
+            move |host, ws| api::again(host, ws, &key, force),
             |_, _, _| {},
         );
     }
@@ -248,6 +251,7 @@ impl Screen for ReviewsScreen {
             Hint::new("⌘F", "Search"),
             Hint::new("⌘N", "Review PRs"),
             Hint::new("R", "Review again"),
+            Hint::new("⇧R", "Force"),
             Hint::new("X", "Stop watching"),
             Hint::new("O", "Open on GitHub"),
             Hint::new("P", "Pause re-review"),
@@ -289,7 +293,8 @@ impl Render for ReviewsScreen {
                 this.search.update(cx, |s, cx| s.focus(window, cx))
             }))
             .on_action(cx.listener(|this, _: &ClearSearch, w, cx| this.clear_search(w, cx)))
-            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
+            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(false, w, cx)))
+            .on_action(cx.listener(|this, _: &ForceAgain, w, cx| this.again(true, w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
             .on_action(cx.listener(|this, _: &Group, _, cx| {

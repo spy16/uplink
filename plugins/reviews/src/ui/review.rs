@@ -19,8 +19,9 @@ use uplink_ui::stream::AgentPane;
 use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Edit, Forget, NextComment, NextPr, OpenOnGitHub, Pause, PrevComment,
-    PrevPr, ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment, list_route,
+    Again, Amend, Approve, Edit, ForceAgain, Forget, NextComment, NextPr, OpenOnGitHub, Pause,
+    PrevComment, PrevPr, ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment,
+    list_route,
 };
 use crate::api::{self, PrView, ReviewView, Section};
 
@@ -366,13 +367,14 @@ impl ReviewScreen {
         );
     }
 
-    fn again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn again(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
+        let act = if force { Act::Force } else { Act::Again };
         self.run(
-            Act::Again,
+            act,
             vec![key.clone()],
             move |host, ws| {
-                api::again(host, ws, &key)?;
+                api::again(host, ws, &key, force)?;
                 Ok(format!("Asked for a new draft of {}", api::short(&key)))
             },
             window,
@@ -397,7 +399,8 @@ impl ReviewScreen {
             Act::SubmitAll => self.submit_all(window, cx),
             Act::Approve => self.approve(window, cx),
             Act::Amend => self.amend(window, cx),
-            Act::Again => self.again(window, cx),
+            Act::Again => self.again(false, window, cx),
+            Act::Force => self.again(true, window, cx),
         }
     }
 
@@ -986,7 +989,7 @@ impl ReviewScreen {
             _ => title.to_string(),
         };
         let reason = match (doing, verdict) {
-            (Some(Act::Amend | Act::Again), _) => "On its way to the session.".into(),
+            (Some(Act::Amend | Act::Again | Act::Force), _) => "On its way to the session.".into(),
             (Some(_), _) => "On its way to GitHub.".into(),
             (None, Verdict::Reviewing) => {
                 "The session is reading the PRs. It is on the Session tab.".into()
@@ -1027,6 +1030,7 @@ impl ReviewScreen {
             ("Round", format!("{} of {}", pr.round, pr.max_rounds)),
             ("Open threads", pr.unresolved.to_string()),
             ("Drafted", drafted.unwrap_or("not yet".into())),
+            ("Head", head(pr)),
             ("Submitted", submitted(pr).unwrap_or("not yet".into())),
         ];
         let sends = if draft.is_some_and(|d| d.blocking()) {
@@ -1038,11 +1042,13 @@ impl ReviewScreen {
         let approve = (Act::Approve, format!("Approve {name}"), "A");
         let amend = (Act::Amend, format!("Amend {name}"), "M");
         let again = (Act::Again, format!("Review {name} again"), "R");
+        let force = (Act::Force, format!("Force re-review {name}"), "⇧R");
         let acts = match verdict {
             Verdict::Reviewing => vec![],
             Verdict::Clean => vec![approve, submit, amend, again],
             Verdict::Blocking | Verdict::Redrafting => vec![submit, approve, amend, again],
-            Verdict::Submitted => vec![again, approve],
+            Verdict::Submitted if pr.stale() => vec![again, approve],
+            Verdict::Submitted => vec![again, force, approve],
         };
         let primary = matches!(verdict, Verdict::Clean | Verdict::Blocking);
         let mut buttons: Vec<AnyElement> = acts
@@ -1248,6 +1254,7 @@ impl Screen for ReviewScreen {
             Hint::new("J K", "Comments"),
             Hint::new("Space", "Keep/drop"),
             Hint::new("R", "Again"),
+            Hint::new("⇧R", "Force"),
             Hint::new("X", "Stop watching"),
             Hint::new("P", "Pause re-review"),
             Hint::new("O", "GitHub"),
@@ -1279,7 +1286,8 @@ impl Render for ReviewScreen {
             .on_action(cx.listener(|this, _: &Approve, w, cx| this.approve(w, cx)))
             .on_action(cx.listener(|this, _: &Amend, w, cx| this.amend(w, cx)))
             .on_action(cx.listener(|this, _: &Edit, w, cx| this.edit(w, cx)))
-            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(w, cx)))
+            .on_action(cx.listener(|this, _: &Again, w, cx| this.again(false, w, cx)))
+            .on_action(cx.listener(|this, _: &ForceAgain, w, cx| this.again(true, w, cx)))
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
@@ -1373,6 +1381,7 @@ enum Act {
     Approve,
     Amend,
     Again,
+    Force,
 }
 
 impl Act {
@@ -1383,6 +1392,7 @@ impl Act {
             Self::Approve => "Approve",
             Self::Amend => "Amend",
             Self::Again => "Review again",
+            Self::Force => "Force re-review",
         }
     }
 
@@ -1392,7 +1402,7 @@ impl Act {
             Self::Submit | Self::SubmitAll => "Submitting",
             Self::Approve => "Approving",
             Self::Amend => "Amending",
-            Self::Again => "Asking to review",
+            Self::Again | Self::Force => "Asking to review",
         }
     }
 }
@@ -1467,6 +1477,16 @@ fn submitted(p: &PrView) -> Option<String> {
         .flatten()
         .collect();
     Some(parts.join(" · "))
+}
+
+/// The PR's head as last fetched, and whether the draft read it.
+fn head(p: &PrView) -> String {
+    let short = &p.head[..p.head.len().min(7)];
+    match (&p.draft, p.stale()) {
+        _ if p.head.is_empty() => "unknown".into(),
+        (Some(_), false) => format!("{short} · reviewed"),
+        _ => format!("{short} · not reviewed"),
+    }
 }
 
 fn comments(p: &PrView) -> &[Comment] {
