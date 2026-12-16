@@ -4,6 +4,7 @@
 
 mod fences;
 mod pane;
+mod refs;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -328,7 +329,11 @@ impl Stream {
                 .text(div(), &a.base.text_style.stream)
                 .child(fences::markdown(
                     SharedString::from(format!("says-{ix}")),
-                    text,
+                    &text,
+                    ctx::host(cx)
+                        .core(&ctx::workspace(cx))
+                        .ok()
+                        .and_then(|w| w.org()),
                 ))
                 .into_any_element(),
             Some(Entry::Thinking(text)) => self.thinking(ix, text, &a, cx),
@@ -1372,7 +1377,8 @@ fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement
         "Agent" | "Task" => out.push(
             fences::markdown(
                 SharedString::from(format!("prompt-{ix}")),
-                text("prompt").to_string(),
+                text("prompt"),
+                None,
             )
             .into_any_element(),
         ),
