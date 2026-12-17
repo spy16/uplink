@@ -23,7 +23,7 @@ actions!(
     units,
     [
         Open, NewUnit, NextOnYou, Defer, AddTask, Start, Close, Surface, ToggleWeek, NextFilter,
-        OpenPr1, OpenPr2, OpenPr3, OpenPr4
+        FocusOnly, OpenPr1, OpenPr2, OpenPr3, OpenPr4
     ]
 );
 
@@ -109,6 +109,7 @@ impl UiPlugin for Core {
             KeyBinding::new("u", Surface, Some("Board && !Input")),
             KeyBinding::new("f", NextFilter, Some("Board && !Input")),
             KeyBinding::new("p", ToggleWeek, Some("Board && !Input")),
+            KeyBinding::new("shift-f", FocusOnly, Some("Board && !Input")),
             KeyBinding::new("1", OpenPr1, Some("Board && !Input")),
             KeyBinding::new("2", OpenPr2, Some("Board && !Input")),
             KeyBinding::new("3", OpenPr3, Some("Board && !Input")),
@@ -153,16 +154,33 @@ fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Comma
 }
 
 /// The first unit on you, opened.
+/// Opens the row on you after the one it last opened, so a row that stays
+/// first does not hold it. In focus mode, only units pinned for the week.
 fn next_on_you(window: &mut Window, cx: &mut App) {
-    let next = boards::get(cx)
+    let board = boards::get(cx);
+    let focus = focus_only(cx);
+    let rows: Vec<&Row> = board
         .sections
         .iter()
-        .find(|s| s.lane == Lane::YourTurn)
-        .and_then(|s| s.rows.iter().find(|r| !r.working))
-        .map(|r| r.target.clone());
-    if let Some(target) = next {
-        open_target(&target, window, cx);
-    }
+        .filter(|s| focus || s.lane == Lane::YourTurn)
+        .flat_map(|s| &s.rows)
+        .filter(|r| !r.working && (!focus || r.week))
+        .collect();
+    let last = cx.try_global::<Jumped>().and_then(|j| j.0.as_deref());
+    let at = last
+        .and_then(|id| rows.iter().position(|r| r.id == id))
+        .map_or(0, |i| (i + 1) % rows.len());
+    let Some(row) = rows.get(at) else {
+        return;
+    };
+    let target = row.target.clone();
+    cx.set_global(Jumped(Some(row.id.clone())));
+    open_target(&target, window, cx);
+}
+
+/// The board shows only the units pinned for the week.
+pub(super) fn focus_only(cx: &App) -> bool {
+    cx.try_global::<Focused>().is_some_and(|f| f.0)
 }
 
 /// Shows a board row's item.
@@ -180,4 +198,18 @@ pub fn board_route() -> Route {
 /// Where a unit's page lives.
 pub fn unit_route(slug: &str) -> Route {
     Route::new(ID, format!("unit/{slug}"))
+}
+
+/// The row [`next_on_you`] last opened.
+struct Jumped(Option<String>);
+
+impl gpui::Global for Jumped {}
+
+struct Focused(bool);
+
+impl gpui::Global for Focused {}
+
+fn toggle_focus_only(cx: &mut App) {
+    let on = !focus_only(cx);
+    cx.set_global(Focused(on));
 }
