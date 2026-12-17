@@ -13,8 +13,8 @@ use uplink_api::core::workspace::WEEK_MAX;
 use uplink_api::{Board, Lane, Row as ApiRow, Target, TaskView, Turn, UnitPr, UnitView};
 
 use super::{
-    AddTask, Close, Defer, NextFilter, Open, OpenPr1, OpenPr2, OpenPr3, OpenPr4, Start, Surface,
-    ToggleWeek, avatar, commands, unit_route,
+    AddTask, Close, Defer, FocusOnly, NextFilter, Open, OpenPr1, OpenPr2, OpenPr3, OpenPr4, Start,
+    Surface, ToggleWeek, avatar, commands, focus_only, toggle_focus_only, unit_route,
 };
 use crate::appearance::{self, Density, Group, Surface as Panel};
 use crate::boards::Boards;
@@ -144,30 +144,34 @@ impl BoardScreen {
             }
         };
         let mut sections = Vec::new();
-        if !week.is_empty() {
+        let focus = focus_only(cx);
+        if focus || !week.is_empty() {
+            let mode = if focus { " · ⇧F shows all" } else { "" };
             sections.push(Section {
                 title: "Focus".into(),
                 color: Some(a.accent.accent),
-                aside: Some(format!("{} of {WEEK_MAX} · until Sunday", week.len()).into()),
+                aside: Some(format!("{} of {WEEK_MAX} · until Sunday{mode}", week.len()).into()),
                 foldable: false,
                 rows: week.into_iter().map(BoardRow).collect(),
             });
         }
-        match self.group {
-            Group::Lane => {
-                sections.push(lane(Lane::YourTurn, Lane::YourTurn.title().into(), yours))
+        if !focus {
+            match self.group {
+                Group::Lane => {
+                    sections.push(lane(Lane::YourTurn, Lane::YourTurn.title().into(), yours))
+                }
+                Group::Age => sections.extend(
+                    by_age(yours)
+                        .into_iter()
+                        .filter(|(_, rows)| !rows.is_empty())
+                        .map(|(title, rows)| lane(Lane::YourTurn, title.into(), rows)),
+                ),
             }
-            Group::Age => sections.extend(
-                by_age(yours)
-                    .into_iter()
-                    .filter(|(_, rows)| !rows.is_empty())
-                    .map(|(title, rows)| lane(Lane::YourTurn, title.into(), rows)),
-            ),
+            sections.extend(
+                rest.into_iter()
+                    .map(|(l, rows)| lane(l, l.title().into(), rows)),
+            );
         }
-        sections.extend(
-            rest.into_iter()
-                .map(|(l, rows)| lane(l, l.title().into(), rows)),
-        );
         self.list
             .update(cx, |list, cx| list.set_sections(sections, cx));
         self.load_preview(cx);
@@ -577,6 +581,7 @@ impl Screen for BoardScreen {
             Hint::new("↵", "Open"),
             Hint::new("J K", "Move"),
             Hint::new("P", "Focus"),
+            Hint::new("⇧F", "Focus only"),
             Hint::new("1–4", "Open PR"),
             Hint::new("F", "Filter"),
             Hint::new("D", "Defer"),
@@ -634,6 +639,10 @@ impl Render for BoardScreen {
             .gap(px(a.frame.layout.panel_gap))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
             .on_action(cx.listener(|this, _: &NextFilter, _, cx| this.next_filter(cx)))
+            .on_action(cx.listener(|this, _: &FocusOnly, _, cx| {
+                toggle_focus_only(cx);
+                this.reload(cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleWeek, w, cx| this.toggle_week(w, cx)))
             .on_action(cx.listener(|this, _: &OpenPr1, _, cx| this.open_pr(0, cx)))
             .on_action(cx.listener(|this, _: &OpenPr2, _, cx| this.open_pr(1, cx)))
