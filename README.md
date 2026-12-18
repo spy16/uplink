@@ -154,6 +154,8 @@ theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
 - **Slack**: a Socket Mode app, five steps: [docs/slack.md](docs/slack.md#set-up).
 - **Schedules**: `uplink sched add standup "30 9 * * 1-5" "uplink send standup 'Post the summary'"`, or
   `.uplink/schedules.toml`. They run while the app is open.
+- **Reminders**: `uplink sched remind "today 3:35pm" deploy ams --unit ams-deploy` rings the bell in the rail and
+  puts a row on you until you mark it done (`D` on the Reminders page).
 - **Git sync**: a workspace that is a git clone, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
   what `.gitignore` lets through, rebases and pushes on that interval. Put scratch files under `.cache/`.
 

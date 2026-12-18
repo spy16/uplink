@@ -61,6 +61,8 @@ pub enum Kind {
     /// Something checked and found good.
     Ready,
     Failed,
+    /// A reminder that rang.
+    Reminder,
 }
 
 /// What opening a row shows.

@@ -306,3 +306,33 @@ fn a_closed_unit_frees_its_focus_pin() {
     ws.set_week(&extra, true).unwrap();
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn a_reminder_rings_until_done() {
+    use uplink_core::schedule::Schedule;
+    let root = scratch("remind");
+    let ws = Workspace::create(&root).unwrap();
+    let past = uplink_core::time::to_rfc3339(uplink_core::time::now_ms() - 60_000);
+    let entry = ws
+        .add_schedule(Schedule {
+            title: "deploy ams".into(),
+            crontab: format!("@ts {past}"),
+            command: String::new(),
+            enabled: true,
+            unit: None,
+            fired_at: None,
+            remind: true,
+        })
+        .unwrap();
+    let key = entry.key();
+    let rang = |ws: &Workspace| ws.run_states().get(&key).and_then(|s| s.rang);
+
+    ws.run_schedules().unwrap();
+    assert!(rang(&ws).is_none(), "first sight stamps without firing");
+    ws.run_schedules().unwrap();
+    assert!(rang(&ws).is_some());
+
+    ws.done_reminder(&key).unwrap();
+    assert!(ws.schedules().is_empty(), "a done one-shot goes");
+    std::fs::remove_dir_all(&root).ok();
+}

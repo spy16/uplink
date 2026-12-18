@@ -138,6 +138,7 @@ fn rows(cx: &App, keep: impl Fn(&Row) -> bool, group: &'static str) -> Vec<Comma
                 Kind::Pr => AnyIcon::GitPullRequest,
                 Kind::Ready => AnyIcon::CircleCheck,
                 Kind::Failed => AnyIcon::TriangleAlert,
+                Kind::Reminder => AnyIcon::Bell,
             };
             let command = Command::new(group, row.title, move |window, cx| {
                 open_target(&target, window, cx)

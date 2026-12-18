@@ -89,6 +89,7 @@ uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · �
 uplink slack notify [text…]               # DM the person on Slack
 uplink watch <slug> pr|issue|run|slack <ref…>   # hear about it at your prompt; unwatch to stop; bare lists
 uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|off <key>   # when: cron, @every 1h, tomorrow 9am
+uplink sched remind <when> <text…> [--unit <slug>]   # rings uplink's bell for the person; never macOS Reminders
 ```
 
 ## Skills
