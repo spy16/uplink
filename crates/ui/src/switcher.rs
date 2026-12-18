@@ -110,6 +110,7 @@ impl Render for Switcher {
                 Kind::Pr => IconName::GitPullRequest,
                 Kind::Ready => IconName::CircleCheck,
                 Kind::Failed => IconName::TriangleAlert,
+                Kind::Reminder => IconName::Bell,
             };
             div()
                 .id(i)

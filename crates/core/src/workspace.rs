@@ -1455,6 +1455,7 @@ impl Workspace {
                     last_run: Some(now),
                     ok: Some(ok),
                     output,
+                    rang: entry.remind.then_some(now),
                 },
             );
             // A one-shot records that it fired in the tracked file, so it
@@ -1534,18 +1535,37 @@ impl Workspace {
             .into_iter()
             .find(|s| s.key() == key)
             .ok_or_else(|| Error::NoSuchSchedule(key.to_string()))?;
-        let (ok, output) = self.run(&entry, time::now_ms());
+        let now = time::now_ms();
+        let (ok, output) = self.run(&entry, now);
         let mut states = self.run_states();
         states.insert(
             key.to_string(),
             RunState {
-                last_run: Some(time::now_ms()),
+                last_run: Some(now),
                 ok: Some(ok),
                 output,
+                rang: entry.remind.then_some(now),
             },
         );
         self.save_states(&states)?;
         Ok(ok)
+    }
+
+    /// Silences a reminder that rang. A one-shot is then over, so it goes.
+    pub fn done_reminder(&self, key: &str) -> Result<()> {
+        let entry = self
+            .schedules()
+            .into_iter()
+            .find(|s| s.key() == key)
+            .ok_or_else(|| Error::NoSuchSchedule(key.to_string()))?;
+        if matches!(entry.spec(), Some(schedule::Spec::At(_))) {
+            return self.remove_schedule(key);
+        }
+        let mut states = self.run_states();
+        if let Some(st) = states.get_mut(key) {
+            st.rang = None;
+        }
+        self.save_states(&states)
     }
 
     /// Why an entry will not fire even though it is enabled: its unit is
@@ -1565,6 +1585,9 @@ impl Workspace {
     /// Through a shell, so an entry can be a pipeline. A unit-scoped entry
     /// runs from that unit's folder.
     fn run(&self, entry: &Schedule, scheduled: i64) -> (bool, String) {
+        if entry.remind {
+            return (true, String::new());
+        }
         let dir = entry
             .unit
             .as_ref()

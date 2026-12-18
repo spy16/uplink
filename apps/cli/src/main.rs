@@ -242,6 +242,16 @@ enum SchedCmd {
         #[arg(long)]
         unit: Option<String>,
     },
+    /// A reminder: at `when` it rings uplink's bell with `text` until you mark
+    /// it done. `when` as for `add`. Prints its key.
+    Remind {
+        when: String,
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// The unit it is about.
+        #[arg(long)]
+        unit: Option<String>,
+    },
     Rm {
         key: String,
     },
@@ -560,13 +570,18 @@ fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
                     None => "done".to_string(),
                 };
                 let last = match s.ok {
+                    _ if s.rang.is_some() => "rang",
                     Some(true) => "ok",
                     Some(false) => "failed",
                     None => "-",
                 };
                 println!(
                     "{:<28} {:<18} {:<16} {:<6} {}",
-                    s.key, s.when, next, last, s.command
+                    s.key,
+                    s.when,
+                    next,
+                    last,
+                    if s.remind { "reminder" } else { &s.command }
                 );
             }
         }
@@ -578,6 +593,10 @@ fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
         } => println!(
             "{}",
             api::add(host, ws, &title, &when, &script(command), unit.as_deref())?
+        ),
+        SchedCmd::Remind { when, text, unit } => println!(
+            "{}",
+            api::remind(host, ws, &when, &text.join(" "), unit.as_deref())?
         ),
         SchedCmd::Rm { key } => api::remove(host, ws, &key)?,
         SchedCmd::Run { key } => {

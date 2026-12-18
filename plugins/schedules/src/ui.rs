@@ -4,16 +4,16 @@ use gpui::{
 };
 use gpui_kit::assets::IconName as AnyIcon;
 use gpui_kit::component::{Icon, IconName};
-use uplink_api::Target;
+use uplink_api::{Kind, Target};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
     AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, widgets,
 };
 
-use crate::api::{self, ID, ScheduleView};
+use crate::api::{self, ID, REMINDERS, ScheduleView};
 
-actions!(schedules, [Toggle, RunNow, Delete]);
+actions!(schedules, [Toggle, RunNow, Delete, Done]);
 
 /// The entries panel's header and padding, around its rows.
 const ENTRIES_CHROME: f32 = 48.;
@@ -39,23 +39,38 @@ impl UiPlugin for SchedulesUi {
         ID
     }
 
-    /// Failed entries, from the board's rows.
+    /// Failed entries and reminders that rang, from the board's rows.
     fn pages(&self, cx: &App) -> Vec<Page> {
-        let failed = uplink_ui::board(cx)
-            .sections
-            .iter()
-            .flat_map(|s| &s.rows)
-            .filter(|r| matches!(r.target, Target::Plugin { plugin, .. } if plugin == ID))
-            .count();
-        vec![Page {
-            route: route(),
-            title: "Schedules".into(),
-            icon: gpui_kit::assets::IconName::Calendar,
-            pinned: false,
-            badge: (failed > 0).then_some(failed),
-            live: None,
-            alert: failed > 0,
-        }]
+        let board = uplink_ui::board(cx);
+        let ours = || {
+            board
+                .sections
+                .iter()
+                .flat_map(|s| &s.rows)
+                .filter(|r| matches!(r.target, Target::Plugin { plugin, .. } if plugin == ID))
+        };
+        let rang = ours().filter(|r| r.kind == Kind::Reminder).count();
+        let failed = ours().count() - rang;
+        vec![
+            Page {
+                route: Route::new(ID, REMINDERS),
+                title: "Reminders".into(),
+                icon: gpui_kit::assets::IconName::Bell,
+                pinned: false,
+                badge: (rang > 0).then_some(rang),
+                live: None,
+                alert: rang > 0,
+            },
+            Page {
+                route: route(),
+                title: "Schedules".into(),
+                icon: gpui_kit::assets::IconName::Calendar,
+                pinned: false,
+                badge: (failed > 0).then_some(failed),
+                live: None,
+                alert: failed > 0,
+            },
+        ]
     }
 
     fn open(&self, _: &Route, _: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {
@@ -76,6 +91,7 @@ impl UiPlugin for SchedulesUi {
         vec![
             KeyBinding::new("space", Toggle, keys),
             KeyBinding::new("r", RunNow, keys),
+            KeyBinding::new("d", Done, keys),
             KeyBinding::new("cmd-backspace", Delete, keys),
         ]
     }
@@ -110,18 +126,30 @@ impl SchedulesScreen {
     fn show(&mut self, entries: Vec<ScheduleView>, cx: &mut Context<Self>) {
         self.entries = entries;
         let screen = cx.entity().downgrade();
-        let rows = self
+        let rows: Vec<Entry> = self
             .entries
             .iter()
             .map(|e| Entry(e.clone(), screen.clone()))
             .collect();
-        let sections = vec![Section {
+        let (rang, rest): (Vec<Entry>, Vec<Entry>) =
+            rows.into_iter().partition(|e: &Entry| e.0.rang.is_some());
+        let mut sections = Vec::new();
+        if !rang.is_empty() {
+            sections.push(Section {
+                title: "Reminders".into(),
+                color: Some(appearance::get(cx).base.status.warn.color.0),
+                aside: None,
+                foldable: false,
+                rows: rang,
+            });
+        }
+        sections.push(Section {
             title: "Entries".into(),
             color: None,
             aside: None,
             foldable: false,
-            rows,
-        }];
+            rows: rest,
+        });
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
         cx.notify();
     }
@@ -150,6 +178,21 @@ impl SchedulesScreen {
             window,
             cx,
             move |host, ws| api::remove(host, ws, &s.key),
+            move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.reload(cx));
+            },
+        );
+    }
+
+    fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.selected(cx).filter(|s| s.rang.is_some()) else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| api::done(host, ws, &s.key),
             move |_, _, cx| {
                 let _ = this.update(cx, |this, cx| this.reload(cx));
             },
@@ -188,6 +231,7 @@ impl Screen for SchedulesScreen {
             Hint::new("J K", "Move"),
             Hint::new("Space", "On / off"),
             Hint::new("R", "Run now"),
+            Hint::new("D", "Done"),
             Hint::new("⌘⌫", "Delete"),
         ]
     }
@@ -246,6 +290,13 @@ impl Render for SchedulesScreen {
                     ))
                 })
                 .child(div().flex_1())
+                .when(s.rang.is_some(), |el| {
+                    el.child(
+                        widgets::button("done", "Done", "D", true, cx)
+                            .h(px(30.))
+                            .on_click(cx.listener(|this, _, w, cx| this.done(w, cx))),
+                    )
+                })
                 .child(
                     widgets::button("delete", "Delete", "⌘⌫", false, cx)
                         .h(px(30.))
@@ -274,6 +325,7 @@ impl Render for SchedulesScreen {
                 }
             }))
             .on_action(cx.listener(|this, _: &RunNow, w, cx| this.run_now(w, cx)))
+            .on_action(cx.listener(|this, _: &Done, w, cx| this.done(w, cx)))
             .on_action(cx.listener(|this, _: &Delete, w, cx| this.delete(w, cx)))
             .map(|el| {
                 if self.entries.is_empty() {
@@ -324,6 +376,7 @@ impl Row for Entry {
         let s = &self.0;
         let st = &a.base.status;
         let status = match (s.enabled, s.inert, s.ok) {
+            _ if s.rang.is_some() => ("Rang", st.warn),
             (false, _, _) => ("Off", st.deferred),
             (true, true, _) => ("Inert", st.deferred),
             (true, false, Some(false)) => ("Failed", st.danger),
@@ -400,7 +453,11 @@ impl Row for Entry {
                                     .min_w_0()
                                     .truncate()
                                     .text_color(a.base.text.secondary.0)
-                                    .child(s.command.clone()),
+                                    .child(match (s.remind, &s.unit) {
+                                        (true, Some(u)) => format!("reminder · {u}"),
+                                        (true, None) => "reminder".into(),
+                                        (false, _) => s.command.clone(),
+                                    }),
                             ),
                     ),
             )

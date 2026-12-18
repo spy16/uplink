@@ -10,9 +10,9 @@
 //! unit = "control"              # optional; inert while that unit is gone
 //! ```
 //!
-//! There is no second kind of timer and no built-in job: a reminder, the
-//! standup and a PR poll are all entries here, and an entry's effect is
-//! whatever its command does.
+//! A reminder is an entry with `remind = true`: firing rings uplink's bell
+//! with its title until you mark it done. Any other entry's effect is
+//! whatever its command does: the standup and a PR poll are entries here too.
 //!
 //! **No daemon.** [`Workspace::tick`](crate::Workspace::tick) is one pass that
 //! exits; the app calls it on a timer while open. `uplink sched` lists, adds,
@@ -57,6 +57,9 @@ pub struct Schedule {
     /// Stamped when a one-shot fires. Never set by hand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fired_at: Option<String>,
+    /// Firing rings the bell with `title`; `command` is unused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remind: bool,
 }
 
 /// The parsed `crontab` field.
@@ -97,6 +100,9 @@ pub struct RunState {
     /// Tail of the command's combined output.
     #[serde(default)]
     pub output: String,
+    /// When a reminder rang, until you mark it done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rang: Option<i64>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -343,6 +349,7 @@ mod tests {
             enabled: true,
             unit: None,
             fired_at: None,
+            remind: false,
         };
         let now = at("2026-09-21T10:00:00Z") + crate::time::local_offset();
 
@@ -363,6 +370,7 @@ mod tests {
             enabled: true,
             unit: None,
             fired_at: None,
+            remind: false,
         };
         assert!(s.due(None, at("2026-09-21T09:00:01Z")));
         assert!(!s.due(None, at("2026-09-20T09:00:00Z")), "not yet");
@@ -380,6 +388,7 @@ mod tests {
             enabled: false,
             unit: None,
             fired_at: None,
+            remind: false,
         };
         assert!(!s.due(Some(0), i64::MAX / 2));
         assert_eq!(s.next_run(Some(0), 0), None);
