@@ -60,6 +60,7 @@ const WEEK: &str = "week.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
 const PRS_LOCK: &str = "prs.lock";
+const PRS_DUE: &str = "prs.due";
 const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 const SLACK_SKILL: &str = "uplink-slack";
@@ -304,6 +305,11 @@ impl Workspace {
         self.refresh_github(force).map(|(changed, _)| changed)
     }
 
+    /// Has the next GitHub poll run as if forced.
+    pub fn refresh_prs_soon(&self) -> Result<()> {
+        store::write(&self.internal(PRS_DUE), "")
+    }
+
     /// Asks GitHub about the PRs units name, the PRs under review and what
     /// units watch, when the poll is due, and routes what happened since the
     /// last ask. Returns whether what the board shows changed, and the events.
@@ -311,7 +317,8 @@ impl Workspace {
         let _lock = store::lock(&self.internal(PRS_LOCK))?;
         let poll = self.github.poll_secs.unwrap_or(github::DEFAULT_POLL_SECS);
         let previous = self.prs();
-        if !force && time::now_ms() < previous.next_ms(poll) {
+        let due = std::fs::remove_file(self.internal(PRS_DUE)).is_ok();
+        if !force && !due && time::now_ms() < previous.next_ms(poll) {
             return Ok((false, Vec::new()));
         }
         let units = self.units();
@@ -497,7 +504,7 @@ impl Workspace {
             paused: false,
         };
         review::write(&internal, &review)?;
-        let _ = self.refresh_prs(true);
+        self.refresh_prs_soon()?;
         review::start(&self.root, &self.space, &*self.agent, &review, None)?;
         Ok((review, true))
     }

@@ -290,10 +290,12 @@ pub fn review(host: &Host, ws: &str, prs: &[String], note: &str) -> Result<(Revi
 /// from the start. Unless `force`, refuses when the draft read the head
 /// GitHub has now.
 pub fn again(host: &Host, ws: &str, key: &str, force: bool) -> Result<()> {
+    let w = host.core(ws)?;
+    let mut p = pr(host, ws, key)?;
     if !force {
-        host.core(ws)?.refresh_prs(true)?;
+        p.head = github::head(key, &w.space().env)?;
+        w.refresh_prs_soon()?;
     }
-    let p = pr(host, ws, key)?;
     if let Some(d) = p.draft.as_ref().filter(|d| !force && d.head == p.head) {
         anyhow::bail!(
             "{} has no new commits since the review of {}. Force it to review again.",
@@ -525,7 +527,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
         }
         Ok(())
     })?;
-    let _ = w.refresh_prs(true);
+    w.refresh_prs_soon()?;
     Ok(())
 }
 
