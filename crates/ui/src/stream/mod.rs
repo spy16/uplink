@@ -81,6 +81,8 @@ pub struct Stream {
     /// The open question's id, and the options picked for each of its
     /// questions.
     picks: Option<(String, Vec<Vec<usize>>)>,
+    /// The open question's id, and which of its questions is shown.
+    shown: Option<(String, usize)>,
     /// On a permission dialog, by the unit's hooks.
     asking: bool,
     /// The pane's last lines while it is.
@@ -139,6 +141,7 @@ impl Stream {
             full: HashSet::new(),
             composer,
             picks: None,
+            shown: None,
             asking: false,
             screen: None,
             attached: Vec::new(),
@@ -258,6 +261,14 @@ impl Stream {
             None => *chosen = vec![option],
         }
         chosen.sort_unstable();
+        if !multi {
+            self.shown = Some((id.to_string(), q + 1));
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, id: &str, q: usize, cx: &mut Context<Self>) {
+        self.shown = Some((id.to_string(), q));
         cx.notify();
     }
 
@@ -635,14 +646,42 @@ impl Stream {
             .unwrap_or_default();
         let ready = !questions.is_empty()
             && (0..questions.len()).all(|q| picks.get(q).is_some_and(|p| !p.is_empty()));
-        let blocks: Vec<Div> = questions
-            .iter()
-            .enumerate()
-            .map(|(qi, q)| {
-                let chosen = picks.get(qi).cloned().unwrap_or_default();
-                question(qi, q, &chosen, &tool.id, a, cx)
-            })
-            .collect();
+        let last = questions.len().saturating_sub(1);
+        let page = self
+            .shown
+            .as_ref()
+            .filter(|(id, _)| *id == tool.id)
+            .map_or(0, |(_, p)| (*p).min(last));
+        let answered = |qi: usize| picks.get(qi).is_some_and(|p| !p.is_empty());
+        let tabs = (questions.len() > 1).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(questions.iter().enumerate().map(|(qi, q)| {
+                    let name = match q.header.is_empty() {
+                        true => format!("Question {}", qi + 1),
+                        false => q.header.clone(),
+                    };
+                    let name = match answered(qi) {
+                        true => format!("✓ {name}"),
+                        false => name,
+                    };
+                    let (fg, bg) = match qi == page {
+                        true => (a.accent.accent, a.accent.soft),
+                        false => (a.base.text.secondary.0, a.base.fill.raised.0),
+                    };
+                    let id = tool.id.clone();
+                    widgets::pill(name, fg, bg, cx)
+                        .id(SharedString::from(format!("q-tab-{qi}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(&id, qi, cx)))
+                }))
+        });
+        let blocks = questions.get(page).map(|q| {
+            let chosen = picks.get(page).cloned().unwrap_or_default();
+            question(page, q, &chosen, &tool.id, a, cx)
+        });
         let send = if ready {
             let tool = tool.clone();
             widgets::button("answer", "Answer", "↵", true, cx)
@@ -656,6 +695,7 @@ impl Stream {
             a.base.text.secondary.0,
             a,
         )
+        .children(tabs)
         .children(blocks)
         .child(actions(send, cx))
     }
