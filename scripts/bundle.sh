@@ -35,5 +35,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$app"
+# macOS keeps permissions only across builds signed by the same certificate.
+id=${UPLINK_SIGN:-uplink-dev}
+security find-identity -p codesigning | grep -q "\"$id\"" || id=-
+codesign --force --sign "$id" --identifier dev.spy16.uplink.cli "$app/Contents/MacOS/uplink"
+codesign --force --sign "$id" "$app"
 echo "$app"
