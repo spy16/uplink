@@ -1,7 +1,7 @@
 use anyhow::Result;
 use uplink_api::core::schedule::Schedule;
 use uplink_api::core::{Workspace, time};
-use uplink_api::{Host, Kind, Lane, Plugin, Row, Target};
+use uplink_api::{Event, Host, Kind, Lane, Plugin, Row, Target};
 
 pub const ID: &str = "schedules";
 /// The route key of the reminders page.
@@ -141,6 +141,10 @@ pub fn remind(host: &Host, ws: &str, when: &str, text: &str, unit: Option<&str>)
 /// Marks a reminder that rang as done.
 pub fn done(host: &Host, ws: &str, key: &str) -> Result<()> {
     host.core(ws)?.done_reminder(key)?;
+    host.publish(Event::Plugin {
+        workspace: ws.to_string(),
+        plugin: ID,
+    });
     Ok(())
 }
 
