@@ -1744,6 +1744,28 @@ fn home(s: &str) -> String {
     }
 }
 
+fn draft(session: &str) -> PathBuf {
+    config::base_path()
+        .with_file_name(DRAFTS)
+        .join(format!("{session}.md"))
+}
+
+/// Writes `text` as `session`'s draft; an empty one removes it.
+fn keep(session: &str, text: &str) {
+    let path = draft(session);
+    let kept = match text.is_empty() {
+        true => std::fs::remove_file(&path).or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        }),
+        false => std::fs::create_dir_all(path.parent().unwrap_or(&path))
+            .and_then(|()| std::fs::write(&path, text)),
+    };
+    if let Err(e) = kept {
+        eprintln!("uplink: draft {}: {e}", path.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1770,27 +1792,5 @@ mod tests {
         assert_eq!(run(&e, 1), 1..4);
         assert_eq!(run(&e, 3), 1..4);
         assert_eq!(run(&e, 5), 5..6);
-    }
-}
-
-fn draft(session: &str) -> PathBuf {
-    config::base_path()
-        .with_file_name(DRAFTS)
-        .join(format!("{session}.md"))
-}
-
-/// Writes `text` as `session`'s draft; an empty one removes it.
-fn keep(session: &str, text: &str) {
-    let path = draft(session);
-    let kept = match text.is_empty() {
-        true => std::fs::remove_file(&path).or_else(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Ok(()),
-            _ => Err(e),
-        }),
-        false => std::fs::create_dir_all(path.parent().unwrap_or(&path))
-            .and_then(|()| std::fs::write(&path, text)),
-    };
-    if let Err(e) = kept {
-        eprintln!("uplink: draft {}: {e}", path.display());
     }
 }
