@@ -7,11 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, App, BoxShadow, Context, Div, Entity,
-    FocusHandle, Focusable, FontWeight, Global, IntoElement, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, SharedString, Stateful, Subscription,
-    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
-    pulsating_between, px, relative,
+    Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle,
+    Focusable, FontWeight, Global, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity, Window,
+    actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, pulsating_between,
+    px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
 
@@ -56,7 +56,7 @@ const BROWSER_MAX: f32 = 0.8;
 const BROWSER_MIN: f32 = 320.;
 /// The width of the grip on the browser pane's left edge.
 const GRIP: f32 = 8.;
-/// One beat of a ringing reminder's banner.
+/// One beat of a ringing reminder in the status bar.
 const PULSE: Duration = Duration::from_millis(1400);
 
 pub struct Shell {
@@ -614,10 +614,16 @@ impl Shell {
             Which::Toolbar => l.toolbar_mode == ToolbarMode::Panel && bar.panel,
             Which::Status => bar.panel,
         };
-        let slots: Vec<AnyElement> = names
-            .iter()
-            .enumerate()
-            .flat_map(|(i, name)| self.slot(name, (which, i), cx))
+        let slots: Vec<AnyElement> = (which == Which::Status)
+            .then(|| self.reminder(cx))
+            .flatten()
+            .into_iter()
+            .chain(
+                names
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, name)| self.slot(name, (which, i), cx)),
+            )
             .collect();
         let lights = which == Which::Toolbar
             && !(self.sidebar && l.sidebar == SidebarStyle::Full && l.sidebar_side == Side::Left);
@@ -1108,96 +1114,54 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 }
 
 impl Shell {
-    /// The oldest reminder that rang, across the top of the window until it
-    /// is done.
-    fn render_reminder(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    /// The oldest reminder that rang, pulsing in the status bar until it is
+    /// done; a click opens it.
+    fn reminder(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = boards::reminders(cx);
         let (ws, row) = all.first().cloned()?;
         let a = appearance::get(cx);
-        let l = &a.frame.layout;
         let danger = a.base.status.danger.color.0;
-        let mut context = row.context.clone();
-        if ws != *ctx::workspace(cx) {
-            context.push_str(&format!(" · {ws}"));
-        }
+        let mut text = row.title.clone();
         if all.len() > 1 {
-            context.push_str(&format!(" · {} more", all.len() - 1));
+            text.push_str(&format!(" · +{}", all.len() - 1));
         }
-        let title = row.title.clone();
         let (open_ws, open_row) = (ws.clone(), row.clone());
         let done = div()
             .id("reminder-done")
-            .px(px(12.))
-            .py(px(4.))
-            .rounded(px(6.))
-            .bg(gpui::white().alpha(0.2))
-            .hover(|el| el.bg(gpui::white().alpha(0.32)))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child("Done")
+            .rounded_full()
+            .p(px(2.))
+            .hover(|el| el.bg(gpui::white().alpha(0.3)))
+            .child(Icon::new(IconName::Check).size(px(a.base.icon.size_small)))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 boards::done(ws.clone(), &row, cx);
             });
-        let banner = div()
-            .id("reminder")
-            .occlude()
-            .cursor_pointer()
-            .max_w(px(720.))
-            .mx(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(14.))
-            .py(px(10.))
-            .rounded(px(10.))
-            .text_color(gpui::white())
-            .on_click(move |_, _, cx| boards::open(open_ws.clone(), &open_row, cx))
-            .child(Icon::new(IconName::Bell).size(px(18.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .opacity(0.85)
-                            .child(context),
-                    ),
-            )
-            .child(done)
-            .with_animation(
-                "reminder-pulse",
-                Animation::new(PULSE)
-                    .repeat()
-                    .with_easing(pulsating_between(0.55, 1.)),
-                move |el, d| {
-                    el.bg(danger.opacity(0.7 + 0.3 * d)).shadow(vec![BoxShadow {
-                        color: danger.opacity(d),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(8. + 20. * d),
-                        spread_radius: px(2. * d),
-                        inset: false,
-                    }])
-                },
-            );
         Some(
-            div()
-                .absolute()
-                .top(px(l.window_inset + l.toolbar_height + 8.))
-                .left_0()
-                .right_0()
+            a.text(div(), &a.base.text_style.meta)
+                .id("reminder")
+                .flex_shrink_0()
+                .max_w(px(420.))
                 .flex()
-                .justify_center()
-                .child(banner),
+                .items_center()
+                .gap(px(6.))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(a.frame.radius.control))
+                .text_color(gpui::white())
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| boards::open(open_ws.clone(), &open_row, cx))
+                .child(Icon::new(IconName::Bell).size(px(a.base.icon.size_small)))
+                .child(div().min_w_0().truncate().child(text))
+                .child(done)
+                .with_animation(
+                    "reminder-pulse",
+                    Animation::new(PULSE)
+                        .repeat()
+                        .with_easing(pulsating_between(0.45, 1.)),
+                    move |el, d| el.bg(danger.opacity(d)),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -1322,7 +1286,6 @@ impl Render for Shell {
                 )
             })
             .child(self.render_frame(content, window.viewport_size().width, cx))
-            .children(self.render_reminder(cx))
             .when_some(self.overlay.clone(), |el, view| {
                 el.child(
                     div()
