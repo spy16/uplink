@@ -504,6 +504,16 @@ pub fn submit(
     Err(Error::Github(format!("{key}: {lost}")))
 }
 
+/// The commit `key`'s branch points at now.
+pub fn head(key: &str, env: &Env) -> Result<String> {
+    let (owner, name, number) = split(key).ok_or_else(|| Error::Invalid {
+        what: "a PR".into(),
+        value: key.to_string(),
+    })?;
+    let pr = http::read(&format!("/repos/{owner}/{name}/pulls/{number}"), None, env)?;
+    Ok(pr["head"]["sha"].as_str().unwrap_or_default().to_string())
+}
+
 /// Open PRs, not drafts and not `viewer`'s, in repos still in use, updated
 /// on or after `since` (`YYYY-MM-DD`) when set, for each of `scopes`: search
 /// qualifiers such as `repo:o/r`. At most 100 a scope, the latest updated.
