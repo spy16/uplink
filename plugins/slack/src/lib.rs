@@ -3,6 +3,7 @@
 //! in the app, so nothing arrives while the app is shut.
 
 mod listen;
+mod remind;
 
 use std::sync::Arc;
 
@@ -76,6 +77,7 @@ impl Plugin for Slack {
 
     fn start(&self, host: &Arc<Host>) {
         listen::start(host.clone());
+        remind::start(host.clone());
     }
 
     fn skills(&self) -> &[(&'static str, &'static str)] {

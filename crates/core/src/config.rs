@@ -133,6 +133,8 @@ pub struct Slack {
     pub bot_token: Option<String>,
     pub app_token: Option<String>,
     pub user_id: Option<String>,
+    /// DM each reminder as it rings; on unless `false`.
+    pub reminders: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
