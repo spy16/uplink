@@ -8,12 +8,13 @@ use uplink_api::{Kind, Target};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
-    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, widgets,
+    AnyScreen, Command, Hint, Page, Route, Screen, Span, UiPlugin, ctx, fmt, navigate, unit_route,
+    widgets,
 };
 
 use crate::api::{self, ID, REMINDERS, ScheduleView};
 
-actions!(schedules, [Toggle, RunNow, Delete, Done]);
+actions!(schedules, [Toggle, RunNow, Delete, Done, OpenUnit]);
 
 /// The entries panel's header and padding, around its rows.
 const ENTRIES_CHROME: f32 = 48.;
@@ -92,6 +93,7 @@ impl UiPlugin for SchedulesUi {
             KeyBinding::new("space", Toggle, keys),
             KeyBinding::new("r", RunNow, keys),
             KeyBinding::new("d", Done, keys),
+            KeyBinding::new("enter", OpenUnit, keys),
             KeyBinding::new("cmd-backspace", Delete, keys),
         ]
     }
@@ -199,6 +201,12 @@ impl SchedulesScreen {
         );
     }
 
+    fn open_unit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(unit) = self.selected(cx).and_then(|s| s.unit) {
+            navigate(unit_route(&unit), window, cx);
+        }
+    }
+
     fn run_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.selected(cx) else { return };
         let this = cx.entity().downgrade();
@@ -232,6 +240,7 @@ impl Screen for SchedulesScreen {
             Hint::new("Space", "On / off"),
             Hint::new("R", "Run now"),
             Hint::new("D", "Done"),
+            Hint::new("↵", "Open unit"),
             Hint::new("⌘⌫", "Delete"),
         ]
     }
@@ -267,9 +276,13 @@ impl Render for SchedulesScreen {
                 .border_b_1()
                 .border_color(hairline)
                 .child(
-                    Icon::new(AnyIcon::Terminal)
-                        .size(px(a.base.icon.size))
-                        .text_color(a.base.text.secondary.0),
+                    Icon::new(if s.remind {
+                        AnyIcon::Bell
+                    } else {
+                        AnyIcon::Terminal
+                    })
+                    .size(px(a.base.icon.size))
+                    .text_color(a.base.text.secondary.0),
                 )
                 .child(
                     div()
@@ -308,6 +321,44 @@ impl Render for SchedulesScreen {
                         .on_click(cx.listener(|this, _, w, cx| this.run_now(w, cx))),
                 )
         });
+        let reminder = selected.as_ref().filter(|s| s.remind).map(|s| {
+            let types = &a.base.text_style;
+            let fact = |label: &str, value: String| {
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(
+                        a.text(div(), &types.label)
+                            .w(px(56.))
+                            .text_color(a.base.text.tertiary.0)
+                            .child(types.label.case(label)),
+                    )
+                    .child(a.text(div(), &types.mono_meta).child(value))
+            };
+            div()
+                .id("reminder")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(18.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(24.))
+                        .child(s.title.clone()),
+                )
+                .child(fact(
+                    "Unit",
+                    s.unit
+                        .as_ref()
+                        .map_or("—".into(), |u| format!("{u}   ↵ opens it")),
+                ))
+                .child(fact("When", s.when.clone()))
+                .children(s.rang.map(|r| fact("Rang", fmt::ago(r))))
+        });
         let lines: Vec<String> = if output.is_empty() {
             vec!["No output yet.".into()]
         } else {
@@ -326,6 +377,7 @@ impl Render for SchedulesScreen {
             }))
             .on_action(cx.listener(|this, _: &RunNow, w, cx| this.run_now(w, cx)))
             .on_action(cx.listener(|this, _: &Done, w, cx| this.done(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenUnit, w, cx| this.open_unit(w, cx)))
             .on_action(cx.listener(|this, _: &Delete, w, cx| this.delete(w, cx)))
             .map(|el| {
                 if self.entries.is_empty() {
@@ -348,7 +400,8 @@ impl Render for SchedulesScreen {
                     .overflow_hidden()
                     .when(a.hairline(), |el| el.border_t_1().border_color(hairline))
                     .children(header)
-                    .child(
+                    .children(reminder)
+                    .when(!selected.as_ref().is_some_and(|s| s.remind), |el| el.child(
                         a.text(div(), &a.base.text_style.terminal)
                             .id("output")
                             .flex_1()
@@ -359,7 +412,7 @@ impl Render for SchedulesScreen {
                             .line_height(px(22.))
                             .text_color(a.base.syntax.plain.0)
                             .children(lines.into_iter().map(|l| div().child(l))),
-                    ),
+                    )),
             )
     }
 }

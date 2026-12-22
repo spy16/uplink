@@ -9,10 +9,11 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle,
     Focusable, FontWeight, Global, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, Pixels, SharedString, Stateful, Subscription, WeakEntity, Window,
-    actions, div, img, linear_color_stop, linear_gradient, point, prelude::*, pulsating_between,
-    px, relative,
+    MouseMoveEvent, ObjectFit, Pixels, SharedString, Stateful, Subscription, Transformation,
+    WeakEntity, Window, actions, div, img, linear_color_stop, linear_gradient, point, prelude::*,
+    px, radians, relative, svg,
 };
+use gpui_kit::assets::IconNamed;
 use gpui_kit::component::{Icon, IconName};
 
 use crate::appearance::{
@@ -56,8 +57,10 @@ const BROWSER_MAX: f32 = 0.8;
 const BROWSER_MIN: f32 = 320.;
 /// The width of the grip on the browser pane's left edge.
 const GRIP: f32 = 8.;
-/// One beat of a ringing reminder in the status bar.
-const PULSE: Duration = Duration::from_millis(1400);
+/// One ring of a reminder's bell: a shake, then a rest.
+const RING: Duration = Duration::from_millis(2400);
+/// The share of a ring the bell shakes for.
+const SHAKE: f32 = 0.3;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
@@ -1114,24 +1117,34 @@ pub fn current_screen_commands(cx: &App) -> Vec<crate::Command> {
 }
 
 impl Shell {
-    /// The oldest reminder that rang, pulsing in the status bar until it is
-    /// done; a click opens it.
+    /// The oldest reminder that rang, its bell shaking in the status bar
+    /// until it is done; a click opens it.
     fn reminder(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = boards::reminders(cx);
         let (ws, row) = all.first().cloned()?;
         let a = appearance::get(cx);
-        let danger = a.base.status.danger.color.0;
+        let size = px(a.base.icon.size_small);
         let mut text = row.title.clone();
         if all.len() > 1 {
             text.push_str(&format!(" · +{}", all.len() - 1));
         }
         let (open_ws, open_row) = (ws.clone(), row.clone());
+        let bell = svg()
+            .path(IconName::Bell.path())
+            .flex_shrink_0()
+            .size(size)
+            .text_color(a.base.status.danger.color.0)
+            .with_animation("reminder-ring", Animation::new(RING).repeat(), |el, d| {
+                el.with_transformation(Transformation::rotate(radians(swing(d))))
+            });
         let done = div()
             .id("reminder-done")
+            .flex_shrink_0()
             .rounded_full()
             .p(px(2.))
-            .hover(|el| el.bg(gpui::white().alpha(0.3)))
-            .child(Icon::new(IconName::Check).size(px(a.base.icon.size_small)))
+            .text_color(a.base.text.tertiary.0)
+            .hover(|el| el.bg(a.base.fill.hover.0).text_color(a.base.text.primary.0))
+            .child(Icon::new(IconName::Check).size(size))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 boards::done(ws.clone(), &row, cx);
@@ -1140,27 +1153,20 @@ impl Shell {
             a.text(div(), &a.base.text_style.meta)
                 .id("reminder")
                 .flex_shrink_0()
-                .max_w(px(420.))
+                .max_w(px(360.))
                 .flex()
                 .items_center()
                 .gap(px(6.))
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(a.frame.radius.control))
-                .text_color(gpui::white())
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(a.base.text.secondary.0)
                 .cursor_pointer()
+                .hover(|el| el.bg(a.base.fill.hover.0))
                 .on_click(move |_, _, cx| boards::open(open_ws.clone(), &open_row, cx))
-                .child(Icon::new(IconName::Bell).size(px(a.base.icon.size_small)))
+                .child(bell)
                 .child(div().min_w_0().truncate().child(text))
                 .child(done)
-                .with_animation(
-                    "reminder-pulse",
-                    Animation::new(PULSE)
-                        .repeat()
-                        .with_easing(pulsating_between(0.45, 1.)),
-                    move |el, d| el.bg(danger.opacity(d)),
-                )
                 .into_any_element(),
         )
     }
@@ -1326,4 +1332,13 @@ fn drag_area(el: gpui::Div) -> gpui::Div {
             window.start_window_move();
         }
     })
+}
+
+/// The bell's tilt, in radians, `d` of the way through a ring.
+fn swing(d: f32) -> f32 {
+    if d >= SHAKE {
+        return 0.;
+    }
+    let t = d / SHAKE;
+    (t * std::f32::consts::TAU * 3.).sin() * 0.35 * (1. - t)
 }
