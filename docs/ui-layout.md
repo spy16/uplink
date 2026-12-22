@@ -139,7 +139,7 @@ state and the open tasks; **Pull requests**, at most 4, open → draft → merge
 within each, each a card that opens the PR on a click or its number key (1–4); **Up next**, the first 3 open tasks, each
 led by an 18px avatar (the blip for the agent, the silhouette for a person, with the name for anyone but you).
 - States: default · hover (`fill.hover`) · selected+focused (`B.selection`) · selected+unfocused (`selection.inactive_*`).
-- Hints: `↵ Open · J K Move · P Focus · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
+- Hints: `↵ Open · J K Move · P Focus · ⇧F Focus only · 1–4 Open PR · F Filter · D Defer · T Add task · S Start agent · X Close · ⌘N New unit · ⌘⇧J Next on you · ⌘K Commands`.
 
 ## 3. Command palette (overlay on any screen; ⌘K)
 

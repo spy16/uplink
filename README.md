@@ -83,7 +83,8 @@ own terminal.
 | `⌘K` | command palette: every action, every unit |
 | `⌘N` | new unit |
 | `j` `k` `↵` | move on the board, open a unit |
-| `⌘⇧J` | the next unit on you |
+| `⌘⇧J` | the next unit on you; in focus mode, the next focus unit |
+| `⇧F` | focus mode: the board shows only the Focus units |
 | `⌘T` | stream ↔ terminal |
 | `⌘↵` | start the unit's agent |
 | `d` `t` `x` `p` | defer, add a task, close, add to Focus |
