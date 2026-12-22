@@ -54,7 +54,7 @@ xattr -dr com.apple.quarantine /Applications/Uplink.app
 
 ```sh
 git clone https://github.com/spy16/uplink && cd uplink
-scripts/bundle.sh                     # target/Uplink.app, ad-hoc signed
+scripts/bundle.sh                     # target/Uplink.app, signed by $UPLINK_SIGN (default uplink-dev) or ad-hoc
 cp -R target/Uplink.app /Applications/
 ```
 
