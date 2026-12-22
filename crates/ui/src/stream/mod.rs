@@ -29,7 +29,7 @@ use similar::{ChangeTag, TextDiff};
 use uplink_api::core::transcript::{
     self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
 };
-use uplink_api::core::{session, time};
+use uplink_api::core::{config, session, time};
 use uplink_api::{Attach, Locate};
 
 use crate::appearance::{self, Appearance};
@@ -48,6 +48,8 @@ const STEP_GAP: f32 = 2.;
 const PROMPT_LINES: usize = 18;
 /// Images Claude Code attaches when their path is pasted.
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// What you typed and did not send, a file per session, under `~/.uplink`.
+const DRAFTS: &str = "drafts";
 /// Where a pasted image is written, for its path to be sent.
 const PASTES: &str = "uplink-images";
 const THUMB: f32 = 56.;
@@ -114,16 +116,24 @@ impl Stream {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            TextareaState::new(window, cx)
+            let mut c = TextareaState::new(window, cx)
                 .placeholder("Message Claude…")
                 .auto_grow(1, 10)
-                .submit_on_enter(true)
-        });
-        let sub = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = event {
-                this.send(window, cx);
+                .submit_on_enter(true);
+            if let Ok(text) = std::fs::read_to_string(draft(&attach.session)) {
+                c.set_value(text, window, cx);
             }
+            c
         });
+        let sub = cx.subscribe_in(
+            &composer,
+            window,
+            |this, c, event, window, cx| match event {
+                InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+                InputEvent::Change => keep(&this.session, &c.read(cx).value()),
+                _ => {}
+            },
+        );
         let list = ListState::new(0, ListAlignment::Bottom, px(600.));
         list.set_follow_mode(FollowMode::Tail);
         let this = cx.entity().downgrade();
@@ -168,13 +178,17 @@ impl Stream {
         }
         let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
+        let sent = name.clone();
         let composer = self.composer.clone();
         self.jump();
         ctx::act(
             window,
             cx,
             move |_, _| session::send_with(&name, &images, &text).map_err(anyhow::Error::msg),
-            move |_, window, cx| composer.update(cx, |c, cx| c.set_value("", window, cx)),
+            move |_, window, cx| {
+                composer.update(cx, |c, cx| c.set_value("", window, cx));
+                keep(&sent, "");
+            },
         );
         cx.notify();
     }
@@ -1767,6 +1781,28 @@ fn home(s: &str) -> String {
     match std::env::var("HOME") {
         Ok(h) if !h.is_empty() => s.replace(&h, "~"),
         _ => s.to_string(),
+    }
+}
+
+fn draft(session: &str) -> PathBuf {
+    config::base_path()
+        .with_file_name(DRAFTS)
+        .join(format!("{session}.md"))
+}
+
+/// Writes `text` as `session`'s draft; an empty one removes it.
+fn keep(session: &str, text: &str) {
+    let path = draft(session);
+    let kept = match text.is_empty() {
+        true => std::fs::remove_file(&path).or_else(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        }),
+        false => std::fs::create_dir_all(path.parent().unwrap_or(&path))
+            .and_then(|()| std::fs::write(&path, text)),
+    };
+    if let Err(e) = kept {
+        eprintln!("uplink: draft {}: {e}", path.display());
     }
 }
 
