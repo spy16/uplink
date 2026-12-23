@@ -514,6 +514,18 @@ pub fn head(key: &str, env: &Env) -> Result<String> {
     Ok(pr["head"]["sha"].as_str().unwrap_or_default().to_string())
 }
 
+/// The open PRs stacked with `key` in its repo, bottom first: each one's
+/// base branch is the head branch of one below it.
+pub fn stack(key: &str, env: &Env) -> Result<Vec<Key>> {
+    let (owner, name, number) = split(key).ok_or_else(|| Error::Invalid {
+        what: "a PR".into(),
+        value: key.to_string(),
+    })?;
+    stacked(owner, name, number, |q| {
+        http::read(&format!("/repos/{owner}/{name}/pulls{q}"), None, env)
+    })
+}
+
 /// Open PRs, not drafts and not `viewer`'s, in repos still in use, updated
 /// on or after `since` (`YYYY-MM-DD`) when set, for each of `scopes`: search
 /// qualifiers such as `repo:o/r`. At most 100 a scope, the latest updated.
@@ -886,6 +898,66 @@ fn split(key: &str) -> Option<(&str, &str, u32)> {
     Some((owner, name, number.parse().ok()?))
 }
 
+/// [`stack`], with `pulls` reading `/repos/{owner}/{name}/pulls{q}`.
+fn stacked(
+    owner: &str,
+    name: &str,
+    number: u32,
+    pulls: impl Fn(&str) -> Result<Value>,
+) -> Result<Vec<Key>> {
+    let branch = |p: &Value, side: &str| p[side]["ref"].as_str().unwrap_or_default().to_string();
+    let num = |p: &Value| p["number"].as_u64().unwrap_or_default() as u32;
+    let open = |filter: String| -> Result<Vec<Value>> {
+        let found = pulls(&format!("?state=open&per_page=100&{filter}"))?;
+        Ok(found.as_array().cloned().unwrap_or_default())
+    };
+    let me = pulls(&format!("/{number}"))?;
+    let mut seen = vec![number];
+    let mut below = Vec::new();
+    let mut base = branch(&me, "base");
+    while let Some(p) = open(format!("head={owner}:{}", escape(&base)))?
+        .into_iter()
+        .next()
+    {
+        if seen.contains(&num(&p)) {
+            break;
+        }
+        seen.push(num(&p));
+        below.push(num(&p));
+        base = branch(&p, "base");
+    }
+    below.reverse();
+    let mut above = Vec::new();
+    let mut heads = vec![branch(&me, "head")];
+    while let Some(head) = heads.pop() {
+        for p in open(format!("base={}", escape(&head)))? {
+            if !seen.contains(&num(&p)) {
+                seen.push(num(&p));
+                above.push(num(&p));
+                heads.push(branch(&p, "head"));
+            }
+        }
+    }
+    Ok(below
+        .into_iter()
+        .chain([number])
+        .chain(above)
+        .map(|n| format!("{owner}/{name}#{n}"))
+        .collect())
+}
+
+/// `s` as a query value.
+fn escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -893,6 +965,35 @@ mod tests {
 
     const ME: &str = "spy16";
     const KEY: &str = "acme/feed#1";
+
+    #[test]
+    fn a_stack_runs_from_its_bottom_to_its_top() {
+        let pr = |n: u32, base: &str, head: &str| json!({"number": n, "base": {"ref": base}, "head": {"ref": head}});
+        let prs = [
+            pr(1, "main", "a"),
+            pr(2, "a", "b"),
+            pr(3, "b", "c"),
+            pr(4, "b", "d"),
+            pr(5, "main", "e"),
+        ];
+        let pulls = |q: &str| -> Result<Value> {
+            if let Some(n) = q.strip_prefix('/') {
+                return Ok(prs[n.parse::<usize>().unwrap() - 1].clone());
+            }
+            let (side, branch) = match q.rsplit_once("&head=acme:") {
+                Some((_, b)) => ("head", b),
+                None => ("base", q.rsplit_once("&base=").unwrap().1),
+            };
+            let hits = prs.iter().filter(|p| p[side]["ref"] == branch);
+            Ok(Value::Array(hits.cloned().collect()))
+        };
+        let stack = |n| stacked("acme", "feed", n, pulls).unwrap();
+        let keys =
+            |ns: &[u32]| -> Vec<Key> { ns.iter().map(|n| format!("acme/feed#{n}")).collect() };
+        assert_eq!(stack(2), keys(&[1, 2, 3, 4]));
+        assert_eq!(stack(3), keys(&[1, 2, 3]));
+        assert_eq!(stack(5), keys(&[5]));
+    }
 
     fn node(author: &str, timeline: Value) -> Value {
         json!({
