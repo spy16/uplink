@@ -225,8 +225,9 @@ pub fn live(space: &Space, id: &str) -> bool {
 }
 
 /// Where `pr` stands for a re-review. One is due once, since your last
-/// review, the author pushed or resolved more threads, and either no thread
-/// is open or a push is [`PUSH_WAIT_MS`] past your review. Never after you
+/// review, the author pushed, resolved more threads or answered yours, and
+/// either no thread is open, every open thread you started is answered, or a
+/// push is [`PUSH_WAIT_MS`] past your review. Never after you
 /// approved, never past `max_rounds`, never twice in one state.
 pub fn next(pr_review: &PrReview, pr: &Pr, max_rounds: u32, now_ms: i64) -> Next {
     let (Some(draft), Some(mine)) = (&pr_review.draft, &pr.mine) else {
@@ -234,7 +235,17 @@ pub fn next(pr_review: &PrReview, pr: &Pr, max_rounds: u32, now_ms: i64) -> Next
     };
     let pushed = mine.commit != pr.head && draft.head != pr.head;
     let resolved = pr_review.resolved.is_some_and(|n| pr.resolved > n);
-    if mine.state == "APPROVED" || pr.head.is_empty() || !(pushed || resolved) {
+    let reviewed = Some(mine.at.as_str())
+        .filter(|at| !at.is_empty())
+        .or(draft.submitted.as_deref())
+        .and_then(time::from_rfc3339);
+    let replied = pr
+        .answered
+        .as_deref()
+        .and_then(time::from_rfc3339)
+        .zip(reviewed)
+        .is_some_and(|(answered, reviewed)| answered > reviewed);
+    if mine.state == "APPROVED" || pr.head.is_empty() || !(pushed || resolved || replied) {
         return Next::Quiet;
     }
     if pr_review.asked.as_deref() == Some(state(pr).as_str()) {
@@ -243,13 +254,9 @@ pub fn next(pr_review: &PrReview, pr: &Pr, max_rounds: u32, now_ms: i64) -> Next
     if pr_review.round >= max_rounds {
         return Next::Capped;
     }
-    let reviewed = Some(mine.at.as_str())
-        .filter(|at| !at.is_empty())
-        .or(draft.submitted.as_deref())
-        .and_then(time::from_rfc3339);
     let due_ms = reviewed.filter(|_| pushed).map(|at| at + PUSH_WAIT_MS);
     match due_ms {
-        _ if pr.unresolved == 0 => Next::Due,
+        _ if pr.unresolved == 0 || (replied && pr.waiting == 0) => Next::Due,
         Some(due) if now_ms >= due => Next::Due,
         _ => Next::Open { due_ms },
     }
@@ -266,7 +273,10 @@ pub fn take(mut draft: Draft, auto: bool, rules: &str) -> Draft {
 
 /// What a round asked of `pr` is recorded as in [`PrReview::asked`].
 pub fn state(pr: &Pr) -> String {
-    format!("{}:{}", pr.head, pr.resolved)
+    match &pr.answered {
+        Some(at) => format!("{}:{}:{at}", pr.head, pr.resolved),
+        None => format!("{}:{}", pr.head, pr.resolved),
+    }
 }
 
 /// What a re-review of `key` is asked with: the author pushed past `since`
@@ -274,7 +284,7 @@ pub fn state(pr: &Pr) -> String {
 pub fn again(key: &str, since: &str, head: &str, open: u32) -> String {
     match (since == head, open) {
         (true, _) => format!(
-            "Re-review {key}: no new commits since {since}, but the author resolved threads, and none is open."
+            "Re-review {key}: no new commits since {since}, but the author resolved or answered threads. Read their replies first."
         ),
         (false, 0) => format!("Re-review {key}: new commits since {since}, and no thread is open."),
         (false, n) => {
@@ -501,6 +511,8 @@ mod tests {
             deletions: 0,
             unresolved,
             resolved: 0,
+            waiting: 0,
+            answered: None,
             mine: mine.map(|(state, commit)| Mine {
                 state: state.into(),
                 commit: commit.into(),
@@ -577,6 +589,23 @@ mod tests {
         assert!(!due(&asked, &resolved), "asked in this state");
         resolved.resolved = 3;
         assert!(due(&asked, &resolved), "a new state");
+    }
+
+    #[test]
+    fn answering_every_thread_you_started_asks_a_round_without_a_push() {
+        let r = drafted(1, Some("a"));
+        let mut answered = pr("a", Some(("CHANGES_REQUESTED", "a")), 2);
+        answered.answered = Some(time::to_rfc3339(SOON));
+        assert!(due(&r, &answered));
+        let mut one_waits = answered.clone();
+        one_waits.waiting = 1;
+        assert!(!due(&r, &one_waits), "a thread still waits on the author");
+        let mut before = answered.clone();
+        before.answered = Some(time::to_rfc3339(REVIEWED - 1_000));
+        assert!(!due(&r, &before), "answered before your review");
+        let mut asked = drafted(1, Some("a"));
+        asked.asked = Some(state(&answered));
+        assert!(!due(&asked, &answered), "asked in this state");
     }
 
     #[test]
