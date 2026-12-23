@@ -49,6 +49,8 @@ pub struct Row {
     pub working: bool,
     /// Pinned for this week.
     pub week: bool,
+    /// Stands: never closed.
+    pub pinned: bool,
     pub kind: Kind,
     pub target: Target,
 }

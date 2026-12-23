@@ -8,7 +8,7 @@ use uplink_api::units::Units;
 use uplink_api::core::{time, when};
 
 use super::{board_route, unit_route};
-use crate::{Command, ctx, fmt, navigate, prompt, prompt_described, prompt_previewed};
+use crate::{Command, boards, ctx, fmt, navigate, prompt, prompt_described, prompt_previewed};
 
 /// Runs `f` on the workspace on show, off the main thread, toasting any
 /// error.
@@ -122,8 +122,33 @@ pub fn week(slug: &str, on: bool, window: &mut Window, cx: &mut App) {
     with_units(window, cx, move |u| u.week(&slug, on));
 }
 
+fn pin(slug: &str, on: bool, window: &mut Window, cx: &mut App) {
+    let slug = slug.to_string();
+    with_units(window, cx, move |u| u.pin(&slug, on));
+}
+
 /// The palette's entries for one unit.
-pub fn for_unit(slug: &str) -> Vec<Command> {
+pub fn for_unit(slug: &str, cx: &App) -> Vec<Command> {
+    let id = format!("unit:{slug}");
+    let pinned = boards::get(cx)
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .any(|r| r.id == id && r.pinned);
+    let g = slug.to_string();
+    let mut out = units(slug);
+    out.push(
+        Command::new(
+            "This unit",
+            if pinned { "Unpin" } else { "Pin" },
+            move |w, cx| pin(&g, !pinned, w, cx),
+        )
+        .icon(IconName::Pin),
+    );
+    out
+}
+
+fn units(slug: &str) -> Vec<Command> {
     let s = |slug: &str| slug.to_string();
     let (a, b, c, d, e, f) = (s(slug), s(slug), s(slug), s(slug), s(slug), s(slug));
     vec![

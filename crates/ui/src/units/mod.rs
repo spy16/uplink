@@ -8,6 +8,7 @@ mod unit;
 
 use gpui::{App, KeyBinding, Window, actions, prelude::*};
 use gpui_kit::assets::IconName as AnyIcon;
+use uplink_api::core::control;
 use uplink_api::{Kind, Lane, Row, Target};
 
 use crate::{
@@ -35,16 +36,34 @@ impl UiPlugin for Core {
     }
 
     fn pages(&self, cx: &App) -> Vec<Page> {
-        let on_you = Some(board::count(&boards::get(cx), Lane::YourTurn));
-        vec![Page {
+        let board = boards::get(cx);
+        let on_you = Some(board::count(&board, Lane::YourTurn));
+        let mut pinned: Vec<&Row> = board
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .filter(|r| r.pinned && r.id != format!("unit:{}", control::NAME))
+            .collect();
+        pinned.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut out = vec![Page {
             route: board_route(),
             title: "Board".into(),
-            icon: gpui_kit::assets::IconName::Inbox,
+            icon: AnyIcon::Inbox,
             pinned: false,
             badge: on_you,
             live: None,
             alert: false,
-        }]
+        }];
+        out.extend(pinned.into_iter().map(|r| Page {
+            route: unit_route(r.id.trim_start_matches("unit:")),
+            title: r.id.trim_start_matches("unit:").to_string().into(),
+            icon: AnyIcon::Folder,
+            pinned: true,
+            badge: (r.lane == Lane::YourTurn).then_some(1),
+            live: Some(r.live),
+            alert: false,
+        }));
+        out
     }
 
     fn open(&self, route: &Route, window: &mut Window, cx: &mut App) -> Option<Box<dyn AnyScreen>> {

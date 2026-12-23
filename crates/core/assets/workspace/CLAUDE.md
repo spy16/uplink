@@ -79,6 +79,7 @@ uplink new <title…>                       # uplink picks the slug
 uplink task ls|add|done|undo|mark <slug> …
 uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
 uplink surface <slug>
+uplink pin <slug> [--off]                 # stands, never closed: control, a weekly report
 uplink close <slug> -m <what happened>    # stops the agent, moves the unit to closed/
 uplink reopen <slug>                      # moves closed/<slug> back to units/, open
 uplink send <slug> [text…]                # hand another unit's agent something, text on stdin; `control` reaches control

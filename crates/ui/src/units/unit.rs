@@ -405,8 +405,8 @@ impl Screen for UnitScreen {
     }
 
     /// The unit's actions, then its PRs: `pr:` narrows to them.
-    fn commands(&self, _: &App) -> Vec<crate::Command> {
-        let mut out = commands::for_unit(&self.slug);
+    fn commands(&self, cx: &App) -> Vec<crate::Command> {
+        let mut out = commands::for_unit(&self.slug, cx);
         if let Some(view) = &self.view {
             out.extend(view.prs.iter().map(pr_command));
         }

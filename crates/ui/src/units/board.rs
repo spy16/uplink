@@ -604,7 +604,7 @@ impl Screen for BoardScreen {
             "Remove from Focus"
         };
         let pin = slug.clone();
-        let mut out = commands::for_unit(&slug);
+        let mut out = commands::for_unit(&slug, cx);
         out.push(
             crate::Command::new("This unit", title, move |w, cx| {
                 commands::week(&pin, on, w, cx)

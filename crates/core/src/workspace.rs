@@ -979,6 +979,14 @@ impl Workspace {
         })
     }
 
+    /// Pins a unit so it stands and is never closed, or unpins it.
+    pub fn set_pinned(&self, slug: &str, on: bool) -> Result<Unit> {
+        self.update(slug, |d| match on {
+            true => d.set_front(unit::PINNED, "true"),
+            false => d.remove_front(unit::PINNED),
+        })
+    }
+
     /// Closes a unit: stops its agent and moves its folder, whole, to
     /// `closed/`.
     pub fn close(&self, slug: &str, conclusion: &str) -> Result<Unit> {
