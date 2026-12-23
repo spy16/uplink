@@ -169,6 +169,7 @@ impl Plugin for Reviews {
                 live: false,
                 working: false,
                 week: false,
+                pinned: false,
                 kind: Kind::Pr,
                 target: Target::Plugin {
                     plugin: ID,
@@ -194,6 +195,7 @@ impl Plugin for Reviews {
             live: reviews.iter().any(|r| r.live),
             working: reviewing > 0,
             week: false,
+            pinned: false,
             kind: Kind::Pr,
             target: Target::Plugin {
                 plugin: ID,

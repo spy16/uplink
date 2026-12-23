@@ -225,6 +225,12 @@ impl<'a> Units<'a> {
         Ok(())
     }
 
+    pub fn pin(&self, slug: &str, on: bool) -> Result<()> {
+        self.ws.set_pinned(slug, on)?;
+        self.changed(slug);
+        Ok(())
+    }
+
     pub fn close(&self, slug: &str, conclusion: &str) -> Result<()> {
         self.ws.close(slug, conclusion)?;
         self.changed(slug);
@@ -377,6 +383,7 @@ impl<'a> Units<'a> {
             },
             asking: e.item.asking || turn == Turn::Asking,
             fresh: on_you && !e.working() && e.item.unread(),
+            pinned: u.pinned(),
             mark: e.item.mark,
             live: e.live,
             working: e.working(),

@@ -69,6 +69,12 @@ enum Cmd {
         #[arg(long)]
         off: bool,
     },
+    /// Pin a unit so it stands and is never closed, or unpin it with --off.
+    Pin {
+        slug: String,
+        #[arg(long)]
+        off: bool,
+    },
     /// Close a unit with what came of it.
     Close {
         slug: String,
@@ -368,6 +374,7 @@ fn exec(cli: Cli) -> Result<()> {
         } => units.defer(&slug, when.as_deref().unwrap_or(""), &message)?,
         Cmd::Surface { slug } => units.surface(&slug)?,
         Cmd::Week { slug, off } => units.week(&slug, !off)?,
+        Cmd::Pin { slug, off } => units.pin(&slug, !off)?,
         Cmd::Close { slug, message } => units.close(&slug, &message)?,
         Cmd::Reopen { slug } => units.reopen(&slug)?,
         Cmd::Start { slug } => {
