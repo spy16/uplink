@@ -466,8 +466,14 @@ impl Workspace {
         let mut keys: Vec<github::Key> = Vec::new();
         for pr in prs {
             let key = self.review_key(pr)?;
-            if !keys.contains(&key) {
-                keys.push(key);
+            let stack = github::stack(&key, &self.space.env).unwrap_or_else(|e| {
+                eprintln!("uplink: the stack of {key}: {e}");
+                vec![key]
+            });
+            for key in stack {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
             }
         }
         let Some(first) = keys.first() else {
@@ -476,16 +482,8 @@ impl Workspace {
                 value: String::new(),
             });
         };
-        if let Some(r) = self.review_of(first)
-            && keys.iter().all(|k| r.pr(k).is_some())
-        {
-            return Ok((r, false));
-        }
-        if let Some((key, r)) = keys
-            .iter()
-            .find_map(|k| self.review_of(k).map(|r| (k.clone(), r)))
-        {
-            return Err(Error::InReview { key, id: r.id });
+        if let Some(r) = keys.iter().find_map(|k| self.review_of(k)) {
+            return self.join_review(r, &keys);
         }
         let internal = self.root.join(INTERNAL);
         let review = review::Review {
@@ -1671,6 +1669,38 @@ impl Workspace {
             what: "a PR".into(),
             value: pr.to_string(),
         })
+    }
+
+    /// Adds to `r` the `keys` it lacks, and tells its session; true when it
+    /// added any.
+    fn join_review(
+        &self,
+        mut r: review::Review,
+        keys: &[github::Key],
+    ) -> Result<(review::Review, bool)> {
+        let new: Vec<github::Key> = keys.iter().filter(|k| r.pr(k).is_none()).cloned().collect();
+        if new.is_empty() {
+            return Ok((r, false));
+        }
+        if let Some((key, other)) = new
+            .iter()
+            .find_map(|k| self.review_of(k).map(|o| (k.clone(), o)))
+        {
+            return Err(Error::InReview { key, id: other.id });
+        }
+        r.prs.extend(new.iter().map(|key| review::PrReview {
+            key: key.clone(),
+            round: 1,
+            ..review::PrReview::default()
+        }));
+        self.keep_review(&r)?;
+        self.refresh_prs_soon()?;
+        let text = format!(
+            "{} joined this review: stacked with its PRs. Hand over a draft for each.",
+            new.join(", ")
+        );
+        review::tell(&self.root, &self.space, &*self.agent, &r, &text)?;
+        Ok((r, true))
     }
 
     /// Writes `r`, or, with no PR left, drops it and stops its session.
