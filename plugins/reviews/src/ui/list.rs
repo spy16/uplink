@@ -102,7 +102,8 @@ impl ReviewsScreen {
     fn relist(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().to_lowercase();
         let terms: Vec<&str> = query.split_whitespace().collect();
-        let lane = &appearance::get(cx).base.lane;
+        let base = &appearance::get(cx).base;
+        let lane = &base.lane;
         let rows = |prs: &mut dyn Iterator<Item = &PrView>| {
             let mut rows: Vec<(bool, Turn, Item)> = prs
                 .filter_map(|p| found(p, &terms).map(|whole| (!whole, turn(p), Item(p.clone()))))
@@ -137,15 +138,21 @@ impl ReviewsScreen {
         } else {
             let section = |title: &str, color, of: Turn| ListSection {
                 title: title.to_string().into(),
-                color: Some(color),
+                color,
                 aside: None,
                 foldable: false,
                 rows: rows(&mut self.prs().filter(|p| turn(p) == of)),
             };
             vec![
-                section("Needs you", lane.needs_you.0, Turn::You),
-                section("Reviewing", lane.working.0, Turn::Agent),
-                section("With authors", lane.owed.0, Turn::Author),
+                section(
+                    "Ready to approve",
+                    Some(base.status.ok.color.0),
+                    Turn::Ready,
+                ),
+                section("Needs you", Some(lane.needs_you.0), Turn::You),
+                section("Reviewing", Some(lane.working.0), Turn::Agent),
+                section("With authors", Some(lane.owed.0), Turn::Author),
+                section("Waiting merge", None, Turn::Merge),
             ]
         };
         self.list.update(cx, |l, cx| l.set_sections(sections, cx));
@@ -382,19 +389,18 @@ impl Row for Item {
                 14.,
                 cx,
             ),
-            Turn::You if draft.is_some_and(|d| d.blocking()) => {
-                icon(IconName::CircleAlert, s.warn.color.0, &a)
-            }
-            Turn::You => icon(IconName::CircleCheck, s.ok.color.0, &a),
+            Turn::You => icon(IconName::CircleAlert, s.warn.color.0, &a),
+            Turn::Ready => icon(IconName::CircleCheck, s.ok.color.0, &a),
             Turn::Author => icon(IconName::Clock, a.base.lane.owed.0, &a),
+            Turn::Merge => icon(IconName::CircleCheck, quiet, &a),
         };
         let severity =
             |of: &str| draft.map_or(0, |d| d.kept().filter(|c| c.severity == of).count());
         let blocking = severity("blocking");
         let since = match turn(p) {
             Turn::Agent => p.redraft(),
-            Turn::You => draft.map(|d| d.at.as_str()),
-            Turn::Author => draft.and_then(|d| d.submitted.as_deref()),
+            Turn::You | Turn::Ready => draft.map(|d| d.at.as_str()),
+            Turn::Author | Turn::Merge => draft.and_then(|d| d.submitted.as_deref()),
         };
         let checks = match p.checks.as_deref() {
             Some("passing") => Some(icon(IconName::CircleCheck, s.ok.color.0, &a)),
@@ -424,7 +430,9 @@ impl Row for Item {
                             .child(p.title.clone()),
                     )
                     .when_some(
-                        p.raised.clone().filter(|_| turn(p) == Turn::You),
+                        p.raised
+                            .clone()
+                            .filter(|_| matches!(turn(p), Turn::You | Turn::Ready)),
                         |el, why| {
                             el.child(
                                 a.text(div(), &types.meta)
@@ -517,19 +525,25 @@ impl Row for Item {
 /// Whose move a PR waits on, in the order the list shows them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Turn {
+    /// A draft with nothing blocking, for you to approve.
+    Ready,
     /// A draft you have not submitted.
     You,
     /// Its session is drafting.
     Agent,
     /// Submitted; the author is next.
     Author,
+    /// You approved it.
+    Merge,
 }
 
 fn turn(p: &PrView) -> Turn {
     match p.section() {
         _ if p.redraft().is_some() => Turn::Agent,
         Section::Reviewing => Turn::Agent,
-        Section::Draft => Turn::You,
+        Section::Draft if p.draft.as_ref().is_some_and(|d| d.blocking()) => Turn::You,
+        Section::Draft => Turn::Ready,
+        Section::Submitted if p.mine.as_ref().is_some_and(|m| m.state == "APPROVED") => Turn::Merge,
         Section::Submitted => Turn::Author,
     }
 }
