@@ -546,7 +546,7 @@ fn progress(p: &PrView) -> Option<String> {
         Next::Open { due_ms: Some(due) } => {
             format!("pushed · {open} · re-review {}", fmt::ago(due))
         }
-        Next::Open { due_ms: None } => format!("{open} · re-review once resolved"),
+        Next::Open { due_ms: None } => format!("{open} · re-review once resolved or answered"),
         Next::Due => "re-review due".into(),
         Next::Asked => "re-review asked".into(),
         Next::Capped => "changed · rounds spent, R to review again".into(),

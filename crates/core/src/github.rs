@@ -106,6 +106,12 @@ pub struct Pr {
     pub unresolved: u32,
     #[serde(default)]
     pub resolved: u32,
+    /// Open threads you started whose last comment is yours.
+    #[serde(default)]
+    pub waiting: u32,
+    /// When someone last answered an open thread you started, RFC 3339.
+    #[serde(default)]
+    pub answered: Option<String>,
     /// Your latest submitted review.
     #[serde(default)]
     pub mine: Option<Mine>,
@@ -673,7 +679,9 @@ fn query(items: &[(&Key, bool)], base: Option<&Cache>, viewer: &str) -> String {
         q.push_str(&format!(
             " p{i}: repository(owner: {owner:?}, name: {name:?}) {{ pullRequest(number: {number}) \
              {{ state isDraft title reviewDecision url updatedAt headRefOid additions deletions \
-             author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved }} }} \
+             author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved \
+             opener: comments(first: 1) {{ nodes {{ author {{ login }} }} }} \
+             latest: comments(last: 1) {{ nodes {{ author {{ login }} createdAt }} }} }} }} \
              mine: reviews(last: 1, author: {viewer:?}, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) \
              {{ nodes {{ state submittedAt commit {{ oid }} }} }} \
              commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{timeline} }} }}"
@@ -715,6 +723,8 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
         deletions: node["deletions"].as_u64().unwrap_or_default() as u32,
         unresolved: threads(node, false),
         resolved: threads(node, true),
+        waiting: 0,
+        answered: None,
         mine: node["mine"]["nodes"][0]["state"]
             .as_str()
             .map(|state| Mine {
@@ -723,6 +733,7 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
                 at: str_of(&node["mine"]["nodes"][0]["submittedAt"]),
             }),
     };
+    (pr.waiting, pr.answered) = answers(node, viewer);
     let Some(old) = old else {
         pr.cursor = str_of(&node["updatedAt"]);
         return (pr, Vec::new());
@@ -850,6 +861,30 @@ fn read_run(body: &Value) -> Run {
     }
 }
 
+/// Of the open threads `viewer` started: how many end with their comment,
+/// and when the latest that ends with someone else's got it.
+fn answers(node: &Value, viewer: &str) -> (u32, Option<String>) {
+    let login = |t: &Value, at: &str| t[at]["nodes"][0]["author"]["login"].as_str() == Some(viewer);
+    let mut waiting = 0;
+    let mut answered: Option<String> = None;
+    let open = node["reviewThreads"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["isResolved"].as_bool() == Some(false) && login(t, "opener"));
+    for t in open {
+        if login(t, "latest") {
+            waiting += 1;
+            continue;
+        }
+        let at = str_of(&t["latest"]["nodes"][0]["createdAt"]);
+        if answered.as_ref().is_none_or(|a| at > *a) {
+            answered = Some(at);
+        }
+    }
+    (waiting, answered)
+}
+
 fn threads(node: &Value, resolved: bool) -> u32 {
     node["reviewThreads"]["nodes"]
         .as_array()
@@ -893,6 +928,28 @@ mod tests {
 
     const ME: &str = "spy16";
     const KEY: &str = "acme/feed#1";
+
+    #[test]
+    fn a_thread_you_started_is_answered_when_its_last_comment_is_not_yours() {
+        let thread = |resolved, opener: &str, latest: &str, at: &str| {
+            json!({
+                "isResolved": resolved,
+                "opener": {"nodes": [{"author": {"login": opener}}]},
+                "latest": {"nodes": [{"author": {"login": latest}, "createdAt": at}]},
+            })
+        };
+        let node = json!({"reviewThreads": {"nodes": [
+            thread(false, ME, ME, "2026-10-01T00:00:00Z"),
+            thread(false, ME, "dev", "2026-10-02T00:00:00Z"),
+            thread(false, ME, "dev", "2026-10-03T00:00:00Z"),
+            thread(true, ME, "dev", "2026-10-04T00:00:00Z"),
+            thread(false, "other", "dev", "2026-10-05T00:00:00Z"),
+        ]}});
+        assert_eq!(
+            answers(&node, ME),
+            (1, Some("2026-10-03T00:00:00Z".to_string()))
+        );
+    }
 
     fn node(author: &str, timeline: Value) -> Value {
         json!({
