@@ -39,6 +39,8 @@ uplink task add <slug> <reviewer> review repo#123       # someone else's review
 uplink task add <slug> you merge repo#123               # or the person's
 ```
 
+When you learn it merged before uplink says so — the person told you, or you merged it — tick the task that names it then, and uplink skips its own notice.
+
 ## Don't
 
 - Approve or merge — that is the person's, unless they asked.

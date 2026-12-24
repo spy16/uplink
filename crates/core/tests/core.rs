@@ -306,3 +306,38 @@ fn a_closed_unit_frees_its_focus_pin() {
     ws.set_week(&extra, true).unwrap();
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn a_merge_the_agent_already_ticked_is_not_sent_to_it() {
+    let root = scratch("ticked");
+    let ws = Workspace::create(&root).unwrap();
+    let u = ws.new_unit("Gap").unwrap();
+    ws.add_task(&u.slug, Actor::You, None, "merge acme/web#1")
+        .unwrap();
+    let internal = root.join(".uplink");
+    let outbox = internal.join("feedback.state.json");
+    let news = format!(
+        r#"{{"{}": [{{"key": "acme/web#1", "kind": "merged", "by": null}}]}}"#,
+        u.slug
+    );
+    std::fs::write(
+        internal.join("prs.state.json"),
+        r#"{"version": 4, "fetched_ms": 0, "prs": {"acme/web#1": {"state": "merged", "title": "", "review": null, "url": "", "merged": "2026-10-01T00:00:00Z"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(&outbox, &news).unwrap();
+    let waiting = || {
+        std::fs::read_to_string(&outbox)
+            .unwrap()
+            .contains("acme/web#1")
+    };
+
+    ws.note_tick(&u.slug, 0, "uplink-other").unwrap();
+    ws.deliver_feedback().unwrap();
+    assert!(waiting());
+
+    ws.note_tick(&u.slug, 0, &format!("uplink-{}", u.slug))
+        .unwrap();
+    ws.deliver_feedback().unwrap();
+    assert!(!waiting());
+}
