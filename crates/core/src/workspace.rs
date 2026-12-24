@@ -65,6 +65,8 @@ const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 const SLACK_SKILL: &str = "uplink-slack";
 const FEEDBACK_LOCK: &str = "feedback.lock";
+/// When each unit's agent last ticked a task naming a PR, by `slug owner/repo#n`.
+const TICKED: &str = "ticked.state.json";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
 /// are what an agent leaves in a unit's folder, and they carry whatever it
 /// was debugging.
@@ -749,11 +751,23 @@ impl Workspace {
         if outbox.0.is_empty() {
             return Ok(Vec::new());
         }
+        let prs = self.prs();
+        let ticked = store::read_map(&self.internal(TICKED));
         let mut reached = Vec::new();
         outbox.0.retain(|slug, events| {
             let Ok(u) = self.unit(slug) else {
                 return false;
             };
+            events.retain(|n| {
+                let News::Github(e) = n else { return true };
+                !n.known(
+                    ticked.get(&format!("{slug} {}", e.key)).copied(),
+                    prs.prs.get(&e.key).and_then(|p| p.merged.as_deref()),
+                )
+            });
+            if events.is_empty() {
+                return false;
+            }
             match u.state() {
                 State::Closed => return false,
                 // Surfacing restarts its agent; delivery follows at its prompt.
@@ -917,6 +931,32 @@ impl Workspace {
         self.update(slug, |d| {
             d.tick(index);
         })
+    }
+
+    /// Notes that `session` ticked a task, when it is the unit's own agent, so
+    /// a merge it has already dealt with is not news to it.
+    pub fn note_tick(&self, slug: &str, index: usize, session: &str) -> Result<()> {
+        if session::slug_of(&self.space, session) != Some(slug) {
+            return Ok(());
+        }
+        let u = self.unit(slug)?;
+        let keys: Vec<_> = u
+            .tasks()
+            .get(index)
+            .into_iter()
+            .flat_map(|t| &t.refs)
+            .filter_map(|r| self.pr_key(r))
+            .collect();
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
+        let path = self.internal(TICKED);
+        let mut ticked = store::read_map(&path);
+        for key in keys {
+            ticked.insert(format!("{slug} {key}"), time::now_ms());
+        }
+        store::write_map(&path, &ticked)
     }
 
     /// Unticks one — for the tick that was wrong, not for undoing work.

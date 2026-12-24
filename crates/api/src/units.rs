@@ -204,6 +204,11 @@ impl<'a> Units<'a> {
         Ok(())
     }
 
+    /// Notes that the agent session named `session` ticked a task.
+    pub fn note_tick(&self, slug: &str, index: usize, session: &str) -> Result<()> {
+        Ok(self.ws.note_tick(slug, index, session)?)
+    }
+
     /// `when` is `2d`, `monday`, `9am`, RFC 3339, or empty for indefinitely.
     pub fn defer(&self, slug: &str, when: &str, because: &str) -> Result<()> {
         let until = when::parse(when, time::now_ms()).map_err(|e| anyhow!(e))?;

@@ -97,6 +97,9 @@ pub struct Pr {
     /// failing twice on one commit is one event.
     #[serde(default)]
     pub failed_head: Option<String>,
+    /// When it merged, RFC 3339.
+    #[serde(default)]
+    pub merged: Option<String>,
     #[serde(default)]
     pub additions: u32,
     #[serde(default)]
@@ -690,7 +693,7 @@ fn query(items: &[(&Key, bool)], base: Option<&Cache>, viewer: &str) -> String {
         };
         q.push_str(&format!(
             " p{i}: repository(owner: {owner:?}, name: {name:?}) {{ pullRequest(number: {number}) \
-             {{ state isDraft title reviewDecision url updatedAt headRefOid additions deletions \
+             {{ state isDraft title reviewDecision url updatedAt mergedAt headRefOid additions deletions \
              author {{ login }} reviewThreads(first: {THREADS}) {{ nodes {{ isResolved \
              opener: comments(first: 1) {{ nodes {{ author {{ login }} }} }} \
              latest: comments(last: 1) {{ nodes {{ author {{ login }} createdAt }} }} }} }} \
@@ -731,6 +734,7 @@ fn read_pr(key: &str, node: &Value, old: Option<&Pr>, viewer: &str) -> (Pr, Vec<
         checks: checks.map(str::to_string),
         cursor: old.map(|o| o.cursor.clone()).unwrap_or_default(),
         failed_head: old.and_then(|o| o.failed_head.clone()),
+        merged: node["mergedAt"].as_str().map(str::to_string),
         additions: node["additions"].as_u64().unwrap_or_default() as u32,
         deletions: node["deletions"].as_u64().unwrap_or_default() as u32,
         unresolved: threads(node, false),

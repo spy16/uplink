@@ -885,7 +885,12 @@ fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
             mark,
         } => units.add_task(&slug, &who, mark, &what.join(" "))?,
         TaskCmd::Mark { slug, n, mark } => units.mark_task(&slug, index(n)?, mark)?,
-        TaskCmd::Done { slug, n } => units.set_done(&slug, index(n)?, true)?,
+        TaskCmd::Done { slug, n } => {
+            units.set_done(&slug, index(n)?, true)?;
+            if let Ok(session) = std::env::var(agent::SESSION_ENV) {
+                units.note_tick(&slug, index(n)?, &session)?;
+            }
+        }
         TaskCmd::Undo { slug, n } => units.set_done(&slug, index(n)?, false)?,
     }
     Ok(())

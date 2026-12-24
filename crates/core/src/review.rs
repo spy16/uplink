@@ -507,6 +507,7 @@ mod tests {
             checks: None,
             cursor: String::new(),
             failed_head: None,
+            merged: None,
             additions: 0,
             deletions: 0,
             unresolved,

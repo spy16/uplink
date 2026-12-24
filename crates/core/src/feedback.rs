@@ -13,7 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::github::{Event, Kind};
-use crate::{Error, Result, store};
+use crate::{Error, Result, store, time};
 
 // ===== constants =====
 
@@ -77,6 +77,16 @@ impl News {
             Self::Github(e) => e.kind.actionable(),
             Self::Slack(_) => true,
         }
+    }
+
+    /// Whether the agent has this already: it ticked a task naming the PR at
+    /// `ticked`, after the PR merged.
+    pub fn known(&self, ticked: Option<i64>, merged: Option<&str>) -> bool {
+        let Self::Github(e) = self else { return false };
+        matches!(e.kind, Kind::Merged | Kind::Approved)
+            && ticked
+                .zip(merged.and_then(time::from_rfc3339))
+                .is_some_and(|(ticked, merged)| ticked >= merged)
     }
 }
 
@@ -182,6 +192,19 @@ mod tests {
             kind,
             by: by.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_merge_is_known_once_its_task_is_ticked_after_it() {
+        let at = "2026-12-24T18:49:03Z";
+        let ms = time::from_rfc3339(at).unwrap();
+        let merged = News::Github(ev("a/b#1", Kind::Merged, None));
+        assert!(merged.known(Some(ms + 16_000), Some(at)));
+        assert!(!merged.known(Some(ms - 1_000), Some(at)));
+        assert!(!merged.known(None, Some(at)));
+        assert!(!merged.known(Some(ms), None));
+        let comment = News::Github(ev("a/b#1", Kind::Comments(1), Some("alex")));
+        assert!(!comment.known(Some(ms + 16_000), Some(at)));
     }
 
     #[test]
