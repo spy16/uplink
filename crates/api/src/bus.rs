@@ -32,7 +32,7 @@ pub enum Event {
         workspace: String,
         event: github::Event,
     },
-    /// A message in a Slack thread a unit watches.
+    /// A Slack message on its way to a unit.
     Slack { workspace: String, reply: Reply },
 }
 

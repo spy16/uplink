@@ -67,7 +67,7 @@ views and plugins subscribe with a filter.
   the PRs under review and what units watch: PRs and issues in one GraphQL call per 15, runs over REST at most
   every 30 s until they finish. The poll runs at most every `[github] poll_secs` (15 s by default) and widens
   so it spends at most a fifth of the hourly GraphQL points; under a fifth left, it waits for the reset.
-- **Slack** publishes the messages in watched threads as they arrive over Socket Mode. It never polls.
+- **Slack** publishes the messages it routes to a unit as they arrive over Socket Mode. It never polls.
 - **Watches** (`uplink watch <slug> pr|issue|run|slack …`) live in `.uplink/watches.state.json`. A merge,
   close or finished run ends them; a closed unit's are not polled.
 - News for a unit waits in `.uplink/feedback.state.json` until its agent is at its prompt. A unit's own PRs

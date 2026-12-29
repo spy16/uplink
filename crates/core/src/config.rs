@@ -133,6 +133,9 @@ pub struct Slack {
     pub bot_token: Option<String>,
     pub app_token: Option<String>,
     pub user_id: Option<String>,
+    /// The unit that hears tags and DMs in threads no unit watches; control
+    /// when absent, and then only the person's.
+    pub unit: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

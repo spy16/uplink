@@ -1,5 +1,5 @@
 use anyhow::Result;
-use uplink_api::core::control::{self, Source};
+use uplink_api::core::control;
 use uplink_api::core::{Turn, Workspace};
 
 use uplink_api::{Host, Plugin};
@@ -29,6 +29,6 @@ pub fn working(host: &Host, ws: &str) -> bool {
 
 /// Types `text` at control's prompt, starting it if it is down.
 pub fn tell(host: &Host, ws: &str, text: &str) -> Result<()> {
-    host.core(ws)?.tell_control(text, &Source::you())?;
+    host.core(ws)?.tell_control(text)?;
     Ok(())
 }

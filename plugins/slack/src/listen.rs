@@ -1,14 +1,14 @@
-//! The Socket Mode connection: the person's mentions and DMs go to the
-//! default workspace's control, with the thread they sit in and the command
-//! that answers them. Anyone else gets a 🤐 and nothing more. A message in a
-//! thread a unit watches goes on the bus, and to that unit, whoever wrote it.
+//! The Socket Mode connection. A message in a thread a unit watches goes to
+//! that unit, whoever wrote it. Any other tag of the person or the bot, and any
+//! other DM to the bot, goes to `[slack] unit`. Without one, control hears the
+//! person alone, and anyone else who tags the bot gets a 🤐.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use slack_morphism::prelude::*;
-use uplink_api::core::control::Source;
+use uplink_api::core::control;
 use uplink_api::core::feedback::{News, Reply};
 use uplink_api::{Event, Host};
 
@@ -16,16 +16,19 @@ use crate::{Keys, client};
 
 // ===== constants =====
 
-/// Socket Mode sends an event again when the ack is late or a connection
-/// drops; the last few ids catch those.
+/// A message comes again when the ack is late or a connection drops, and as two
+/// events when it tags the bot; the last few catch those.
 const SEEN: usize = 256;
 const RETRY: Duration = Duration::from_secs(30);
-/// Earlier thread messages handed to control with a message.
+/// Earlier thread messages handed over with a message.
 const CONTEXT: usize = 30;
 const REPLIES_LIMIT: u16 = 200;
 const ACK: &str = "eyes";
 const FAILED: &str = "x";
 const REFUSED: &str = "zipper_mouth_face";
+const TITLE: &str = "Slack";
+const BRIEF: &str = "Watches Slack for the person: every tag of them or the bot, and every DM to the bot, \
+                     that no unit watches the thread of. Follow the `uplink-slack` skill.";
 
 // ===== public API =====
 
@@ -39,14 +42,18 @@ pub fn start(host: Arc<Host>) {
     let Some(workspace) = host.each().next().map(|(name, _)| name.to_string()) else {
         return eprintln!("uplink: slack: no workspace to send to");
     };
+    let unit = host.config().slack.as_ref().and_then(|s| s.unit.clone());
     let state = State {
         host,
         workspace,
+        unit,
         keys,
         seen: Arc::default(),
         names: Arc::default(),
-        telling: Arc::default(),
     };
+    if let Err(e) = state.fallback() {
+        eprintln!("uplink: slack: {e:#}");
+    }
     let spawned = std::thread::Builder::new()
         .name("uplink-slack".into())
         .spawn(move || {
@@ -69,15 +76,14 @@ pub fn start(host: Arc<Host>) {
 struct State {
     host: Arc<Host>,
     workspace: String,
+    /// `[slack] unit`.
+    unit: Option<String>,
     keys: Keys,
     seen: Arc<Mutex<VecDeque<String>>>,
     /// `@name` for a user id, `#name` for a channel id.
     names: Arc<Mutex<HashMap<String, String>>>,
-    /// Control's prompt takes one paste at a time.
-    telling: Arc<Mutex<()>>,
 }
 
-/// A mention or a DM, as both arrive.
 struct Message {
     user: String,
     channel: String,
@@ -85,6 +91,15 @@ struct Message {
     thread: Option<String>,
     text: String,
     dm: bool,
+    /// It tags the bot, or is a DM to it.
+    to_bot: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Take,
+    Refuse,
+    Skip,
 }
 
 async fn listen(state: State) {
@@ -114,64 +129,37 @@ async fn on_push(
     let Some(state) = states.read().await.get_user_state::<State>().cloned() else {
         return Ok(());
     };
-    if state.seen(&event.event_id.0) {
-        return Ok(());
-    }
-    if let SlackEventCallbackBody::Message(m) = &event.event
-        && m.subtype.is_none()
-        && m.sender.bot_id.is_none()
-        && let (Some(user), Some(channel), Some(thread)) =
-            (&m.sender.user, &m.origin.channel, &m.origin.thread_ts)
-        && state.watched(&channel.0, &thread.0)
-    {
-        let m = Message {
-            user: user.0.clone(),
-            channel: channel.0.clone(),
-            ts: m.origin.ts.0.clone(),
-            thread: Some(thread.0.clone()),
-            text: m
-                .content
-                .as_ref()
-                .and_then(|c| c.text.clone())
-                .unwrap_or_default(),
-            dm: false,
-        };
-        tokio::spawn(async move { publish(&state, &client, m).await });
-        return Ok(());
-    }
     let message = match event.event {
-        SlackEventCallbackBody::AppMention(m)
-            if !m.channel.0.starts_with('D')
-                && !m
-                    .origin
-                    .thread_ts
-                    .as_ref()
-                    .is_some_and(|t| state.watched(&m.channel.0, &t.0)) =>
-        {
-            Message {
-                user: m.user.0,
-                channel: m.channel.0,
-                ts: m.origin.ts.0,
-                thread: m.origin.thread_ts.map(|t| t.0),
-                text: m.content.text.unwrap_or_default(),
-                dm: false,
-            }
-        }
+        SlackEventCallbackBody::AppMention(m) => Message {
+            user: m.user.0,
+            dm: m.channel.0.starts_with('D'),
+            channel: m.channel.0,
+            ts: m.origin.ts.0,
+            thread: m.origin.thread_ts.map(|t| t.0),
+            text: text(m.content),
+            to_bot: true,
+        },
         SlackEventCallbackBody::Message(m)
-            if m.subtype.is_none()
-                && m.sender.bot_id.is_none()
-                && m.origin.channel_type.as_ref().is_some_and(|t| t.0 == "im") =>
+            if m.sender.bot_id.is_none()
+                && matches!(
+                    m.subtype,
+                    None | Some(
+                        SlackMessageEventType::FileShare | SlackMessageEventType::ThreadBroadcast
+                    )
+                ) =>
         {
             let (Some(user), Some(channel)) = (m.sender.user, m.origin.channel) else {
                 return Ok(());
             };
+            let dm = m.origin.channel_type.is_some_and(|t| t.0 == "im");
             Message {
                 user: user.0,
                 channel: channel.0,
                 ts: m.origin.ts.0,
                 thread: m.origin.thread_ts.map(|t| t.0),
-                text: m.content.and_then(|c| c.text).unwrap_or_default(),
-                dm: true,
+                text: m.content.map(text).unwrap_or_default(),
+                dm,
+                to_bot: dm,
             }
         }
         _ => return Ok(()),
@@ -182,85 +170,44 @@ async fn on_push(
 }
 
 async fn handle(state: &State, client: &SlackHyperClient, m: Message) {
-    if m.user != state.keys.owner {
+    let watched = m
+        .thread
+        .as_ref()
+        .is_some_and(|t| state.watched(&m.channel, t));
+    let verdict = m.verdict(&state.keys.owner, watched, state.unit.is_some());
+    if verdict == Verdict::Skip || state.seen(&format!("{} {}", m.channel, m.ts)) {
+        return;
+    }
+    if verdict == Verdict::Refuse {
         return react(state, client, &m, REFUSED).await;
     }
-    let (body, from) = compose(state, client, &m).await;
-    let thread = match (&m.thread, m.dm) {
-        (Some(t), _) => Some(t.as_str()),
-        (None, true) => None,
-        (None, false) => Some(m.ts.as_str()),
-    };
-    let reply = match thread {
-        Some(t) => format!("uplink slack reply {} --thread {t}", m.channel),
-        None => format!("uplink slack reply {}", m.channel),
-    };
-    let source = Source::from(from, Some(reply));
-    let told = {
+    let reply = compose(state, client, &m, watched).await;
+    let routed = {
         let state = state.clone();
-        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            let _one = state.telling.lock().unwrap_or_else(|e| e.into_inner());
-            Ok(state
-                .host
-                .core(&state.workspace)?
-                .tell_control(&body, &source)?)
-        })
-        .await
+        tokio::task::spawn_blocking(move || state.route(reply)).await
     };
-    let mark = match told {
-        Ok(Ok(())) => ACK,
-        Ok(Err(e)) => {
-            eprintln!("uplink: slack: telling control: {e:#}");
-            FAILED
-        }
+    let mark = match routed.map_err(anyhow::Error::from).flatten() {
+        Ok(()) => ACK,
         Err(e) => {
-            eprintln!("uplink: slack: telling control: {e}");
+            eprintln!("uplink: slack: routing {} {}: {e:#}", m.channel, m.ts);
             FAILED
         }
     };
-    react(state, client, &m, mark).await;
-}
-
-/// A message in a watched thread: on the bus, and in the outbox of each unit
-/// that watches it.
-async fn publish(state: &State, client: &SlackHyperClient, m: Message) {
-    let mut ids: BTreeSet<String> = users(&m.text).into_iter().collect();
-    ids.insert(m.user.clone());
-    let names = state.resolve(client, ids).await;
-    let reply = Reply {
-        user: names.get(&m.user).cloned().unwrap_or(m.user.clone()),
-        text: render(&m.text, &names),
-        channel: m.channel.clone(),
-        thread: m.thread.clone().unwrap_or_default(),
-        ts: m.ts.clone(),
-    };
-    let state = state.clone();
-    let routed = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        state
-            .host
-            .core(&state.workspace)?
-            .route(&News::Slack(reply.clone()))?;
-        state.host.publish(Event::Slack {
-            workspace: state.workspace.clone(),
-            reply,
-        });
-        Ok(())
-    })
-    .await;
-    match routed {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => eprintln!("uplink: slack: a watched thread: {e:#}"),
-        Err(e) => eprintln!("uplink: slack: a watched thread: {e}"),
+    if m.to_bot && m.user == state.keys.owner {
+        react(state, client, &m, mark).await;
     }
 }
 
-/// The text control reads, and where it came from: `slack · #ops`.
-async fn compose(state: &State, client: &SlackHyperClient, m: &Message) -> (String, String) {
+/// The message as its unit reads it, with the thread before it unless the unit
+/// watches that.
+async fn compose(state: &State, client: &SlackHyperClient, m: &Message, watched: bool) -> Reply {
+    let yours = m.user == state.keys.owner;
     let earlier = match &m.thread {
-        Some(t) if *t != m.ts => thread(state, client, &m.channel, t, &m.ts).await,
+        Some(t) if !watched => thread(state, client, &m.channel, t, &m.ts).await,
         _ => Vec::new(),
     };
     let mut ids: BTreeSet<String> = users(&m.text).into_iter().collect();
+    ids.insert(m.user.clone());
     for (user, text) in &earlier {
         ids.insert(user.clone());
         ids.extend(users(text));
@@ -268,23 +215,45 @@ async fn compose(state: &State, client: &SlackHyperClient, m: &Message) -> (Stri
     if !m.dm {
         ids.insert(m.channel.clone());
     }
-    let names = state.resolve(client, ids).await;
-
-    let mut body = render(strip_mentions(&m.text), &names);
-    if !earlier.is_empty() {
-        body.push_str("\n\nEarlier in the thread:");
-        for (user, text) in &earlier {
-            let who = names.get(user).map_or(user.as_str(), String::as_str);
-            let text = render(text, &names).replace('\n', "\n  ");
-            body.push_str(&format!("\n- {who}: {text}"));
-        }
+    let mut names = state.resolve(client, ids).await;
+    if let Some(name) = names.get_mut(&state.keys.owner) {
+        name.push_str(" (the person)");
     }
-    let from = if m.dm {
-        "slack · DM".to_string()
-    } else {
-        format!("slack · {}", names.get(&m.channel).unwrap_or(&m.channel))
-    };
-    (body, from)
+    let name = |id: &String| names.get(id).unwrap_or(id).clone();
+    Reply {
+        user: name(&m.user),
+        text: render(&m.text, &names),
+        place: match m.dm {
+            true => "DM".into(),
+            false => name(&m.channel),
+        },
+        yours,
+        watched,
+        link: permalink(state, client, m).await,
+        earlier: earlier
+            .iter()
+            .map(|(user, text)| (name(user), render(text, &names)))
+            .collect(),
+        thread: match &m.thread {
+            Some(t) => t.clone(),
+            None if m.dm && yours => String::new(),
+            None => m.ts.clone(),
+        },
+        channel: m.channel.clone(),
+        ts: m.ts.clone(),
+    }
+}
+
+async fn permalink(state: &State, client: &SlackHyperClient, m: &Message) -> Option<String> {
+    let req = SlackApiChatGetPermalinkRequest::new(
+        SlackChannelId(m.channel.clone()),
+        SlackTs(m.ts.clone()),
+    );
+    let link = client
+        .open_session(&state.keys.bot)
+        .chat_get_permalink(&req)
+        .await;
+    Some(link.ok()?.permalink.to_string())
 }
 
 /// The last `CONTEXT` messages of a thread before `before`, as (user, text).
@@ -334,11 +303,60 @@ async fn react(state: &State, client: &SlackHyperClient, m: &Message, name: &str
     }
 }
 
+/// What it says, and that it came with files, which only Slack shows.
+fn text(content: SlackMessageContent) -> String {
+    let mut text = content.text.unwrap_or_default();
+    match content.files.map_or(0, |f| f.len()) {
+        0 => {}
+        1 => text.push_str(" (1 file attached)"),
+        n => text.push_str(&format!(" ({n} files attached)")),
+    }
+    text
+}
+
+impl Message {
+    /// `watched`: a unit watches its thread. `unit`: `[slack] unit` is set.
+    fn verdict(&self, owner: &str, watched: bool, unit: bool) -> Verdict {
+        let yours = self.user == owner;
+        let tags = !yours && users(&self.text).iter().any(|u| u == owner);
+        match () {
+            _ if watched => Verdict::Take,
+            _ if self.to_bot && (yours || unit) => Verdict::Take,
+            _ if tags && unit => Verdict::Take,
+            _ if self.to_bot => Verdict::Refuse,
+            _ => Verdict::Skip,
+        }
+    }
+}
+
 impl State {
     fn watched(&self, channel: &str, thread: &str) -> bool {
         self.host
             .core(&self.workspace)
-            .is_ok_and(|w| w.watches_thread(channel, thread))
+            .is_ok_and(|w| !w.thread_units(channel, thread).is_empty())
+    }
+
+    /// The unit for what no unit watches, made if there is none.
+    fn fallback(&self) -> anyhow::Result<String> {
+        let ws = self.host.core(&self.workspace)?;
+        let unit = match self.unit.as_deref() {
+            Some(slug) if slug != control::NAME => ws.ensure_pinned(slug, TITLE, BRIEF)?,
+            _ => ws.ensure_control()?,
+        };
+        Ok(unit.slug)
+    }
+
+    /// Puts `reply` in its unit's outbox, and on the bus.
+    fn route(&self, reply: Reply) -> anyhow::Result<()> {
+        let fallback = self.fallback()?;
+        self.host
+            .core(&self.workspace)?
+            .route(&News::Slack(reply.clone()), Some(&fallback))?;
+        self.host.publish(Event::Slack {
+            workspace: self.workspace.clone(),
+            reply,
+        });
+        Ok(())
     }
 
     /// Records `id`; true if it was already there.
@@ -443,16 +461,6 @@ fn tokens(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|s| s.split_once('>').map(|(t, _)| t))
 }
 
-/// `text` without the mentions it opens with: `<@bot> do it` is `do it`.
-fn strip_mentions(text: &str) -> &str {
-    let mut rest = text.trim_start();
-    while let Some(after) = rest.strip_prefix("<@") {
-        let Some(end) = after.find('>') else { break };
-        rest = after[end + 1..].trim_start();
-    }
-    rest
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,10 +477,38 @@ mod tests {
             render(text, &names),
             "@alex see #ops and #infra, ask <@U2|bob>: <https://x.io|x>"
         );
-        assert_eq!(
-            strip_mentions(" <@B1> <@B2|bot>  do it <@U1>"),
-            "do it <@U1>"
-        );
         assert_eq!(render("a < b", &names), "a < b");
+    }
+
+    #[test]
+    fn tags_go_to_the_slack_unit_and_watched_threads_to_their_own() {
+        const ME: &str = "U1";
+        let m = |user: &str, text: &str, to_bot| Message {
+            user: user.into(),
+            channel: "C1".into(),
+            ts: "2".into(),
+            thread: Some("1".into()),
+            text: text.into(),
+            dm: false,
+            to_bot,
+        };
+        let watched = m("U2", "done", false);
+        assert_eq!(watched.verdict(ME, true, false), Verdict::Take);
+        assert_eq!(watched.verdict(ME, false, true), Verdict::Skip);
+
+        let tag = m("U2", "<@U1> is this done?", false);
+        assert_eq!(tag.verdict(ME, false, true), Verdict::Take);
+        assert_eq!(tag.verdict(ME, false, false), Verdict::Skip);
+
+        let theirs = m("U2", "<@B1> hi", true);
+        assert_eq!(theirs.verdict(ME, false, true), Verdict::Take);
+        assert_eq!(theirs.verdict(ME, false, false), Verdict::Refuse);
+
+        let mine = m(ME, "<@B1> hi", true);
+        assert_eq!(mine.verdict(ME, false, false), Verdict::Take);
+        assert_eq!(
+            m(ME, "note to <@U1>", false).verdict(ME, false, true),
+            Verdict::Skip
+        );
     }
 }

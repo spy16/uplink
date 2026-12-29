@@ -1,6 +1,8 @@
 //! The behaviours that would bite: the turn table, the deferral round trip,
 //! and link repair after a note moves.
 
+use uplink_core::feedback::{News, Reply};
+use uplink_core::watch::Subject;
 use uplink_core::{Actor, State, Turn, Workspace};
 
 fn scratch(label: &str) -> std::path::PathBuf {
@@ -340,4 +342,39 @@ fn a_merge_the_agent_already_ticked_is_not_sent_to_it() {
         .unwrap();
     ws.deliver_feedback().unwrap();
     assert!(!waiting());
+}
+
+#[test]
+fn a_slack_message_goes_to_the_open_unit_watching_its_thread_else_the_fallback() {
+    let root = scratch("slack-route");
+    let ws = Workspace::create(&root).unwrap();
+    let slack = ws.ensure_pinned("slack", "Slack", "").unwrap();
+    assert!(slack.pinned());
+    assert!(ws.ensure_pinned("No Slug", "", "").is_err());
+    let u = ws.new_unit("Checkout is slow").unwrap();
+    let thread = Subject::Slack {
+        channel: "C1".into(),
+        thread: "1".into(),
+    };
+    ws.watch(&u.slug, thread).unwrap();
+    let message = |thread: &str| {
+        News::Slack(Reply {
+            channel: "C1".into(),
+            thread: thread.into(),
+            ts: "9".into(),
+            user: "@alex".into(),
+            text: "hi".into(),
+            place: "#ops".into(),
+            yours: false,
+            watched: false,
+            link: None,
+            earlier: Vec::new(),
+        })
+    };
+    let to = |thread: &str| ws.route(&message(thread), Some("slack")).unwrap();
+    assert_eq!(to("1"), std::slice::from_ref(&u.slug));
+    assert_eq!(to("2"), ["slack"]);
+
+    ws.close(&u.slug, "done").unwrap();
+    assert_eq!(to("1"), ["slack"]);
 }
