@@ -123,13 +123,6 @@ impl Todo {
         }
     }
 
-    fn check(&mut self, ws: &Workspace) -> Result<()> {
-        if let Some(slug) = &self.unit {
-            ws.unit(slug)?;
-        }
-        self.tidy()
-    }
-
     fn tidy(&mut self) -> Result<()> {
         self.title = self.title.split_whitespace().collect::<Vec<_>>().join(" ");
         if self.title.is_empty() {
@@ -138,7 +131,12 @@ impl Todo {
         if let (Some(a), Some(b)) = (self.after, self.before)
             && a >= b
         {
-            bail!("it can only start after it is due");
+            bail!("it can only start before it is due");
+        }
+        if let Some(link) = &self.link
+            && !["https://", "http://"].iter().any(|s| link.starts_with(s))
+        {
+            bail!("not a web address: {link}");
         }
         Ok(())
     }
@@ -215,7 +213,8 @@ pub fn sort(todos: &mut [Todo], now: i64) {
 /// Adds `todo` under an id of its own, which it returns.
 pub fn add(host: &Host, ws: &str, mut todo: Todo) -> Result<u32> {
     let w = host.core(ws)?;
-    todo.check(w)?;
+    open_unit(w, &todo)?;
+    todo.tidy()?;
     let _lock = lock(w)?;
     let mut todos = read(w)?;
     todo.id = todos.iter().map(|t| t.id).max().unwrap_or(0) + 1;
@@ -239,8 +238,12 @@ pub fn edit(
         .iter_mut()
         .find(|t| t.id == id)
         .with_context(|| missing(id))?;
+    let unit = todo.unit.clone();
     change(todo)?;
-    todo.check(w)?;
+    if todo.unit != unit {
+        open_unit(w, todo)?;
+    }
+    todo.tidy()?;
     write(w, todos)
 }
 
@@ -336,6 +339,15 @@ impl Plugin for Todos {
 }
 
 // ===== private =====
+
+/// Fails when `todo` names a unit that is not open. Only for a new name: a
+/// todo outlives its unit.
+fn open_unit(ws: &Workspace, todo: &Todo) -> Result<()> {
+    if let Some(slug) = &todo.unit {
+        ws.unit(slug)?;
+    }
+    Ok(())
+}
 
 #[derive(Default, Serialize, Deserialize)]
 struct File {
@@ -518,5 +530,16 @@ mod tests {
         assert!(t.tidy().is_ok());
         t.before = Some(now - HOUR);
         assert!(t.tidy().is_err());
+    }
+
+    #[test]
+    fn a_link_is_a_web_address() {
+        let link = |url: &str| {
+            let mut t = todo(1, None, None, Priority::Normal);
+            t.link = Some(url.into());
+            t.tidy().is_ok()
+        };
+        assert!(link("https://acme.slack.com/archives/C1/p2"));
+        assert!(!link("file:///Applications/Notes.app"));
     }
 }
