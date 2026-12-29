@@ -214,6 +214,11 @@ pub fn board_route() -> Route {
     Route::new(ID, "board")
 }
 
+/// A unit's creature as the board draws it, `size` px square and still.
+pub fn blip(slug: &str, size: f32, cx: &App) -> gpui::AnyElement {
+    avatar::blob(slug, size, None, false, cx)
+}
+
 /// Where a unit's page lives.
 pub fn unit_route(slug: &str) -> Route {
     Route::new(ID, format!("unit/{slug}"))

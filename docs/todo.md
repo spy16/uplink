@@ -31,7 +31,21 @@ On one line:
 
 ## On the screen
 
-SCREEN
+Todo in the sidebar. A checkbox is yours, a unit's creature is its agent's, a terminal is the system's.
+
+| key | does |
+|---|---|
+| `J` `K` | move |
+| `Space` | tick yours, or dismiss one that failed |
+| `A` | add, in one line |
+| `T` | when, and how often: `after 5pm by 8pm`, `every friday 5pm`, `clear` |
+| `P` | priority |
+| `R` | do an agent's or the system's now |
+| `↵` · `O` | its unit · its link |
+| `⌘⌫` | delete |
+| `M` | only mine |
+| `V` · `−` `+` | list or timeline · the timeline's range |
+| `L` | the week's log; there `Space` puts back one done or deleted |
 
 ## From the CLI
 
