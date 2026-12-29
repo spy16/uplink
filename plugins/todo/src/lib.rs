@@ -3,5 +3,9 @@
 //! person works through it on its screen.
 
 pub mod api;
+#[cfg(feature = "ui")]
+mod ui;
 
 pub use api::Todos;
+#[cfg(feature = "ui")]
+pub use ui::TodoUi;

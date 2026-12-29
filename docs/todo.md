@@ -21,6 +21,24 @@ The list runs Overdue, Now, Later today, Tomorrow, This week, Later. Within
 Now, what is due today comes first, then high priority, then the nearest
 deadline. A done todo leaves the file after 30 days.
 
+## On the screen
+
+The list groups them; `V` flips to the timeline, where each todo sits on a bar from `after` to `before` around a now line.
+
+| | |
+| --- | --- |
+| `J` `K` | move |
+| `Space` | done, or not done |
+| `A` | add, on one line: `Deploy billing after 5pm by 8pm !high` |
+| `T` | when: `after 5pm by 8pm`, `by friday`, `clear` |
+| `P` | priority: normal, high, low |
+| `↵` | go to its unit |
+| `O` | open its link |
+| `⌘⌫` | delete |
+| `V` | list or timeline |
+| `−` `+` | timeline: a longer or shorter range, 12 hours to 30 days |
+| `D` | list: show or fold Done |
+
 There are no notifications. For one, add a schedule:
 `uplink sched add "Deploy" "5pm" uplink slack notify "Deploy billing"`.
 

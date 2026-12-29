@@ -346,3 +346,48 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   the latest.
 - **States**: "Reading the session…" until the transcript is found; "Nothing said yet. Write below to start."
   when it is empty.
+
+## 12. Todo
+
+Toolbar: "Todo", subtitle `● 1 overdue  ● 4 now  ● 6 later` (danger, accent, tertiary). At the right: in the
+timeline its range with `− +` keycaps, then the segmented **List | Timeline** (3px padding, 24 high segments) and a
+`V` keycap. Sidebar: Todo, badge = overdue + now, red while anything is overdue.
+Content: **one panel**, every todo a row in the order to do them. The two views draw the same rows; the selection
+stays on its todo across the toggle, and the view and range last used are the ones the screen opens on.
+
+**List.** Labelled groups in the panel: **Overdue** (danger dot) and **Now** (accent dot) in `section`, then
+Later today · Tomorrow · This week · Later as quiet labels, and **Done** folded.
+
+Row 40 high, padding 10, gap 12: `18 tick | 1fr title and what it is about | when (mono, right)`.
+
+- **Title** `row_title`: semibold with a `high` pill (`status.warn` on its tint) at high priority, secondary at low,
+  tertiary and struck through when done.
+- **About**, after the title: an eye (review) or a bubble (answer) and who asked as an owner chip, the unit's slug
+  as a mono chip on `fill.raised`, an external-link icon when it has a link.
+- **When**: `by 16:06`, `17:00 – 20:00`, `after tomorrow 15:00`; `1h late` in danger once overdue; `done 8m` when done.
+
+**Timeline.** An axis 30 high over the rows (mono, tertiary; a date at midnight, else the hour; the time now in
+accent), tick hairlines and a 2px `accent.line` now line under them. Now sits a thirteenth of the way in; the range is
+12 hours · 24 hours (the usual) · 3 days · 7 days · 30 days ahead. No group headers, no done todos.
+
+Row 44 high: the tick, title, about and when sit on a 6px bar, and start where the bar does.
+
+| todo | bar |
+|---|---|
+| `after` and `before` | from one to the other |
+| no `after`, or one that has passed | from now, in accent: it can be done |
+| no `before` | fades out a tenth of the window on |
+| starts later | `text.tertiary` |
+| overdue | danger, from its deadline back to now; the title stays at now |
+| runs past an edge | cut square there |
+| starts past the right edge | no bar; the row ends at the right edge with a → |
+
+A row too long to start at its bar ends at the right edge.
+
+- **Add** (A, or ⌘K → *Add todo…*): the prompt (§9) with one line, `Deploy billing after 5pm by 8pm !high`, and under
+  it what was understood: `Deploy billing · 17:00 – 20:00 · high`. **When** (T) is the same for the selected todo's
+  times: `after 5pm by 8pm`, or `clear`.
+- **Empty** (in the timeline, also when all is done): centred, a 44px accent tile, "Nothing to do", `Press A
+  and say it in a line…`, and that agents and Slack fill it.
+- Hints: `J K Move · Space Done · A Add · T When · P Priority · ↵ Unit · O Link · ⌘⌫ Delete · V Timeline · D Show done`;
+  in the timeline `V List · − + Range`.

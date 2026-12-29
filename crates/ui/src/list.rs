@@ -32,6 +32,7 @@ pub trait Row: 'static {
 }
 
 pub struct Section<R> {
+    /// Empty for rows under no header.
     pub title: SharedString,
     /// A lane dot before the title; without one the title is a quiet label.
     pub color: Option<Hsla>,
@@ -137,7 +138,8 @@ impl<R: Row> List<R> {
         section.foldable && !self.unfolded.contains(&section.title)
     }
 
-    fn toggle_fold(&mut self, title: SharedString, cx: &mut Context<Self>) {
+    /// Opens the foldable section `title`, or folds it again.
+    pub fn toggle_fold(&mut self, title: SharedString, cx: &mut Context<Self>) {
         if !self.unfolded.remove(&title) {
             self.unfolded.insert(title);
         }
@@ -329,6 +331,7 @@ impl<R: Row> List<R> {
                     })
             })
             .collect();
+        let bare = section.title.is_empty();
         let section = if self.plain {
             div()
         } else {
@@ -337,7 +340,10 @@ impl<R: Row> List<R> {
         section
             .flex_shrink_0()
             .pb(px(if folded { 4. } else { 6. }))
-            .child(header)
+            .map(|el| match bare {
+                true => el.pt(px(6.)),
+                false => el.child(header),
+            })
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
     }
 }
