@@ -24,8 +24,8 @@ quitting the app, and `uplink attach` opens the same session from any terminal.
 - **Stream view.** A Claude session as a readable conversation, with its terminal one key (`⌘T`) away.
 - **PRs.** Each unit's PRs, with state and checks from `gh`. Hand PRs to a reviewer agent, keep or drop its draft
   comments, submit.
-- **Control, schedules, notes, Slack.** A front-desk agent for what has no unit yet, timed commands, durable notes
-  the agents keep, and a Slack bot that hands messages to your agents.
+- **Control, todos, notes, Slack.** A front-desk agent for what has no unit yet, one timed list of what you, your
+  agents and uplink itself have to do, durable notes the agents keep, and a Slack bot that hands messages to your agents.
 
 <p align="center"><img src="docs/images/stream.png" alt="A unit's agent in the stream view: its reply with a status card, folded steps, and the composer"></p>
 
@@ -141,7 +141,6 @@ slack = true                           # DM a card for each draft raised to you
 [plugins]                              # each on by default unless noted
 control = true
 reviews = true
-schedules = true
 notes = true
 slack = false                          # off by default
 sync = true                            # needs [git] sync too
@@ -154,8 +153,8 @@ theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
 - **Reviews**: hand PRs over from the Reviews page (`N`), from `⌘K` by pasting links, or
   `uplink review <pr>…`. Auto review rules: [docs/reviews.md](docs/reviews.md#the-review-loop).
 - **Slack**: a Socket Mode app, five steps: [docs/slack.md](docs/slack.md#set-up).
-- **Schedules**: `uplink sched add standup "30 9 * * 1-5" "uplink send standup 'Post the summary'"`, or
-  `.uplink/schedules.toml`. They run while the app is open.
+- **Todos**: `A` on the Todo screen, or `uplink todo add`. Yours wait for you to tick them; an agent's
+  (`--tell`) and a command (`--run`) happen at their time while the app is open: [docs/todo.md](docs/todo.md).
 - **Git sync**: a workspace that is a git clone, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
   what `.gitignore` lets through, rebases and pushes on that interval. Put scratch files under `.cache/`.
 

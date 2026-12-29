@@ -21,14 +21,13 @@ use crate::http;
 use crate::note::{self, Note};
 use crate::queue::Queue;
 use crate::review;
-use crate::schedule::{self, RunState, Schedule, States};
+use crate::schedule;
 use crate::session::{self, Space};
 use crate::skills;
 use crate::store;
 use crate::time;
 use crate::unit::{self, Phase, State, Unit};
 use crate::watch::{self, Subject, Watches};
-use crate::when;
 use crate::{Error, Result};
 
 // ===== constants =====
@@ -1431,7 +1430,7 @@ impl Workspace {
     }
 
     /// `text` as the unit's next input, starting its agent if it has to —
-    /// the one verb a schedule or a routed message needs.
+    /// the one verb a timer or a routed message needs.
     pub fn prompt(&self, slug: &str, text: &str) -> Result<()> {
         self.start(slug, Some(text)).map(|_| ())
     }
@@ -1455,213 +1454,7 @@ impl Workspace {
         )
     }
 
-    // ----- schedules -----
-
-    pub fn schedules(&self) -> Vec<Schedule> {
-        store::read(&self.internal(schedule::FILE))
-            .ok()
-            .and_then(|raw| toml::from_str::<schedule::File>(&raw).ok())
-            .map(|f| f.schedules)
-            .unwrap_or_default()
-    }
-
-    pub fn save_schedules(&self, list: &[Schedule]) -> Result<()> {
-        let body = toml::to_string_pretty(&schedule::File {
-            schedules: list.to_vec(),
-        })
-        .map_err(|e| Error::Invalid {
-            what: "schedules".into(),
-            value: e.to_string(),
-        })?;
-        store::write(&self.internal(schedule::FILE), &body)
-    }
-
-    pub fn run_states(&self) -> States {
-        store::read(&self.internal(schedule::STATE))
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
-    }
-
-    /// Runs every schedule entry that is due. One pass that returns; the
-    /// schedules plugin calls it on the host's tick.
-    pub fn run_schedules(&self) -> Result<Vec<(String, bool)>> {
-        let now = time::now_ms();
-        let mut fired = Vec::new();
-
-        let mut list = self.schedules();
-        let mut states = self.run_states();
-        let mut changed = false;
-
-        for entry in &mut list {
-            let key = entry.key();
-            let last = states.get(&key).and_then(|s| s.last_run);
-
-            // First sight stamps without firing, so a cron that predates this
-            // machine does not replay every occurrence it missed.
-            if last.is_none() {
-                states.entry(key).or_default().last_run = Some(now);
-                continue;
-            }
-            if self.inert(entry) || !entry.due(last, now) {
-                continue;
-            }
-
-            let scheduled = entry
-                .spec()
-                .and_then(|sp| match sp {
-                    schedule::Spec::At(at) => Some(at),
-                    schedule::Spec::Cron(c) => c.previous(now),
-                    schedule::Spec::Every(_) => last,
-                })
-                .unwrap_or(now);
-
-            let (ok, output) = self.run(entry, scheduled);
-            states.insert(
-                key,
-                RunState {
-                    last_run: Some(now),
-                    ok: Some(ok),
-                    output,
-                },
-            );
-            // A one-shot records that it fired in the tracked file, so it
-            // cannot fire again on another clone of the workspace.
-            if matches!(entry.spec(), Some(schedule::Spec::At(_))) {
-                entry.fired_at = Some(time::to_rfc3339(now));
-                changed = true;
-            }
-            fired.push((entry.title.clone(), ok));
-        }
-
-        if changed {
-            self.save_schedules(&list)?;
-        }
-        self.save_states(&states)?;
-        Ok(fired)
-    }
-
-    /// Turns an entry on or off. Its run state is untouched, so an entry
-    /// switched back on carries on from its last run rather than replaying.
-    pub fn set_enabled(&self, key: &str, on: bool) -> Result<()> {
-        let mut list = self.schedules();
-        let entry = list
-            .iter_mut()
-            .find(|s| s.key() == key)
-            .ok_or_else(|| Error::NoSuchSchedule(key.to_string()))?;
-        entry.enabled = on;
-        self.save_schedules(&list)
-    }
-
-    /// Adds an entry. Its `crontab` may also be a time a deferral takes
-    /// (`tomorrow 9am`, `2h`), which makes it a one-shot.
-    pub fn add_schedule(&self, mut entry: Schedule) -> Result<Schedule> {
-        if entry.spec().is_none() {
-            let at = when::parse(&entry.crontab, time::now_ms())
-                .ok()
-                .flatten()
-                .ok_or_else(|| Error::Invalid {
-                    what: "a when (cron, @every 1h, @ts <RFC3339>, or tomorrow 9am)".into(),
-                    value: entry.crontab.clone(),
-                })?;
-            entry.crontab = format!("@ts {}", time::to_rfc3339(at));
-        }
-        if let Some(slug) = &entry.unit {
-            self.unit(slug)?;
-        }
-        let mut list = self.schedules();
-        let key = entry.key();
-        if key.is_empty() || list.iter().any(|s| s.key() == key) {
-            return Err(Error::Invalid {
-                what: "a title no other schedule has".into(),
-                value: entry.title,
-            });
-        }
-        list.push(entry.clone());
-        self.save_schedules(&list)?;
-        Ok(entry)
-    }
-
-    pub fn remove_schedule(&self, key: &str) -> Result<()> {
-        let mut list = self.schedules();
-        let before = list.len();
-        list.retain(|s| s.key() != key);
-        if list.len() == before {
-            return Err(Error::NoSuchSchedule(key.to_string()));
-        }
-        self.save_schedules(&list)?;
-        let mut states = self.run_states();
-        states.remove(key);
-        self.save_states(&states)
-    }
-
-    /// Runs one entry now, whatever its schedule says — `uplink sched run`.
-    pub fn run_now(&self, key: &str) -> Result<bool> {
-        let entry = self
-            .schedules()
-            .into_iter()
-            .find(|s| s.key() == key)
-            .ok_or_else(|| Error::NoSuchSchedule(key.to_string()))?;
-        let (ok, output) = self.run(&entry, time::now_ms());
-        let mut states = self.run_states();
-        states.insert(
-            key.to_string(),
-            RunState {
-                last_run: Some(time::now_ms()),
-                ok: Some(ok),
-                output,
-            },
-        );
-        self.save_states(&states)?;
-        Ok(ok)
-    }
-
-    /// Why an entry will not fire even though it is enabled: its unit is
-    /// closed, or gone.
-    pub fn inert(&self, entry: &Schedule) -> bool {
-        match &entry.unit {
-            None => false,
-            Some(slug) => match self.unit(slug) {
-                Err(_) => true,
-                Ok(u) => u.state() == State::Closed,
-            },
-        }
-    }
-
     // ===== private =====
-
-    /// Through a shell, so an entry can be a pipeline. A unit-scoped entry
-    /// runs from that unit's folder.
-    fn run(&self, entry: &Schedule, scheduled: i64) -> (bool, String) {
-        let dir = entry
-            .unit
-            .as_ref()
-            .map(|s| self.root.join(UNITS).join(s))
-            .unwrap_or_else(|| self.root.clone());
-        let out = crate::spawn::command("sh", &self.space.env)
-            .arg("-c")
-            .arg(&entry.command)
-            .current_dir(&dir)
-            .env(schedule::SCHEDULED_AT, time::to_rfc3339(scheduled))
-            .env("UPLINK_WORKSPACE", &self.root)
-            .output();
-        match out {
-            Err(e) => (false, e.to_string()),
-            Ok(o) => {
-                let mut text = String::from_utf8_lossy(&o.stdout).to_string();
-                text.push_str(&String::from_utf8_lossy(&o.stderr));
-                (o.status.success(), tail(&text))
-            }
-        }
-    }
-
-    fn save_states(&self, states: &States) -> Result<()> {
-        let body = serde_json::to_string_pretty(states).map_err(|e| Error::Invalid {
-            what: "run state".into(),
-            value: e.to_string(),
-        })?;
-        store::write(&self.internal(schedule::STATE), &body)
-    }
 
     /// The open or deferred unit whose agent owns a PR's feedback: the one
     /// whose next open task names it, else the first that lists it. One
@@ -1829,21 +1622,6 @@ fn clone_repo(full: &str, into: &Path, env: &crate::spawn::Env) -> Result<()> {
         });
     }
     Ok(())
-}
-
-fn tail(text: &str) -> String {
-    const MAX: usize = 2000;
-    let t = text.trim();
-    if t.len() <= MAX {
-        return t.to_string();
-    }
-    let cut = t.len() - MAX;
-    let cut = t
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|i| *i >= cut)
-        .unwrap_or(t.len());
-    format!("…{}", &t[cut..])
 }
 
 fn split_anchor(target: &str) -> (&str, &str) {

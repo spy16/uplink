@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use uplink_api::core::workspace::INTERNAL;
-use uplink_api::core::{Workspace, store, time, when};
-use uplink_api::{Host, Plugin};
+use uplink_api::core::{Workspace, control, store, time};
+use uplink_api::{Host, Lane, Plugin, Row, Target};
+
+pub use crate::line::{deadline, parse, repeats, start};
+pub use crate::run::run_now;
 
 // ===== constants =====
 
@@ -12,23 +15,23 @@ pub const ID: &str = "todo";
 const DIR: &str = ".uplink/todo";
 const FILE: &str = "todo.toml";
 const LOCK: &str = "todo.lock";
+/// What happened lately. This machine's own, and out of git by its name.
+const LOG: &str = "todo.state.json";
 const SKILLS: &[(&str, &str)] = &[(
     "uplink-todo",
     include_str!("../assets/uplink-todo/SKILL.md"),
 )];
-const DAY: i64 = 86_400_000;
-/// How long a done todo stays in the file.
-const KEEP: i64 = 30 * DAY;
-/// A deadline that names a day and no time is the end of the working day.
-const DAY_ENDS: &str = "6pm";
-/// The most words a time runs to: `tomorrow 9:30 am`.
-const MOST_WORDS: usize = 3;
+pub(crate) const DAY: i64 = 86_400_000;
+pub(crate) const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/// How long the log goes back.
+const KEEP: i64 = 7 * DAY;
 
 // ===== public types =====
 
 pub struct Todos;
 
-/// One thing the person has to do. Times are Unix milliseconds, RFC 3339 on
+/// One thing to do at a time: the person's, an agent's when it has `tell`, or
+/// the system's when it has `run`. Times are Unix milliseconds, RFC 3339 on
 /// disk.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Todo {
@@ -38,7 +41,7 @@ pub struct Todo {
     pub kind: Kind,
     #[serde(default)]
     pub priority: Priority,
-    /// It cannot be done before this.
+    /// It cannot be done before this; an agent's or the system's happens then.
     #[serde(default, with = "stamp", skip_serializing_if = "Option::is_none")]
     pub after: Option<i64>,
     /// It is late from here on.
@@ -50,13 +53,56 @@ pub struct Todo {
     /// Where they asked, or what it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
-    /// The unit it belongs to.
+    /// The unit it belongs to; an agent's goes to that unit's agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// What the unit's agent is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tell: Option<String>,
+    /// The shell command that runs, in the unit's folder when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Cron, or `@every 1h`: once done it moves on to its next time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<String>,
+    /// uplink could not tell or run it the last time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
     #[serde(default, with = "stamp", skip_serializing_if = "Option::is_none")]
     pub added: Option<i64>,
-    #[serde(default, with = "stamp", skip_serializing_if = "Option::is_none")]
-    pub done: Option<i64>,
+}
+
+/// Who does a todo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    You,
+    Agent,
+    System,
+}
+
+/// One thing that happened to a todo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub at: i64,
+    pub what: What,
+    /// As it was then, which is what an undo puts back.
+    pub todo: Todo,
+    /// The end of what its command printed, or why it did not happen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum What {
+    Done,
+    /// Told to its unit's agent.
+    Told,
+    Ran,
+    Failed,
+    /// Its unit was closed.
+    Skipped,
+    Deleted,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,9 +125,10 @@ pub enum Priority {
     Low,
 }
 
-/// When a todo can be done, in the order the list shows them.
+/// When a todo is for, in the order the list shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
+    /// Late, or it failed.
     Overdue,
     Now,
     /// Later today.
@@ -90,18 +137,33 @@ pub enum Group {
     /// Within seven days.
     Week,
     Later,
-    Done,
 }
 
 // ===== public API =====
 
 impl Todo {
+    pub fn owner(&self) -> Owner {
+        match (&self.tell, &self.run) {
+            (Some(_), _) => Owner::Agent,
+            (_, Some(_)) => Owner::System,
+            _ => Owner::You,
+        }
+    }
+
+    /// When the person is late with it: past its deadline, or past the day it
+    /// was for.
+    pub fn late_at(&self) -> Option<i64> {
+        self.before.or(self.after.map(|a| day(a) + DAY))
+    }
+
     pub fn group(&self, now: i64) -> Group {
-        let midnight = time::day_start_local(now);
-        match (self.after, self.before) {
-            _ if self.done.is_some() => Group::Done,
-            (_, Some(before)) if before <= now => Group::Overdue,
-            (Some(after), _) if after > now => match (after - midnight) / DAY {
+        let late = match self.owner() {
+            Owner::You => self.late_at().is_some_and(|at| at <= now),
+            _ => self.failed,
+        };
+        match self.after {
+            _ if late => Group::Overdue,
+            Some(after) if after > now => match (after - day(now)) / DAY {
                 0 => Group::Today,
                 1 => Group::Tomorrow,
                 2..=6 => Group::Week,
@@ -111,16 +173,52 @@ impl Todo {
         }
     }
 
-    /// `17:00 – 20:00`, `after Fri 09:00`, `by tomorrow 18:00`; empty for one
-    /// with no times.
+    /// `17:00 – 20:00`, `after Fri 09:00`, `since 09:00`, `by tomorrow 18:00`,
+    /// and for what uplink does `17:00`; empty for one with no times.
     pub fn when(&self, now: i64) -> String {
-        match (self.after.filter(|a| *a > now), self.before) {
-            (Some(a), Some(b)) if day(a) == day(b) => format!("{} – {}", moment(a, now), clock(b)),
-            (Some(a), Some(b)) => format!("{} – {}", moment(a, now), moment(b, now)),
-            (Some(a), None) => format!("after {}", moment(a, now)),
-            (None, Some(b)) => format!("by {}", moment(b, now)),
+        match (self.after, self.before) {
+            (Some(a), _) if self.owner() != Owner::You => moment(a, now),
+            (Some(a), Some(b)) if a > now && day(a) == day(b) => {
+                format!("{} – {}", moment(a, now), clock(b))
+            }
+            (Some(a), Some(b)) if a > now => format!("{} – {}", moment(a, now), moment(b, now)),
+            (_, Some(b)) => format!("by {}", moment(b, now)),
+            (Some(a), None) if a > now => format!("after {}", moment(a, now)),
+            (Some(a), None) => format!("since {}", moment(a, now)),
             (None, None) => String::new(),
         }
+    }
+
+    /// Makes it repeat, `friday 5pm`, `weekday`, `2h` or cron, and puts it on
+    /// its first time. A day with no time takes the time it has. Nothing stops
+    /// it repeating.
+    pub fn every(&mut self, raw: &str, now: i64) -> Result<()> {
+        if raw.trim().is_empty() {
+            self.repeat = None;
+            return Ok(());
+        }
+        let repeat = crate::line::cadence(raw, self.after)
+            .with_context(|| format!("not a repeat: {raw}. Say friday 5pm, weekday, 2h or cron"))?;
+        let from = self.after.filter(|a| *a > now);
+        let at = crate::line::next(&repeat, from, now).context("it never comes")?;
+        while self.before.is_some_and(|b| b <= at) {
+            self.before = self.before.map(|b| b + DAY);
+        }
+        (self.after, self.repeat) = (Some(at), Some(repeat));
+        Ok(())
+    }
+
+    /// Moves a repeating todo on to its first time after `past`, with its
+    /// deadline as far behind; false for one that does not repeat.
+    pub(crate) fn advance(&mut self, past: i64) -> bool {
+        let next = self
+            .repeat
+            .as_deref()
+            .and_then(|r| crate::line::next(r, None, past));
+        let Some(at) = next else { return false };
+        self.before = self.before.map(|b| at + b - self.after.unwrap_or(b));
+        self.after = Some(at);
+        true
     }
 
     fn tidy(&mut self) -> Result<()> {
@@ -132,6 +230,15 @@ impl Todo {
             && a >= b
         {
             bail!("it can only start before it is due");
+        }
+        match self.owner() {
+            Owner::You => {}
+            _ if self.tell.is_some() && self.run.is_some() => {
+                bail!("it tells an agent or runs a command, not both")
+            }
+            _ if self.after.is_none() => bail!("uplink needs to know when: --after or --every"),
+            _ if self.before.is_some() => bail!("only a todo of the person's has a deadline"),
+            _ => {}
         }
         if let Some(link) = &self.link
             && !["https://", "http://"].iter().any(|s| link.starts_with(s))
@@ -183,13 +290,25 @@ impl Group {
             Group::Tomorrow => "Tomorrow",
             Group::Week => "This week",
             Group::Later => "Later",
-            Group::Done => "Done",
         }
     }
 }
 
-/// Every todo in the order to do them: by group, then what is due today, then
-/// by priority, then by time. Done ones are last, the latest first.
+impl What {
+    pub fn name(&self) -> &'static str {
+        match self {
+            What::Done => "done",
+            What::Told => "told",
+            What::Ran => "ran",
+            What::Failed => "failed",
+            What::Skipped => "skipped",
+            What::Deleted => "deleted",
+        }
+    }
+}
+
+/// Every todo in the order to do them: by group, then what is late first,
+/// then by priority, then by time.
 pub fn list(host: &Host, ws: &str) -> Result<Vec<Todo>> {
     let mut todos = read(host.core(ws)?)?;
     sort(&mut todos, time::now_ms());
@@ -197,17 +316,23 @@ pub fn list(host: &Host, ws: &str) -> Result<Vec<Todo>> {
 }
 
 pub fn sort(todos: &mut [Todo], now: i64) {
-    let tonight = time::day_start_local(now) + DAY;
+    let tonight = day(now) + DAY;
     todos.sort_by_key(|t| {
         let group = t.group(now);
-        let due = t.before.unwrap_or(i64::MAX);
+        let late = t.late_at().unwrap_or(i64::MAX);
         let starts = match group {
-            Group::Today | Group::Tomorrow | Group::Week | Group::Later => t.after.unwrap_or(0),
-            Group::Done => -t.done.unwrap_or(0),
             Group::Overdue | Group::Now => 0,
+            _ => t.after.unwrap_or(0),
         };
-        (group, starts, due >= tonight, t.priority, due, t.id)
+        (group, starts, late > tonight, t.priority, late, t.id)
     });
+}
+
+/// What happened in the last week, the latest first.
+pub fn log(host: &Host, ws: &str) -> Result<Vec<Entry>> {
+    let mut log = read_log(host.core(ws)?);
+    log.reverse();
+    Ok(log)
 }
 
 /// Adds `todo` under an id of its own, which it returns.
@@ -217,10 +342,8 @@ pub fn add(host: &Host, ws: &str, mut todo: Todo) -> Result<u32> {
     todo.tidy()?;
     let _lock = lock(w)?;
     let mut todos = read(w)?;
-    todo.id = todos.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-    todo.added = Some(time::now_ms());
-    let id = todo.id;
-    todos.push(todo);
+    push(w, &mut todos, todo);
+    let id = todos.last().map_or(0, |t| t.id);
     write(w, todos)?;
     Ok(id)
 }
@@ -234,10 +357,8 @@ pub fn edit(
     let w = host.core(ws)?;
     let _lock = lock(w)?;
     let mut todos = read(w)?;
-    let todo = todos
-        .iter_mut()
-        .find(|t| t.id == id)
-        .with_context(|| missing(id))?;
+    let i = find(&todos, id)?;
+    let todo = &mut todos[i];
     let unit = todo.unit.clone();
     change(todo)?;
     if todo.unit != unit {
@@ -247,79 +368,59 @@ pub fn edit(
     write(w, todos)
 }
 
-pub fn set_done(host: &Host, ws: &str, id: u32, done: bool) -> Result<()> {
-    edit(host, ws, id, |t| {
-        t.done = done.then(time::now_ms);
-        Ok(())
-    })
+/// The person is done with it: it leaves, or moves on to its next time. Of
+/// what uplink does, that is only for one that failed.
+pub fn done(host: &Host, ws: &str, id: u32) -> Result<()> {
+    let w = host.core(ws)?;
+    let _lock = lock(w)?;
+    let mut todos = read(w)?;
+    let i = find(&todos, id)?;
+    let was = todos[i].clone();
+    match was.owner() {
+        Owner::You => {
+            // Ticked early, it moves past the time it was ticked for.
+            let past = time::now_ms().max(was.after.unwrap_or(0));
+            if !todos[i].advance(past) {
+                todos.remove(i);
+            }
+        }
+        _ if !was.failed => bail!("uplink does {id} itself; `uplink todo rm {id}` drops it"),
+        _ if was.repeat.is_some() => todos[i].failed = false,
+        _ => drop(todos.remove(i)),
+    }
+    write(w, todos)?;
+    note(w, was, What::Done, String::new())
+}
+
+/// Puts a todo back as it was before it was done or deleted: at `at` in the
+/// log, or the last time.
+pub fn undo(host: &Host, ws: &str, id: u32, at: Option<i64>) -> Result<()> {
+    let w = host.core(ws)?;
+    let _lock = lock(w)?;
+    let mut log = read_log(w);
+    let i = log
+        .iter()
+        .rposition(|e| {
+            e.todo.id == id
+                && matches!(e.what, What::Done | What::Deleted)
+                && at.is_none_or(|at| e.at == at)
+        })
+        .with_context(|| format!("nothing to undo for {id}; `uplink todo log` lists the week"))?;
+    let mut todos = read(w)?;
+    todos.retain(|t| t.id != id);
+    todos.push(log.remove(i).todo);
+    write(w, todos)?;
+    write_log(w, &log)
 }
 
 pub fn remove(host: &Host, ws: &str, id: u32) -> Result<()> {
     let w = host.core(ws)?;
     let _lock = lock(w)?;
     let mut todos = read(w)?;
-    let before = todos.len();
-    todos.retain(|t| t.id != id);
-    if todos.len() == before {
-        bail!(missing(id));
-    }
-    write(w, todos)
-}
-
-/// A start: `5pm`, `tomorrow 9am`, `friday`, `2h`, RFC 3339; nothing for none.
-pub fn start(raw: &str, now: i64) -> Result<Option<i64>> {
-    when::parse(raw, now).map_err(anyhow::Error::msg)
-}
-
-/// A deadline, spelt like a start; a day alone is the end of it.
-pub fn deadline(raw: &str, now: i64) -> Result<Option<i64>> {
-    match when::parse(&format!("{} {DAY_ENDS}", raw.trim()), now) {
-        Ok(Some(at)) if !raw.trim().is_empty() => Ok(Some(at)),
-        _ => start(raw, now),
-    }
-}
-
-/// A todo as typed on one line: `deploy mdp after 5pm before 8pm !high`.
-/// `after`, `at` and `on` start it, `before` and `by` end it, when a time
-/// follows; else they are words of the title.
-pub fn parse(line: &str, now: i64) -> Todo {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let mut todo = Todo::default();
-    let mut title = Vec::new();
-    let mut i = 0;
-    while i < words.len() {
-        let word = words[i].to_lowercase();
-        let rest = &words[i + 1..];
-        i += 1;
-        let found = match word.as_str() {
-            "after" | "at" | "on" => leading(rest, |s| start(s, now)),
-            "before" | "by" => leading(rest, |s| deadline(s, now)),
-            w => {
-                match w.strip_prefix('!').and_then(Priority::parse) {
-                    Some(p) => todo.priority = p,
-                    None => title.push(words[i - 1]),
-                }
-                continue;
-            }
-        };
-        match found {
-            Some((n, at)) => {
-                match word.as_str() {
-                    "before" | "by" => todo.before = Some(at),
-                    _ => todo.after = Some(at),
-                }
-                i += n;
-            }
-            None => title.push(words[i - 1]),
-        }
-    }
-    todo.kind = match title.first().map(|w| w.to_lowercase()).as_deref() {
-        Some("review") => Kind::Review,
-        Some("answer" | "reply" | "respond") => Kind::Answer,
-        _ => Kind::Do,
-    };
-    todo.title = title.join(" ");
-    todo
+    let i = find(&todos, id)?;
+    let was = todos.remove(i);
+    write(w, todos)?;
+    note(w, was, What::Deleted, String::new())
 }
 
 // ===== trait impls =====
@@ -327,6 +428,32 @@ pub fn parse(line: &str, now: i64) -> Todo {
 impl Plugin for Todos {
     fn id(&self) -> &'static str {
         ID
+    }
+
+    fn tick(&self, ws: &Workspace) -> bool {
+        crate::run::pass(ws).unwrap_or_else(|e| {
+            eprintln!("uplink: todo: {e:#}");
+            false
+        })
+    }
+
+    /// What failed is on the person until it runs clean or they say so.
+    fn rows(&self, ws: &Workspace) -> Vec<Row> {
+        let todos = match read(ws) {
+            Ok(todos) => todos,
+            Err(e) => return vec![row("file", "The todo list cannot be read", &e, None)],
+        };
+        let log = read_log(ws);
+        todos
+            .iter()
+            .filter(|t| t.failed)
+            .map(|t| {
+                let last = log.iter().rfind(|e| e.todo.id == t.id);
+                let why = last.and_then(|e| e.output.lines().last()).unwrap_or("");
+                let title = format!("Failed: {}", t.title);
+                row(&t.id.to_string(), &title, &why, last.map(|e| e.at))
+            })
+            .collect()
     }
 
     fn watches(&self) -> &[&'static str] {
@@ -343,8 +470,9 @@ impl Plugin for Todos {
 /// Fails when `todo` names a unit that is not open. Only for a new name: a
 /// todo outlives its unit.
 fn open_unit(ws: &Workspace, todo: &Todo) -> Result<()> {
-    if let Some(slug) = &todo.unit {
-        ws.unit(slug)?;
+    match todo.unit.as_deref() {
+        Some(slug) if slug != control::NAME => ws.unit(slug).map(drop)?,
+        _ => {}
     }
     Ok(())
 }
@@ -359,11 +487,15 @@ fn path(ws: &Workspace) -> PathBuf {
     ws.root().join(DIR).join(FILE)
 }
 
-fn lock(ws: &Workspace) -> Result<std::fs::File> {
-    Ok(store::lock(&ws.root().join(INTERNAL).join(LOCK))?)
+pub(crate) fn internal(ws: &Workspace, file: &str) -> PathBuf {
+    ws.root().join(INTERNAL).join(file)
 }
 
-fn read(ws: &Workspace) -> Result<Vec<Todo>> {
+pub(crate) fn lock(ws: &Workspace) -> Result<std::fs::File> {
+    Ok(store::lock(&internal(ws, LOCK))?)
+}
+
+pub(crate) fn read(ws: &Workspace) -> Result<Vec<Todo>> {
     let path = path(ws);
     if !path.exists() {
         return Ok(Vec::new());
@@ -373,29 +505,80 @@ fn read(ws: &Workspace) -> Result<Vec<Todo>> {
     Ok(file.todo)
 }
 
-fn write(ws: &Workspace, mut todo: Vec<Todo>) -> Result<()> {
-    let now = time::now_ms();
-    todo.retain(|t| t.done.is_none_or(|at| now - at < KEEP));
+pub(crate) fn write(ws: &Workspace, todo: Vec<Todo>) -> Result<()> {
     Ok(store::write(&path(ws), &toml::to_string(&File { todo })?)?)
 }
 
-fn missing(id: u32) -> String {
-    format!("no todo {id}; `uplink todo ls` lists them")
+/// Appends `todo` under an id neither the list nor the log has.
+pub(crate) fn push(ws: &Workspace, todos: &mut Vec<Todo>, mut todo: Todo) {
+    let logged = read_log(ws).into_iter().map(|e| e.todo.id);
+    let ids = todos.iter().map(|t| t.id).chain(logged);
+    todo.id = ids.max().unwrap_or(0) + 1;
+    todo.added = Some(time::now_ms());
+    todos.push(todo);
 }
 
-/// The longest run of leading words that `read` takes for a time, and it. A
-/// bare number is not one: `on 2 pods`.
-fn leading(words: &[&str], read: impl Fn(&str) -> Result<Option<i64>>) -> Option<(usize, i64)> {
-    (1..=MOST_WORDS.min(words.len())).rev().find_map(|n| {
-        let raw = words[..n].join(" ");
-        if raw.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        Some((n, read(&raw).ok()??))
-    })
+pub(crate) fn read_log(ws: &Workspace) -> Vec<Entry> {
+    store::read(&internal(ws, LOG))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
 }
 
-fn day(ms: i64) -> i64 {
+fn write_log(ws: &Workspace, log: &[Entry]) -> Result<()> {
+    Ok(store::write(
+        &internal(ws, LOG),
+        &serde_json::to_string(log)?,
+    )?)
+}
+
+/// Logs what happened to `todo`, and lets go of what is over a week old.
+pub(crate) fn note(ws: &Workspace, todo: Todo, what: What, output: String) -> Result<()> {
+    let at = time::now_ms();
+    let mut log = read_log(ws);
+    log.retain(|e| at - e.at < KEEP);
+    log.push(Entry {
+        at,
+        what,
+        todo,
+        output,
+    });
+    write_log(ws, &log)
+}
+
+pub(crate) fn find(todos: &[Todo], id: u32) -> Result<usize> {
+    todos
+        .iter()
+        .position(|t| t.id == id)
+        .with_context(|| format!("no todo {id}; `uplink todo ls` lists them"))
+}
+
+fn row(key: &str, title: &str, why: &impl std::fmt::Display, since: Option<i64>) -> Row {
+    Row {
+        id: format!("{ID}:{key}"),
+        lane: Lane::YourTurn,
+        title: title.into(),
+        context: why.to_string(),
+        detail: None,
+        who: "you".into(),
+        progress: None,
+        since,
+        asking: false,
+        fresh: false,
+        mark: None,
+        live: false,
+        working: false,
+        week: false,
+        pinned: false,
+        kind: uplink_api::Kind::Failed,
+        target: Target::Plugin {
+            plugin: ID,
+            key: "list".into(),
+        },
+    }
+}
+
+pub(crate) fn day(ms: i64) -> i64 {
     time::day_start_local(ms)
 }
 
@@ -406,7 +589,6 @@ fn clock(ms: i64) -> String {
 
 /// `17:00`, `tomorrow 09:00`, `Fri 09:00`, `12 Jan 09:00`.
 fn moment(ms: i64, now: i64) -> String {
-    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -474,15 +656,17 @@ mod tests {
             todo(6, None, Some(now - HOUR), Normal),
             todo(7, Some(now + 5 * HOUR), Some(now + 8 * HOUR), Normal),
             todo(8, Some(now - HOUR), None, Normal),
+            todo(10, Some(now - DAY), None, Normal),
             todo(9, Some(now + 30 * DAY), None, High),
         ];
-        todos[7].done = Some(now);
         sort(&mut todos, now);
         let got: Vec<(u32, Group)> = todos.iter().map(|t| (t.id, t.group(now))).collect();
         assert_eq!(
             got,
             [
+                (10, Group::Overdue),
                 (6, Group::Overdue),
+                (8, Group::Now),
                 (5, Group::Now),
                 (4, Group::Now),
                 (3, Group::Now),
@@ -490,31 +674,8 @@ mod tests {
                 (7, Group::Today),
                 (1, Group::Tomorrow),
                 (9, Group::Later),
-                (8, Group::Done),
             ]
         );
-    }
-
-    #[test]
-    fn a_line_reads_as_a_todo() {
-        let now = noon();
-        let t = parse("Deploy mdp after 5pm before 8pm !high", now);
-        assert_eq!(t.title, "Deploy mdp");
-        assert_eq!(
-            (t.after, t.before),
-            (Some(now + 5 * HOUR), Some(now + 8 * HOUR))
-        );
-        assert_eq!((t.priority, t.kind), (Priority::High, Kind::Do));
-        assert_eq!(t.when(now), "17:00 – 20:00");
-
-        let t = parse("review mdp#12 by tomorrow", now);
-        assert_eq!((t.title.as_str(), t.kind), ("review mdp#12", Kind::Review));
-        assert_eq!(t.before, Some(now + DAY + 6 * HOUR));
-        assert_eq!(t.when(now), "by tomorrow 18:00");
-
-        let t = parse("look at the graph after the release on 2 pods", now);
-        assert_eq!(t.title, "look at the graph after the release on 2 pods");
-        assert_eq!((t.after, t.before), (None, None));
     }
 
     #[test]
@@ -530,6 +691,39 @@ mod tests {
         assert!(t.tidy().is_ok());
         t.before = Some(now - HOUR);
         assert!(t.tidy().is_err());
+    }
+
+    #[test]
+    fn a_repeating_todo_keeps_its_window() {
+        let now = noon();
+        let mut t = todo(
+            1,
+            Some(now + 5 * HOUR),
+            Some(now + 8 * HOUR),
+            Priority::Normal,
+        );
+        t.every("day", now).unwrap();
+        assert_eq!(t.repeat.as_deref(), Some("0 17 * * *"));
+        assert_eq!(t.after, Some(now + 5 * HOUR));
+        assert!(t.advance(now + 6 * HOUR));
+        assert_eq!(t.after, Some(now + 5 * HOUR + DAY));
+        assert_eq!(t.before, Some(now + 8 * HOUR + DAY));
+        let at = t.after.unwrap();
+        assert!(t.advance(at), "ticked early");
+        assert_eq!(t.after, Some(at + DAY));
+        assert!(t.every("blue moon", now).is_err());
+    }
+
+    #[test]
+    fn what_uplink_does_needs_a_time() {
+        let now = noon();
+        let mut t = todo(1, None, None, Priority::Normal);
+        t.run = Some("true".into());
+        assert!(t.tidy().is_err());
+        t.after = Some(now);
+        assert!(t.tidy().is_ok());
+        t.tell = Some("hi".into());
+        assert!(t.tidy().is_err(), "an agent or a command, not both");
     }
 
     #[test]

@@ -19,10 +19,10 @@ or Codex) in tmux; Uplink starts it, reads what it writes, and types into it onl
 | Crate | Holds |
 | --- | --- |
 | `crates/md` | the unit file's Markdown model: frontmatter, tasks, PRs, notes; liberal in, canonical out |
-| `crates/core` | workspaces, units, the board's lanes, config, sessions, agents, checkouts, GitHub polling, schedules |
+| `crates/core` | workspaces, units, the board's lanes, config, sessions, agents, checkouts, GitHub polling |
 | `crates/api` | the host: the one surface the CLI and the app call, and the `Plugin` trait |
 | `crates/ui` | the GPUI app: shell, board, unit page, stream view, terminal, palette, appearance tokens |
-| `plugins/*` | control, notes, reviews, schedules, slack, sync, todo; each a `Plugin` and, where it has pages, a `UiPlugin` |
+| `plugins/*` | control, notes, reviews, slack, sync, todo; each a `Plugin` and, where it has pages, a `UiPlugin` |
 | `apps/cli` | `uplink`, the verbs |
 | `apps/app` | `Uplink.app`, the window and the background tick |
 
@@ -31,7 +31,7 @@ or Codex) in tmux; Uplink starts it, reads what it writes, and types into it onl
 ## Workspaces
 
 A workspace is a folder with a `.uplink/` marker, and an environment. Everything Uplink runs for it (agents,
-`git`, `gh`, schedule commands) gets that environment, so one workspace can use one Claude account and GitHub
+`git`, `gh`, timed commands) gets that environment, so one workspace can use one Claude account and GitHub
 login and another a second, with nothing shared.
 
 - `~/.uplink/config.toml` is the base layer; `<root>/.uplink/config.toml` overrides it for that workspace.

@@ -146,11 +146,11 @@ pub struct Git {
     pub sync: Option<String>,
 }
 
-/// How the app drives the schedule file.
+/// How the app drives what is timed.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Sched {
-    /// How often the app runs a pass, in the schedule file's spelling (`30s`,
+    /// How often the app runs a pass (`30s`,
     /// `1m`). Shorter means less lateness, not finer cron: cron still resolves
     /// to the minute.
     pub tick: String,

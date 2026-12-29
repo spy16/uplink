@@ -92,25 +92,8 @@ pub fn split(answer: &str, now: i64) -> (String, String) {
     (words[..n].join(" "), words[n..].join(" "))
 }
 
-// ===== private =====
-
-/// `2d` · `3h` · `30m` · `90s` · `1w`.
-fn duration(s: &str) -> Option<i64> {
-    let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit())?);
-    let n: i64 = num.parse().ok()?;
-    let ms = match unit.trim() {
-        "m" | "min" | "mins" => 60_000,
-        "h" | "hr" | "hrs" => 3_600_000,
-        "d" | "day" | "days" => DAY,
-        "w" | "week" | "weeks" => 7 * DAY,
-        "s" | "sec" | "secs" => 1_000,
-        _ => return None,
-    };
-    Some(n * ms)
-}
-
 /// `9am` · `9:30pm` · `16:00`, as milliseconds into a local day.
-fn time_of_day(s: &str) -> Option<i64> {
+pub fn time_of_day(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
     }
@@ -134,6 +117,23 @@ fn time_of_day(s: &str) -> Option<i64> {
         _ => h,
     };
     Some(h * 3_600_000 + m * 60_000)
+}
+
+// ===== private =====
+
+/// `2d` · `3h` · `30m` · `90s` · `1w`.
+fn duration(s: &str) -> Option<i64> {
+    let (num, unit) = s.split_at(s.find(|c: char| !c.is_ascii_digit())?);
+    let n: i64 = num.parse().ok()?;
+    let ms = match unit.trim() {
+        "m" | "min" | "mins" => 60_000,
+        "h" | "hr" | "hrs" => 3_600_000,
+        "d" | "day" | "days" => DAY,
+        "w" | "week" | "weeks" => 7 * DAY,
+        "s" | "sec" | "secs" => 1_000,
+        _ => return None,
+    };
+    Some(n * ms)
 }
 
 fn offset_ms() -> i64 {

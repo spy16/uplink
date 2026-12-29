@@ -3,6 +3,8 @@
 //! person works through it on its screen.
 
 pub mod api;
+mod line;
+mod run;
 #[cfg(feature = "ui")]
 mod ui;
 
