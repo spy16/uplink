@@ -113,6 +113,27 @@ pub fn tile(icon: impl Into<gpui_kit::assets::IconName>, color: Hsla, size: f32,
     )
 }
 
+/// The emoji a title starts with, and the rest of it.
+pub fn split_emoji(title: &str) -> Option<(&str, &str)> {
+    let (sign, rest) = title.trim().split_once(char::is_whitespace)?;
+    let emoji = matches!(sign.chars().next()?,
+        '\u{2300}'..='\u{23ff}' | '\u{2600}'..='\u{27bf}' | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}');
+    emoji.then(|| (sign, rest.trim_start()))
+}
+
+/// An emoji where an icon `size` px square would go.
+pub fn emoji(sign: &str, size: f32) -> Div {
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(size * 0.9))
+        .line_height(px(size))
+        .child(sign.to_string())
+}
+
 /// [`tile`] for something under way: its icon is a [`spinner`].
 pub fn spinner_tile(id: impl Into<ElementId>, color: Hsla, size: f32, cx: &App) -> Div {
     tile_of(color, size, cx).child(spinner(id, color, tile_icon(size), cx))
@@ -432,4 +453,18 @@ pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
                 .text_color(a.base.text.secondary.0)
                 .child(format!("{}", (part * 100.).round() as u32)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_emoji;
+
+    #[test]
+    fn a_title_gives_up_its_emoji() {
+        assert_eq!(split_emoji("🤖 Eve"), Some(("🤖", "Eve")));
+        assert_eq!(split_emoji("☎️  On call"), Some(("☎️", "On call")));
+        for plain in ["Eve", "🤖", "🤖Eve", "→ next", "2 fast", ""] {
+            assert_eq!(split_emoji(plain), None, "{plain}");
+        }
+    }
 }

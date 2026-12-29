@@ -56,8 +56,9 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
    - active, `F.layout.nav_active = "fill"`: `B.fill.raised` + white text + accent icon
    - active, `"edge_bar"`: same fill, square, plus 2px accent bar on the left edge
 4. **"PINNED"** label (`B.type.label`), 16px above.
-5. **Pinned agents** (control, radio-tower icon): height `B.rows.pinned_item`, icon + name + a breathing
-   dot while it is mid-turn. It opens control's unit page.
+5. **Pinned units**, control first: height `B.rows.pinned_item`, icon + title + a breathing dot while its agent is
+   mid-turn. An emoji that starts the title (`# 🤖 Eve`) is the icon, here, in the rail and for its todos (§12);
+   without one, control has a radio tower and the rest a folder. It opens the unit's page.
 
 ### Toolbar
 - `F.layout.toolbar_mode = "floating"`: no panel. Title + subtitle sit on the art over the top scrim band,

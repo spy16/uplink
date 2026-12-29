@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use gpui::{App, Global, KeyBinding, Window, actions};
 use uplink_api::core::control;
-use uplink_ui::{AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt, unit_route};
+use uplink_ui::{
+    AnyScreen, Command, Page, Route, UiPlugin, ctx, navigate, prompt, unit_route, unit_title,
+};
 
 use crate::api::{self, ID};
 
@@ -22,7 +24,7 @@ impl UiPlugin for ControlUi {
     fn pages(&self, cx: &App) -> Vec<Page> {
         vec![Page {
             route: route(),
-            title: "control".into(),
+            title: unit_title(control::NAME, cx).unwrap_or_else(|| "Control".into()),
             icon: gpui_kit::assets::IconName::RadioTower,
             pinned: true,
             badge: None,

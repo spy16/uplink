@@ -13,6 +13,7 @@ use uplink_api::{Kind, Lane, Row, Target};
 
 use crate::{
     AnyScreen, Command, Page, Route, UiPlugin, boards, ctx, fmt, navigate, switch_workspace,
+    widgets,
 };
 
 pub use board::BoardScreen;
@@ -56,7 +57,7 @@ impl UiPlugin for Core {
         }];
         out.extend(pinned.into_iter().map(|r| Page {
             route: unit_route(r.id.trim_start_matches("unit:")),
-            title: r.id.trim_start_matches("unit:").to_string().into(),
+            title: r.title.clone().into(),
             icon: AnyIcon::Folder,
             pinned: true,
             badge: (r.lane == Lane::YourTurn).then_some(1),
@@ -214,9 +215,24 @@ pub fn board_route() -> Route {
     Route::new(ID, "board")
 }
 
-/// A unit's creature as the board draws it, `size` px square and still.
+/// A unit's title, if it is on the board.
+pub fn unit_title(slug: &str, cx: &App) -> Option<gpui::SharedString> {
+    let id = format!("unit:{slug}");
+    let board = boards::get(cx);
+    let mut rows = board.sections.iter().flat_map(|s| &s.rows);
+    rows.find(|r| r.id == id).map(|r| r.title.clone().into())
+}
+
+/// A unit's sign, `size` px square: the emoji its title starts with, else its
+/// creature, still.
 pub fn blip(slug: &str, size: f32, cx: &App) -> gpui::AnyElement {
-    avatar::blob(slug, size, None, false, cx)
+    match unit_title(slug, cx)
+        .as_deref()
+        .and_then(widgets::split_emoji)
+    {
+        Some((sign, _)) => widgets::emoji(sign, size).into_any_element(),
+        None => avatar::blob(slug, size, None, false, cx),
+    }
 }
 
 /// Where a unit's page lives.
