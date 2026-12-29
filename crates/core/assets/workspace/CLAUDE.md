@@ -89,6 +89,7 @@ uplink review <pr>… [-m <note>]           # one reviewer session for these PRs
 uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin
 uplink slack notify [text…]               # DM the person on Slack
 uplink watch <slug> pr|issue|run|slack <ref…>   # hear about it at your prompt; unwatch to stop; bare lists
+uplink todo ls | add <title…> [--after 5pm] [--before friday] | done|edit|rm <id>   # the person's own list
 uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|off <key>   # when: cron, @every 1h, tomorrow 9am
 ```
 
@@ -102,6 +103,7 @@ uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|of
 | reply with a verdict, checks, a plan or a flow | `uplink-markdown` |
 | show something better seen or clicked than read | `uplink-page` |
 | act on a `[slack · …]` message, or page the person | `uplink-slack` |
+| hear "remind me to…", or put anything on the person's todo | `uplink-todo` |
 
 ## Voice
 

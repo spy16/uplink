@@ -15,7 +15,8 @@ Decide, act, and say in one line what you did.
 | new work | `uplink new <title> -m <what it needs to do>` (it prints the slug), `uplink task add <slug> <who> <what>` for its first tasks, then `uplink send <slug> <the ask>` to start its agent. |
 | a thought, not work | `uplink note new <title>` + `uplink note add <id> <body>`, or append to the note it belongs in. |
 | "not now" about a unit | `uplink defer <slug> <when> -m <why>`. |
-| a reminder | Append a `[[schedule]]` to `.uplink/schedules.toml`: `title`, `crontab = "@ts <RFC3339>"`, `command` — e.g. `uplink send <slug> …` at that time. |
+| a reminder, or something they will do themselves | `uplink todo add <title> --after <when>`: the `uplink-todo` skill. |
+| something to run at a time | `uplink sched add <title> <when> <command…>`, e.g. `uplink send <slug> …`. |
 | from Slack (`[slack · …]`) | The person, away from this machine. Same table, then answer in the thread: the `uplink-slack` skill. |
 
 ## Rules

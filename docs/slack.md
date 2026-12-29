@@ -14,6 +14,9 @@ lost. Messages go to the default workspace.
 2. Else `[slack] unit`: a tag of you or the bot, or a DM to the bot, from anyone. uplink makes the unit, pinned, if there is none.
 3. Without `[slack] unit`, control: your own tags of the bot and DMs to it. Anyone else who tags the bot gets a 🤐.
 
+The Slack unit never answers other people. What they ask of you goes on your
+[todo list](todo.md), and comes off it once you have answered in the thread.
+
 A closed unit's watch does not count. A busy agent gets its messages together at the end of its turn.
 
 The bot hears only the channels it is in, so a tag of you anywhere else, or a DM to you, does not arrive. Messages by other bots do not either.

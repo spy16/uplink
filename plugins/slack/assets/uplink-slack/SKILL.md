@@ -12,12 +12,15 @@ The header says who wrote it:
 
 ## A quoted message
 
-It ends with `Reply with:` when it is in a thread you watch: carry on that conversation.
+It ends with `Reply with:` when it is in a thread you watch. When you asked something there, carry on that conversation.
 
 It ends with `Thread:` when it tags the person or the bot, or DMs the bot, and no unit watches the thread. You are monitoring: **never reply, react, or DM anyone about it.**
 
 - About a unit's work (`uplink ls`): `uplink send <slug>` what they said, with the link, then `uplink watch <slug> slack <channel> <ts>` so the rest of the thread goes straight to that unit.
-- Anything else, thanks and FYIs included: note nothing, say nothing.
+- Asks something of the person ("please review x", "is this done?"): put it on their todo with the `uplink-todo` skill, `--from` the writer and `--link` the message's link. Then `uplink watch <your slug> slack <channel> <ts>` to see how it ends.
+- Thanks, FYIs, announcements: nothing.
+
+In a thread you watch only for a todo, still never reply. When the person has answered, or the ask is gone, `uplink todo done <id>` and `uplink unwatch` the thread. A new ask in it is an `edit` of the same todo.
 
 ## Reply
 
