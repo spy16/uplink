@@ -15,6 +15,7 @@ pub fn backends() -> Vec<Arc<dyn Plugin>> {
         Arc::new(uplink_schedules::Schedules),
         Arc::new(uplink_slack::Slack),
         Arc::new(uplink_sync::Sync),
+        Arc::new(uplink_todo::Todos),
     ]
 }
 

@@ -145,6 +145,12 @@ pub fn weekday_local(ms: i64) -> i64 {
     ((ms + local_offset()).div_euclid(86_400_000) + 4).rem_euclid(7)
 }
 
+/// 00:00 local of the day `ms` is in.
+pub fn day_start_local(ms: i64) -> i64 {
+    let offset = local_offset();
+    (ms + offset).div_euclid(86_400_000) * 86_400_000 - offset
+}
+
 /// Monday 00:00 local of the week `ms` is in.
 pub fn week_start_local(ms: i64) -> i64 {
     week_start(ms, local_offset())

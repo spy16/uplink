@@ -10,8 +10,9 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
-use uplink_api::core::{agent, config, session};
+use uplink_api::core::{agent, config, session, time};
 use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
+use uplink_todo::api::{Kind, Priority, Todo};
 
 /// The side bar of a PR card in Slack: something blocks, or only a decision.
 const RED: &str = "#E01E5A";
@@ -114,6 +115,11 @@ enum Cmd {
     Sched {
         #[command(subcommand)]
         cmd: SchedCmd,
+    },
+    /// What the person has to do, and when.
+    Todo {
+        #[command(subcommand)]
+        cmd: TodoCmd,
     },
     /// Hear about something at the unit's prompt: `pr <ref>`, `issue <ref>`,
     /// `run <link>` or `slack <channel> <ts>`. Without one, lists the watches.
@@ -263,6 +269,65 @@ enum SchedCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum TodoCmd {
+    /// Open todos by when they can be done, then priority.
+    Ls {
+        /// Done ones too.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Add one; prints its id.
+    Add {
+        #[arg(required = true)]
+        title: Vec<String>,
+        #[command(flatten)]
+        with: TodoArgs,
+    },
+    /// Change what is given; an empty time clears it.
+    Edit {
+        id: u32,
+        title: Vec<String>,
+        #[command(flatten)]
+        with: TodoArgs,
+    },
+    Done {
+        id: u32,
+    },
+    Undo {
+        id: u32,
+    },
+    Rm {
+        id: u32,
+    },
+}
+
+/// Times are `5pm`, `tomorrow 9am`, `friday 16:00`, `2h` or RFC 3339.
+#[derive(clap::Args)]
+struct TodoArgs {
+    /// review, answer or do.
+    #[arg(long, value_parser = kind)]
+    kind: Option<Kind>,
+    /// It cannot be done before this.
+    #[arg(long)]
+    after: Option<String>,
+    /// It is late after this; a day alone means 6pm.
+    #[arg(long)]
+    before: Option<String>,
+    /// high, normal or low.
+    #[arg(long, value_parser = priority)]
+    priority: Option<Priority>,
+    /// Who asked: `@alex`.
+    #[arg(long)]
+    from: Option<String>,
+    /// Where they asked, or what it is about.
+    #[arg(long)]
+    link: Option<String>,
+    /// The unit it belongs to.
+    #[arg(long)]
+    unit: Option<String>,
+}
+
 /// Text comes from the arguments, else stdin, and is Markdown. With
 /// `--blocks` (a JSON array of Block Kit blocks, or a message object with
 /// `blocks` and `attachments`) it is only the notification.
@@ -394,6 +459,7 @@ fn exec(cli: Cli) -> Result<()> {
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
         Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
         Cmd::Slack { cmd } => slack(&host, &name, cmd)?,
+        Cmd::Todo { cmd } => todo(&host, &name, cmd)?,
         Cmd::Watch { slug, kind, what } => {
             let ws = host.core(&name)?;
             match (slug, kind) {
@@ -596,6 +662,76 @@ fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
         SchedCmd::Off { key } => api::set_enabled(host, ws, &key, false)?,
     }
     Ok(())
+}
+
+fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
+    use uplink_todo::api::{self, Group};
+    let now = time::now_ms();
+    match cmd {
+        TodoCmd::Ls { all } => {
+            let mut shown = None;
+            for t in api::list(host, ws)? {
+                let group = t.group(now);
+                if group == Group::Done && !all {
+                    continue;
+                }
+                if shown.replace(group) != Some(group) {
+                    println!("{}", group.title());
+                }
+                let mark = match t.priority {
+                    Priority::High => "!",
+                    Priority::Normal => "",
+                    Priority::Low => "·",
+                };
+                let about = [t.from.clone(), t.unit.clone(), t.link.clone()];
+                let about: Vec<String> = about.into_iter().flatten().collect();
+                println!(
+                    "{:>4} {mark:<1} {:<6} {:<44} {:<24} {}",
+                    t.id,
+                    t.kind.name(),
+                    t.title,
+                    t.when(now),
+                    about.join("  ")
+                );
+            }
+        }
+        TodoCmd::Add { title, with } => {
+            let mut todo = Todo {
+                title: title.join(" "),
+                ..Todo::default()
+            };
+            with.apply(&mut todo, now)?;
+            println!("{}", api::add(host, ws, todo)?);
+        }
+        TodoCmd::Edit { id, title, with } => api::edit(host, ws, id, |t| {
+            if !title.is_empty() {
+                t.title = title.join(" ");
+            }
+            with.apply(t, now)
+        })?,
+        TodoCmd::Done { id } => api::set_done(host, ws, id, true)?,
+        TodoCmd::Undo { id } => api::set_done(host, ws, id, false)?,
+        TodoCmd::Rm { id } => api::remove(host, ws, id)?,
+    }
+    Ok(())
+}
+
+impl TodoArgs {
+    fn apply(self, todo: &mut Todo, now: i64) -> Result<()> {
+        use uplink_todo::api::{deadline, start};
+        if let Some(raw) = self.after {
+            todo.after = start(&raw, now)?;
+        }
+        if let Some(raw) = self.before {
+            todo.before = deadline(&raw, now)?;
+        }
+        todo.kind = self.kind.unwrap_or(todo.kind);
+        todo.priority = self.priority.unwrap_or(todo.priority);
+        todo.from = self.from.or(todo.from.take());
+        todo.link = self.link.or(todo.link.take());
+        todo.unit = self.unit.or(todo.unit.take());
+        Ok(())
+    }
 }
 
 /// One argument is already shell text; several are an argv to quote.
@@ -905,6 +1041,14 @@ fn print_tasks(tasks: &[uplink_api::TaskView]) {
             .unwrap_or_default();
         println!("{:>2}. [{mark}] @{} {kind}{}", t.index + 1, t.who, t.what);
     }
+}
+
+fn kind(raw: &str) -> Result<Kind, String> {
+    Kind::parse(raw).ok_or_else(|| "not one of review, answer, do".into())
+}
+
+fn priority(raw: &str) -> Result<Priority, String> {
+    Priority::parse(raw).ok_or_else(|| "not one of high, normal, low".into())
 }
 
 fn mark(raw: &str) -> Result<Mark, String> {
