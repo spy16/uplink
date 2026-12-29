@@ -129,6 +129,12 @@ async fn on_push(
     let Some(state) = states.read().await.get_user_state::<State>().cloned() else {
         return Ok(());
     };
+    let bot = event
+        .authorizations
+        .iter()
+        .flatten()
+        .find(|a| a.is_bot == Some(true))
+        .map(|a| a.user_id.0.clone());
     let message = match event.event {
         SlackEventCallbackBody::AppMention(m) => Message {
             user: m.user.0,
@@ -152,14 +158,15 @@ async fn on_push(
                 return Ok(());
             };
             let dm = m.origin.channel_type.is_some_and(|t| t.0 == "im");
+            let text = m.content.map(text).unwrap_or_default();
             Message {
                 user: user.0,
                 channel: channel.0,
                 ts: m.origin.ts.0,
                 thread: m.origin.thread_ts.map(|t| t.0),
-                text: m.content.map(text).unwrap_or_default(),
+                to_bot: dm || bot.is_some_and(|b| users(&text).contains(&b)),
+                text,
                 dm,
-                to_bot: dm,
             }
         }
         _ => return Ok(()),
@@ -201,7 +208,7 @@ async fn handle(state: &State, client: &SlackHyperClient, m: Message) {
 /// The message as its unit reads it, with the thread before it unless the unit
 /// watches that.
 async fn compose(state: &State, client: &SlackHyperClient, m: &Message, watched: bool) -> Reply {
-    let yours = m.user == state.keys.owner;
+    let yours = m.to_bot && m.user == state.keys.owner;
     let earlier = match &m.thread {
         Some(t) if !watched => thread(state, client, &m.channel, t, &m.ts).await,
         _ => Vec::new(),

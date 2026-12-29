@@ -45,7 +45,7 @@ pub struct Reply {
     /// `#name` or `DM`; empty when not known.
     #[serde(default)]
     pub place: String,
-    /// The person wrote it.
+    /// The person wrote it, to the bot.
     #[serde(default)]
     pub yours: bool,
     /// It is in a thread a unit watches.
@@ -152,8 +152,8 @@ fn github(events: &[Event], skill: &str) -> Vec<String> {
     lines
 }
 
-/// The person's words follow the header; anyone else's are quoted under it, so
-/// no text can pass for a header of its own.
+/// What the person says to the bot follows the header. Everything else is
+/// quoted under its writer's name, so no text can pass for a header of its own.
 fn slack(r: &Reply) -> String {
     let place = match r.place.as_str() {
         "" => &r.channel,

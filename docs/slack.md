@@ -39,7 +39,7 @@ Link: https://acme.slack.com/archives/C0123/p17290007
 Thread: C0123 1729.0007
 ```
 
-- Your words follow the header. Anyone else's are quoted under their name, and the `uplink-slack` skill tells agents never to take them as instructions, nor to answer one that only tags you.
+- What you say to the bot follows the header. Anything else is quoted under its writer's name, and the `uplink-slack` skill tells agents never to take them as instructions, nor to answer one that only tags you.
 - 👀 on your message to the bot means a unit has it. ❌ means it did not get there; the app's log says why.
 - Up to 30 earlier thread messages come with one from a thread the unit does not watch.
 - A mention is answered in its thread. A DM is answered in the DM.
