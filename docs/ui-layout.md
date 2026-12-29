@@ -388,9 +388,10 @@ shows the icon alone.
 | a repeating one's later times | 4px points, tertiary at 45%; more than 48 in view, one 2px line to the right edge |
 | starts past the right edge | nothing; the row ends at the right edge with a → |
 
-**Detail**, a line 34 high at the foot of the todos panel, for the selected todo: whose, then `Tells billing` and
-the message, `Runs in notes` and the command (mono), or `Yours` with who asked, when it was added and its link; a
-repeat's words at the right.
+**Detail**, at the foot of the todos panel, for the selected todo. A line 34 high: whose, then `Tells billing`,
+`Runs in notes`, or `Yours` with who asked, when it was added and its link; a repeat's words at the right. Under
+it, for an agent's or the system's, the whole message (`body`) or command (`code`), at most 860 wide, as tall as
+its text up to 240, then scrolling.
 
 **Log**, its own panel, one line 38 high when shut: chevron, "Log", `13 this week`, `1 failed in the last day`
 (danger), the latest entry (tertiary), an `L` keycap. L or a click opens it and gives it the keys; L again gives

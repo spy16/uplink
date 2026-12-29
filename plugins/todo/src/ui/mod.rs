@@ -63,6 +63,10 @@ const LEAD: f32 = 18.;
 /// a row's content, and the row's own padding.
 const TRACK: f32 = 7. + ROW_PAD;
 const DETAIL: f32 = 34.;
+/// How tall the detail's text grows before it scrolls.
+const DETAIL_BODY: f32 = 240.;
+/// How wide its lines run.
+const DETAIL_MEASURE: f32 = 860.;
 const LOG_BAR: f32 = 38.;
 const LOG_BODY: f32 = 236.;
 const LOG_ROW: f32 = 30.;
@@ -588,23 +592,24 @@ impl TodoScreen {
             )
     }
 
-    /// One line on the selected todo: what an agent is told, what runs, or
-    /// where the person's came from.
+    /// On the selected todo: what an agent is told or what runs, in full, or
+    /// one line on where the person's came from.
     fn render_detail(&self, todo: &Todo, cx: &App) -> Div {
         let a = appearance::get(cx);
         let types = &a.base.text_style;
         let quiet = a.base.text.tertiary.0;
         let unit = todo.unit.as_deref();
-        let (label, body, mono) = match todo.owner() {
+        let owner = todo.owner();
+        let (label, body, style) = match owner {
             Owner::Agent => (
                 format!("Tells {}", unit.unwrap_or(control::NAME)),
                 todo.tell.clone().unwrap_or_default(),
-                false,
+                &types.body,
             ),
             Owner::System => (
                 unit.map_or("Runs".into(), |u| format!("Runs in {u}")),
                 todo.run.clone().unwrap_or_default(),
-                true,
+                &types.code,
             ),
             Owner::You => {
                 let asked = todo.from.as_ref().map(|who| match todo.kind {
@@ -624,7 +629,7 @@ impl TodoScreen {
                     true => "Added by you".into(),
                     false => facts.join(" · "),
                 };
-                ("Yours".into(), body, false)
+                ("Yours".into(), body, &types.meta)
             }
         };
         let repeat = todo.repeat.as_deref().map(|r| {
@@ -637,15 +642,22 @@ impl TodoScreen {
                 .child(repeat_icon(quiet, cx))
                 .child(api::repeats(r))
         });
-        a.text(div(), &types.meta)
+        let text = a
+            .text(div(), style)
+            .text_color(a.base.text.secondary.0)
+            .child(body);
+        let (beside, below) = match owner {
+            Owner::You => (Some(text.min_w_0().truncate()), None),
+            Owner::Agent | Owner::System => (None, Some(text.text_color(a.base.text.primary.0))),
+        };
+        let head = a
+            .text(div(), &types.meta)
             .h(px(DETAIL))
             .flex_shrink_0()
             .px(px(TRACK))
             .flex()
             .items_center()
             .gap(px(10.))
-            .border_t_1()
-            .border_color(a.frame.panel.hairline.0)
             .child(
                 div()
                     .w(px(LEAD))
@@ -655,15 +667,27 @@ impl TodoScreen {
                     .child(whose(todo, cx)),
             )
             .child(div().flex_shrink_0().text_color(quiet).child(label))
-            .child(
-                a.text(div(), if mono { &types.mono_meta } else { &types.meta })
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(a.base.text.secondary.0)
-                    .child(body),
-            )
-            .children(repeat)
+            .children(beside)
+            .child(div().flex_1())
+            .children(repeat);
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(a.frame.panel.hairline.0)
+            .child(head)
+            .children(below.map(|text| {
+                div()
+                    // Another todo's text starts from its top.
+                    .id(("detail", todo.id as usize))
+                    .max_h(px(DETAIL_BODY))
+                    .overflow_y_scroll()
+                    .pl(px(TRACK + LEAD + 10.))
+                    .pr(px(TRACK))
+                    .pb(px(12.))
+                    .child(text.max_w(px(DETAIL_MEASURE)))
+            }))
     }
 
     /// The log: one line shut; open, its entries beside the selected one's
