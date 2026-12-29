@@ -11,7 +11,7 @@ use super::{Flip, Stream};
 use crate::ctx;
 use crate::terminal::Terminal;
 
-actions!(stream, [FlipView]);
+actions!(stream, [FlipView, Allow, Deny]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -28,7 +28,13 @@ pub struct AgentPane {
 }
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("cmd-t", FlipView, Some("AgentPane"))]
+    let mut keys = vec![KeyBinding::new("cmd-t", FlipView, Some("AgentPane"))];
+    // Also over the composer's own.
+    for place in ["AgentPane", "AgentPane > Input"] {
+        keys.push(KeyBinding::new("cmd-enter", Allow, Some(place)));
+        keys.push(KeyBinding::new("cmd-.", Deny, Some(place)));
+    }
+    keys
 }
 
 impl AgentPane {

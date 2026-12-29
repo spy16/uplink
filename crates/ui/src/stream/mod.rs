@@ -36,16 +36,22 @@ use crate::appearance::{self, Appearance};
 use crate::{ctx, widgets};
 
 pub use pane::{AgentPane, bindings};
+use pane::{Allow, Deny};
 
 // ===== constants =====
 
 const POLL: Duration = Duration::from_millis(300);
+/// The keys that answer a permission prompt.
+const ALLOW: &str = "1";
+const DENY: &str = "Escape";
+/// How long Claude takes to put an answered prompt away.
+const ANSWERED: Duration = Duration::from_millis(700);
 /// Polls between looking the transcript up again: `/clear` moves it.
 const RELOCATE: u32 = 10;
 /// Space under a step row.
 const STEP_GAP: f32 = 2.;
-/// The pane's last lines shown with a permission prompt.
-const PROMPT_LINES: usize = 18;
+/// How tall a permission prompt grows before it scrolls.
+const PROMPT_HEIGHT: f32 = 280.;
 /// Images Claude Code attaches when their path is pasted.
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 /// What you typed and did not send, a file per session, under `~/.uplink`.
@@ -87,8 +93,9 @@ pub struct Stream {
     shown: Option<(String, usize)>,
     /// On a permission dialog, by the unit's hooks.
     asking: bool,
-    /// The pane's last lines while it is.
-    screen: Option<String>,
+    /// That dialog as the pane has it: gone once it is answered, which the
+    /// hooks tell only later.
+    dialog: Option<String>,
     /// Images to send with the next message.
     attached: Vec<PathBuf>,
     /// Messages Claude has queued, and when its turn started: the
@@ -153,7 +160,7 @@ impl Stream {
             picks: None,
             shown: None,
             asking: false,
-            screen: None,
+            dialog: None,
             attached: Vec::new(),
             queued: Vec::new(),
             since: None,
@@ -166,7 +173,7 @@ impl Stream {
     pub fn set_asking(&mut self, asking: bool, cx: &mut Context<Self>) {
         if self.asking != asking {
             self.asking = asking;
-            self.screen = None;
+            self.dialog = None;
             cx.notify();
         }
     }
@@ -251,6 +258,37 @@ impl Stream {
             move |_, _| session::press(&name, &keys).map_err(anyhow::Error::msg),
             |_, _, _| {},
         );
+    }
+
+    /// The permission prompt that is up.
+    fn permission(&self) -> Option<&String> {
+        self.dialog.as_ref().filter(|_| self.question().is_none())
+    }
+
+    /// Answers the permission prompt on show, once.
+    fn reply(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.permission().is_none() {
+            return cx.propagate();
+        }
+        let shown = self.dialog.take();
+        let name = self.session.clone();
+        ctx::act(
+            window,
+            cx,
+            move |host, ws| {
+                // One that took its place must not get its answer.
+                anyhow::ensure!(
+                    session::dialog(&name) == shown,
+                    "Claude's prompt has changed: read it again"
+                );
+                session::press(&name, &[key.to_string()]).map_err(anyhow::Error::msg)?;
+                std::thread::sleep(ANSWERED);
+                host.core(ws)?.settle_asking();
+                Ok(())
+            },
+            |_, _, _| {},
+        );
+        cx.notify();
     }
 
     fn question(&self) -> Option<Tool> {
@@ -714,21 +752,25 @@ impl Stream {
         .child(actions(send, cx))
     }
 
-    /// A permission dialog on the pane, shown as the pane has it.
-    fn render_permission(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
-        let screen = self.screen.clone().unwrap_or_default();
-        let allow = widgets::button("allow", "Allow", "", true, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.press(vec!["1".into()], window, cx)));
-        let deny = widgets::button("deny", "Deny", "", false, cx).on_click(
-            cx.listener(|this, _, window, cx| this.press(vec!["Escape".into()], window, cx)),
-        );
+    /// A permission prompt, shown as the pane has it.
+    fn render_permission(&self, dialog: &str, a: &Appearance, cx: &mut Context<Self>) -> Div {
+        let allow = widgets::button("allow", "Allow", "⌘↵", true, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.reply(ALLOW, window, cx)));
+        let deny = widgets::button("deny", "Deny", "⌘.", false, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.reply(DENY, window, cx)));
         dock(
             IconName::TriangleAlert,
             "Claude asks for permission",
             a.base.status.warn.color.0,
             a,
         )
-        .child(code("permission-screen", &screen, None, a).0)
+        .child(
+            div()
+                .id("permission")
+                .max_h(px(PROMPT_HEIGHT))
+                .overflow_y_scroll()
+                .child(code("permission-prompt", dialog, None, a).0),
+        )
         .child(actions(
             div().flex().gap(px(8.)).child(allow).child(deny),
             cx,
@@ -1021,8 +1063,10 @@ impl Render for Stream {
         let read = self.transcript.lock().is_ok_and(|t| t.is_some());
         let ask = match self.question() {
             Some(tool) => Some(self.render_question(&tool, &a, cx)),
-            None if self.asking => Some(self.render_permission(&a, cx)),
-            None => None,
+            None => self
+                .dialog
+                .clone()
+                .map(|d| self.render_permission(&d, &a, cx)),
         };
         let activity = self.render_activity(&a, cx);
         let composer = self.render_composer(window, &a, cx);
@@ -1070,6 +1114,8 @@ impl Render for Stream {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
             })
             .capture_key_down(cx.listener(Self::keys))
+            .on_action(cx.listener(|this, _: &Allow, w, cx| this.reply(ALLOW, w, cx)))
+            .on_action(cx.listener(|this, _: &Deny, w, cx| this.reply(DENY, w, cx)))
             .child(div().relative().flex_1().min_h_0().pt(px(16.)).map(|el| {
                 if empty {
                     el.flex()
@@ -1111,7 +1157,7 @@ impl Render for Stream {
 // ===== private =====
 
 /// Reads the transcript as it grows, looking it up again now and then, and
-/// the pane while a permission prompt is up.
+/// the pane's dialog while the agent asks.
 fn poll(
     locate: Locate,
     transcript: Arc<Mutex<Option<Transcript>>>,
@@ -1132,7 +1178,7 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, tail, screen, queued, since, agents) = cx
+            let (first, count, tail, dialog, queued, since, agents) = cx
                 .background_executor()
                 .spawn(async move {
                     let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
@@ -1174,16 +1220,8 @@ fn poll(
                     let agents = (tick % AGENTS == 0)
                         .then(|| guard.as_ref().map(Transcript::agents).unwrap_or_default());
                     drop(guard);
-                    let screen = asking.then(|| session::screen(&name)).flatten();
-                    (
-                        first,
-                        count,
-                        tail,
-                        screen.map(|s| self::tail(&s)),
-                        queued,
-                        since,
-                        agents,
-                    )
+                    let dialog = asking.then(|| session::dialog(&name)).flatten();
+                    (first, count, tail, dialog, queued, since, agents)
                 })
                 .await;
             let applied = this.update(cx, |s, cx| {
@@ -1198,8 +1236,8 @@ fn poll(
                     let tail = tail.min(shown);
                     s.list.splice(tail..shown, shown - tail);
                 }
-                if s.screen != screen || s.queued != queued || s.since != since {
-                    s.screen = screen;
+                if s.dialog != dialog || s.queued != queued || s.since != since {
+                    s.dialog = dialog;
                     s.queued = queued;
                     s.since = since;
                     cx.notify();
@@ -1764,16 +1802,6 @@ fn actions(primary: impl IntoElement, cx: &mut Context<Stream>) -> Div {
             widgets::button("to-terminal", "Answer in terminal", "⌘T", false, cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Flip))),
         )
-}
-
-/// The last non-blank lines of a pane.
-fn tail(screen: &str) -> String {
-    let lines: Vec<&str> = screen
-        .lines()
-        .map(str::trim_end)
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    lines[lines.len().saturating_sub(PROMPT_LINES)..].join("\n")
 }
 
 /// `path` with the home directory as `~`.

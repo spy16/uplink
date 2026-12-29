@@ -1093,6 +1093,13 @@ impl Workspace {
         {
             u = self.undefer(u)?;
         }
+        // Another tool, or a subagent, reports in while the dialog is still up.
+        if phase == Phase::Agent
+            && u.asking()
+            && session::dialog(&session::name(&self.space, slug)).is_some()
+        {
+            return Ok(u);
+        }
         let front = u.doc.front();
         let now = WORKING_KEYS.map(|k| front.flag(k));
         let want = [phase == Phase::Agent, phase == Phase::Asking, false];
@@ -1108,6 +1115,24 @@ impl Workspace {
                 }
             }
         })
+    }
+
+    /// Moves on each unit marked as asking whose dialog is gone: no hook
+    /// reports the answer, only the end of the tool it let run.
+    pub fn settle_asking(&self) {
+        for u in self.units().iter().filter(|u| u.asking()) {
+            let name = session::name(&self.space, &u.slug);
+            if !session::alive_at(&name) || session::dialog(&name).is_some() {
+                continue;
+            }
+            let phase = match session::busy(&name) {
+                true => Phase::Agent,
+                false => Phase::You,
+            };
+            if let Err(e) = self.turn(&u.slug, phase) {
+                eprintln!("uplink: {}: {e}", u.slug);
+            }
+        }
     }
 
     // ----- checkouts -----

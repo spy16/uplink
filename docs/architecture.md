@@ -78,7 +78,8 @@ views and plugins subscribe with a filter.
 - One unit, one tmux session. Claude starts with `--session-id <id>`, then `--resume <id>`; `--settings`
   points at a per-session hook file under `.uplink/sessions/`.
 - Hooks call `uplink` to flip the unit's turn: prompt submitted and tool use mean working; a permission request
-  or a question means asking; stop means your turn.
+  or a question means asking; stop means your turn. No hook reports an answered dialog, and a subagent's tool use
+  fires them while one is up, so asking also follows the pane: it holds while a dialog is there and ends without one.
 - Text is typed into a session as one bracketed paste at its prompt, never mid-turn and never onto a dialog.
 - The stream view and the board's activity line read Claude's transcript
   (`<CLAUDE_CONFIG_DIR>/projects/<dir>/<id>.jsonl`), read-only.
