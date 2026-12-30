@@ -34,7 +34,9 @@ pub(super) fn rows(reading: &Reading, comments: &[Comment]) -> Vec<Row> {
         let lost = here.iter().filter(|(_, c)| !shown(c));
         out.extend(lost.map(|(ix, _)| Row::Comment(*ix)));
         for (l, line) in file.lines.iter().enumerate() {
-            out.push(Row::Line(f, l));
+            if l > 0 || line.op != Op::Gap || !line.text.is_empty() {
+                out.push(Row::Line(f, l));
+            }
             let on = here
                 .iter()
                 .filter(|(_, c)| line.new == Some(c.line) && line.op != Op::Del);
@@ -135,6 +137,7 @@ impl ReviewScreen {
             }
             Row::Comment(ix) => match comments(pr).get(ix).cloned() {
                 Some(c) => div()
+                    .w_full()
                     .py(px(6.))
                     .px(px(12.))
                     .child(self.render_comment(ix, &c, false, &a, cx))
@@ -173,7 +176,7 @@ impl ReviewScreen {
             .cursor_pointer()
             .hover(|el| el.bg(a.base.fill.hover.0))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.show_row(Row::File(f));
+                this.show_row(Row::File(f), 0);
                 cx.notify();
             }))
             .child(
@@ -206,11 +209,11 @@ impl ReviewScreen {
             .into_any_element()
     }
 
-    /// Puts `row` at the top of the Diff tab.
-    pub(super) fn show_row(&self, row: Row) {
-        if let Some(item_ix) = self.rows.iter().position(|r| *r == row) {
+    /// Puts `row` near the top of the Diff tab, under `above` rows.
+    pub(super) fn show_row(&self, row: Row, above: usize) {
+        if let Some(ix) = self.rows.iter().position(|r| *r == row) {
             self.lines.scroll_to(ListOffset {
-                item_ix,
+                item_ix: ix.saturating_sub(above),
                 offset_in_item: px(0.),
             });
         }
@@ -248,6 +251,7 @@ pub(super) fn file_row(file: &File, a: &Appearance) -> Div {
         _ => "",
     };
     a.text(div(), &a.base.text_style.mono_meta)
+        .w_full()
         .px(px(12.))
         .py(px(7.))
         .flex()
@@ -275,6 +279,7 @@ pub(super) fn file_row(file: &File, a: &Appearance) -> Div {
 /// Lines not shown, and the code the next hunk is in.
 pub(super) fn gap(text: &str, a: &Appearance) -> Div {
     a.text(div(), &a.base.text_style.code)
+        .w_full()
         .px(px(12.))
         .bg(a.base.fill.inset_card.0)
         .text_color(a.base.text.tertiary.0)
@@ -301,6 +306,7 @@ pub(super) fn code_line(line: &Line, both: bool, picked: bool, a: &Appearance) -
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     a.text(div(), &a.base.text_style.code)
+        .w_full()
         .flex()
         .pr(px(12.))
         .when_some(tint, |el, tint| el.bg(tint))

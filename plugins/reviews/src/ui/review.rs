@@ -5,14 +5,16 @@ mod card;
 mod chunks;
 mod diff;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle,
-    Focusable, ListAlignment, ListState, ScrollHandle, SharedString, Stateful, Task, Window, div,
-    point, prelude::*, pulsating_between, px, relative,
+    Focusable, ListAlignment, ListState, ScrollHandle, SharedString, Stateful, Task, Window,
+    canvas, div, point, prelude::*, pulsating_between, px, relative,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -37,6 +39,8 @@ use crate::reading::{Part, Reading, Row as PartRow};
 // ===== constants =====
 
 const GUTTER: f32 = 44.;
+/// Rows of code the Diff tab keeps above the comment it scrolls to.
+const ABOVE: usize = 8;
 const PR_ROW_HEIGHT: f32 = 34.;
 
 // ===== public types =====
@@ -58,6 +62,8 @@ pub struct ReviewScreen {
     /// Parts whose every row shows.
     whole: HashSet<(String, usize)>,
     parts_scroll: ScrollHandle,
+    /// Set to scroll the highlighted comment into view as it is drawn.
+    reveal: Rc<Cell<bool>>,
     /// The Diff tab's rows, and what is in view of them.
     rows: Vec<diff::Row>,
     lines: ListState,
@@ -92,6 +98,7 @@ impl ReviewScreen {
             seen: HashSet::new(),
             whole: HashSet::new(),
             parts_scroll: ScrollHandle::new(),
+            reveal: Rc::default(),
             rows: Vec::new(),
             lines: ListState::new(0, ListAlignment::Top, px(600.)),
             tab: Tab::Chunks,
@@ -292,14 +299,11 @@ impl ReviewScreen {
     /// Scrolls the tab on show to where J and K are.
     fn reveal(&self) {
         match self.tab {
-            Tab::Chunks => {
-                let last = match self.reading(&self.focus) {
-                    Some(Ok(r)) => r.parts.len(),
-                    _ => self.at.comment.unwrap_or(0) + 1,
-                };
-                self.parts_scroll
-                    .scroll_to_item(self.at.part.unwrap_or(last));
-            }
+            Tab::Chunks => match (self.at.comment, self.at.part) {
+                (Some(_), _) => self.reveal.set(true),
+                (None, Some(part)) => self.parts_scroll.scroll_to_item(part),
+                (None, None) => {}
+            },
             Tab::Diff => {
                 let first = || {
                     let Some(Ok(r)) = self.reading(&self.focus) else {
@@ -315,8 +319,10 @@ impl ReviewScreen {
                         _ => None,
                     })
                 };
-                if let Some(row) = self.at.comment.map(diff::Row::Comment).or_else(first) {
-                    self.show_row(row);
+                match (self.at.comment, first()) {
+                    (Some(ix), _) => self.show_row(diff::Row::Comment(ix), ABOVE),
+                    (None, Some(row)) => self.show_row(row, 1),
+                    (None, None) => {}
                 }
             }
             Tab::Session => {}
@@ -548,10 +554,13 @@ impl ReviewScreen {
     /// Asks the session about the open part, and shows the session, where the
     /// answer comes.
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = api::short(&self.focus).to_string();
         let part = match (self.reading(&self.focus), self.at.part) {
             (Some(Ok(r)), Some(i)) => r.parts.get(i),
             _ => None,
+        };
+        let what = match part {
+            Some(p) => format!("“{}”", p.chunk.title),
+            None => api::short(&self.focus).to_string(),
         };
         let about = match part {
             Some(p) => format!("the chunk “{}” of {}", p.chunk.title, self.focus),
@@ -560,10 +569,8 @@ impl ReviewScreen {
         let id = self.id.clone();
         let this = cx.entity().downgrade();
         prompt(
-            format!("Ask about {name}"),
-            part.map_or("What do you want to know?".to_string(), |p| {
-                p.chunk.title.clone()
-            }),
+            format!("Ask about {what}"),
+            "What do you want to know?",
             move |question, window, cx| {
                 let text = format!(
                     "A question about {about}: {question}\n\nAnswer here, in a few lines. Change the draft only if I ask for it."
@@ -839,6 +846,33 @@ impl ReviewScreen {
             .children(rows)
     }
 
+    /// Laid over the highlighted comment: once asked to, scrolls the Chunks tab
+    /// just far enough to show all of it, or its top when it is too tall.
+    fn into_view(&self) -> impl IntoElement + use<> {
+        let (asked, scroll) = (self.reveal.clone(), self.parts_scroll.clone());
+        canvas(
+            move |at, window, _| {
+                if !asked.take() {
+                    return;
+                }
+                let view = scroll.bounds();
+                let margin = px(12.);
+                let over = view.top() - at.top() + margin;
+                let under = at.bottom() - view.bottom() + margin;
+                let by = match () {
+                    () if over > px(0.) => over,
+                    () if under > px(0.) => -under.min(at.top() - view.top()),
+                    () => return,
+                };
+                scroll.set_offset(scroll.offset() + point(px(0.), by));
+                window.request_animation_frame();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// A comment on the focused PR; with the lines the agent quoted when
     /// `quoted`, where the diff is not beside it.
     fn render_comment(
@@ -858,6 +892,7 @@ impl ReviewScreen {
         };
         let label = if c.dropped { "Put back" } else { "Drop" };
         inset(a)
+            .relative()
             .id(("comment", ix))
             .bg(tint)
             .when(focused, |el| {
@@ -870,6 +905,7 @@ impl ReviewScreen {
                 }])
             })
             .when(c.dropped, |el| el.opacity(0.55))
+            .when(focused, |el| el.child(self.into_view()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.at.comment = Some(ix);
                 cx.notify();

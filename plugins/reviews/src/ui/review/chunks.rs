@@ -10,6 +10,7 @@ use super::diff::{code_line, file_row, gap};
 use super::*;
 use crate::reading::{Part, Reading, Row};
 
+const TAG: f32 = 62.;
 /// Rows of code a part shows before "Show all".
 const MOST_ROWS: usize = 60;
 
@@ -109,7 +110,13 @@ impl ReviewScreen {
             .gap(px(12.))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_part(i, cx)))
-            .child(widgets::pill(tag, fg, bg, cx).flex_shrink_0())
+            .child(
+                div()
+                    .w(px(TAG))
+                    .flex_shrink_0()
+                    .flex()
+                    .child(widgets::pill(tag, fg, bg, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -195,6 +202,7 @@ impl ReviewScreen {
                 div()
                     .flex()
                     .flex_wrap()
+                    .items_start()
                     .gap(px(10.))
                     .when(!plain.is_empty(), |el| {
                         el.child(

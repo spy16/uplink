@@ -4,7 +4,7 @@ use uplink_api::core::card::{Basis, Card, Fact, Gauge, Risk};
 
 use super::*;
 
-const WIDTH: f32 = 340.;
+const WIDTH: f32 = 372.;
 const DELTA: f32 = 82.;
 
 impl ReviewScreen {
@@ -115,6 +115,12 @@ impl ReviewScreen {
             .child(
                 div()
                     .flex()
+                    .gap(px(10.))
+                    .children(gauges.map(|(name, g)| gauge(name, g, a))),
+            )
+            .child(
+                div()
+                    .flex()
                     .flex_col()
                     .children(facts)
                     .when(!card.untouched.is_empty(), |el| {
@@ -125,17 +131,6 @@ impl ReviewScreen {
                                 .border_color(hairline),
                         )
                     }),
-            )
-            .child(
-                div()
-                    .py(px(11.))
-                    .px(px(13.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .rounded(px(a.frame.radius.button))
-                    .bg(a.base.surface.well.0)
-                    .children(gauges.map(|(name, g)| gauge(name, g, a))),
             )
     }
 
@@ -204,11 +199,9 @@ impl ReviewScreen {
             .into_any_element()
     }
 
-    /// Where the draft stands, what blocks sending it, and the buttons, each
-    /// named for the PR it acts on.
+    /// Where the draft stands, what blocks sending it, and the buttons.
     fn render_decide(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let s = &a.base.status;
-        let name = api::short(&pr.key);
         let verdict = Verdict::of(pr);
         let doing = self.doing(&pr.key);
         let draft = pr.draft.as_ref();
@@ -222,8 +215,8 @@ impl ReviewScreen {
             true => "Request changes",
             false => "Submit review",
         };
-        let submit = (Act::Submit, format!("{sends} · {name}"), "S");
-        let approve = (Act::Approve, format!("Approve {name}"), "A");
+        let submit = (Act::Submit, sends, "S");
+        let approve = (Act::Approve, "Approve", "A");
         let acts = match verdict {
             Verdict::Reviewing => vec![],
             Verdict::Clean => vec![approve, submit],
@@ -231,21 +224,21 @@ impl ReviewScreen {
             Verdict::Submitted => vec![approve],
         };
         let primary = matches!(verdict, Verdict::Clean | Verdict::Blocking);
-        let mut buttons: Vec<AnyElement> = acts
+        let buttons: Vec<AnyElement> = acts
             .into_iter()
             .enumerate()
-            .map(|(i, (act, label, key))| self.button(act, &label, key, primary && i == 0, cx))
+            .map(|(i, (act, label, key))| self.button(act, label, key, primary && i == 0, cx))
             .collect();
         let drafts = self.drafts();
-        if drafts.len() > 1 {
+        let all = (drafts.len() > 1).then(|| {
             let label = format!("Submit all · {} PRs", drafts.len());
-            buttons.push(self.button(Act::SubmitAll, &label, "⇧S", false, cx));
-        }
+            self.button(Act::SubmitAll, &label, "⇧S", false, cx)
+        });
         let paused = self.review.as_ref().is_some_and(|r| r.paused);
         let more = div()
             .flex()
             .flex_wrap()
-            .gap_x(px(14.))
+            .gap_x(px(8.))
             .gap_y(px(6.))
             .when(verdict != Verdict::Reviewing, |el| {
                 el.child(self.quiet(Act::Amend, "Amend", "M", a, cx)).child(
@@ -315,7 +308,13 @@ impl ReviewScreen {
             .child(meta(a, self.standing(pr, doing, verdict)))
             .when(working, |el| el.child(progress(a, cx)))
             .children(failed)
-            .children(buttons)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .children(buttons.into_iter().map(|b| div().flex_1().child(b))),
+            )
+            .children(all)
             .child(more)
     }
 
@@ -425,37 +424,24 @@ fn gauge(name: &'static str, g: &Gauge, a: &Appearance) -> Div {
         _ => s.danger.color.0,
     };
     a.text(div(), &a.base.text_style.meta)
+        .flex_1()
+        .min_w_0()
         .flex()
-        .gap(px(10.))
-        .child(
-            div()
-                .w(px(42.))
-                .flex_shrink_0()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(name),
-        )
-        .child(
-            div()
-                .w(px(54.))
-                .flex_shrink_0()
-                .pt(px(5.))
-                .flex()
-                .gap(px(3.))
-                .children((1..=3).map(|n| {
-                    div()
-                        .flex_1()
-                        .h(px(6.))
-                        .rounded(px(2.))
-                        .bg(match n <= g.level {
-                            true => color,
-                            false => a.base.progress_pips.empty.0,
-                        })
-                })),
-        )
-        .child(
+        .flex_col()
+        .gap(px(4.))
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+        .child(div().flex().gap(px(3.)).children((1..=3).map(|n| {
             div()
                 .flex_1()
-                .min_w_0()
+                .h(px(5.))
+                .rounded(px(2.))
+                .bg(match n <= g.level {
+                    true => color,
+                    false => a.base.progress_pips.empty.0,
+                })
+        })))
+        .child(
+            div()
                 .text_color(a.base.text.secondary.0)
                 .child(g.why.clone()),
         )
