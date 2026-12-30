@@ -163,7 +163,7 @@ impl ReviewScreen {
                             .text_color(a.base.text.secondary.0)
                             .child(said(&c.title, a)),
                     )
-                    .children(why.map(|w| div().truncate().child(first_line(&w)))),
+                    .children(why.map(|w| div().truncate().child(said(&first_line(&w), a)))),
             )
             .when(self.answerable(), |el| {
                 el.child(
