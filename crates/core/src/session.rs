@@ -275,6 +275,17 @@ pub fn screen(session: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The dialog a session's pane is on, a permission prompt or a question, as
+/// the pane has it.
+pub fn dialog(session: &str) -> Option<String> {
+    dialog_in(&screen(session)?)
+}
+
+/// Whether a session's agent is mid-turn, by the key that would stop it.
+pub fn busy(session: &str) -> bool {
+    screen(session).is_some_and(|s| s.to_lowercase().contains("esc to interrupt"))
+}
+
 /// A fresh conversation id: random v4, so uplink can name a session before the
 /// agent starts and resume it by the same name later.
 pub fn new_id() -> String {
@@ -410,6 +421,36 @@ fn paste(pane: &str, buffer: &str, text: &str) -> std::result::Result<(), String
     Ok(())
 }
 
+/// An agent draws a dialog last, under a rule, with a numbered choice marked
+/// or the key that cancels it at the end.
+fn dialog_in(screen: &str) -> Option<String> {
+    let rule = |l: &&str| l.trim_start().starts_with("───");
+    let mut lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("╌╌╌"))
+        .collect();
+    while lines.last().is_some_and(rule) {
+        lines.pop();
+    }
+    let body = &lines[lines.iter().rposition(rule).map_or(0, |i| i + 1)..];
+    // The hint wraps in a narrow pane.
+    let end = body[body.len().saturating_sub(2)..]
+        .join(" ")
+        .to_lowercase();
+    let cancels = end
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .contains("esc to cancel");
+    let choice = body.iter().any(|l| {
+        l.trim_start()
+            .strip_prefix("❯ ")
+            .is_some_and(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+    });
+    (cancels || choice).then(|| body.join("\n"))
+}
+
 /// A pane scrolled back reads send-keys as copy-mode commands.
 fn leave_copy_mode(pane: &str) -> std::result::Result<(), String> {
     let mode = tmux(&["display-message", "-p", "-t", pane, "#{pane_in_mode}"])
@@ -451,6 +492,32 @@ mod tests {
             attach_argv(&main, "x").join(" "),
             "tmux -L uplink attach-session -t =uplink-x"
         );
+    }
+
+    #[test]
+    fn a_dialog_is_told_from_a_prompt() {
+        let ask = "⏺ Same diff. Syncing.\n\
+                   ──────────────────────\n \
+                   Bash command\n\
+                   ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n \
+                   ~/bin/sync api\n \
+                   Do you want to proceed?\n \
+                   ❯ 1. Yes\n   2. No\n\n \
+                   tab to amend · esc to\n cancel\n\
+                   ───────── task~api ─\n\n";
+        let got = dialog_in(ask).unwrap();
+        assert!(got.starts_with(" Bash command\n ~/bin/sync api"), "{got}");
+        assert!(got.ends_with("cancel"), "{got}");
+        let newer = ask.replace("esc to", "press q").replace("❯ 1.", "❯ 2.");
+        assert!(dialog_in(&newer).is_some());
+
+        let prompt = "❯ 1. Yes\n⏺ Running\n\
+                      ───────── task~api ─\n\
+                      ❯ 1. first do this\n\
+                      ──────────────────────\n  \
+                      ⏵⏵ auto mode on · esc to interrupt\n";
+        assert_eq!(dialog_in(prompt), None);
+        assert_eq!(dialog_in(""), None);
     }
 
     #[test]

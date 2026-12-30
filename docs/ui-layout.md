@@ -332,8 +332,9 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   tone-coloured icon.
   - an open question: each question's options as rows (radio, or checkbox for several), **Answer** sends the
     picks as the dialog's keys;
-  - a permission prompt (a unit whose hooks say it is asking): the pane's last 18 lines, **Allow** (1) and
-    **Deny** (Esc).
+  - a permission prompt (a unit whose hooks say it is asking, while the pane has the dialog): the dialog as the
+    pane has it, scrolling past 280px, **Allow ⌘↵** (presses 1) and **Deny ⌘.** (Esc). A prompt that changed since
+    it was drawn is not answered.
   - Both have **Answer in terminal ⌘T** at the right.
 - **Composer**: a field on the column, `surface.well`, hairline border, radius `F.radius.panel`; focused, an
   `accent.line` border and a 4px `accent.soft` ring. It grows to 10 lines; an image button and a

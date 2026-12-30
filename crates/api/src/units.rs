@@ -346,17 +346,16 @@ impl<'a> Units<'a> {
 
     fn row(&self, e: &Entry, week: bool) -> Row {
         let u = &e.unit;
-        let turn = turn(u, e.turn == uplink_core::Turn::Agent);
+        let turn = turn(u, e.live);
         let next = u.next_task().map(|(_, t)| task_line(&t.actor, &t.text));
         let (context, detail) = match &turn {
             Turn::Agent => (
                 self.activity(u).unwrap_or_else(|| "Working".to_string()),
                 next,
             ),
-            Turn::Asking => ("Asking".to_string(), next),
+            Turn::Asking => ("Waiting on your answer".to_string(), next),
             Turn::Waiting(name) => (format!("Waiting on {name}"), next),
             Turn::Deferred => (u.because().unwrap_or("Deferred").to_string(), next),
-            Turn::You | Turn::Done if e.item.asking => ("Waiting on your answer".to_string(), next),
             Turn::You | Turn::Done => (
                 u.next_task()
                     .map_or("No open tasks", |(_, t)| t.text.trim())
@@ -376,7 +375,6 @@ impl<'a> Units<'a> {
                 Turn::Agent | Turn::Asking => "agent".to_string(),
                 Turn::Waiting(name) => name.clone(),
                 Turn::Deferred => String::new(),
-                Turn::You | Turn::Done if e.item.asking => "agent".to_string(),
                 Turn::You | Turn::Done => u
                     .next_task()
                     .map_or("you".to_string(), |(_, t)| who(&t.actor)),
@@ -386,7 +384,7 @@ impl<'a> Units<'a> {
                 Turn::Deferred => u.until(),
                 _ => e.item.since,
             },
-            asking: e.item.asking || turn == Turn::Asking,
+            asking: turn == Turn::Asking,
             fresh: on_you && !e.working() && e.item.unread(),
             pinned: u.pinned(),
             mark: e.item.mark,
@@ -497,8 +495,10 @@ fn github_url(key: &str) -> String {
 }
 
 fn turn(u: &Unit, live: bool) -> Turn {
+    if live && u.asking() {
+        return Turn::Asking;
+    }
     match u.turn(live) {
-        uplink_core::Turn::Agent if u.asking() => Turn::Asking,
         uplink_core::Turn::Agent => Turn::Agent,
         uplink_core::Turn::You => Turn::You,
         uplink_core::Turn::Waiting(name) => Turn::Waiting(name),

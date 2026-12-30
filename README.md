@@ -86,7 +86,7 @@ own terminal.
 | `⌘⇧J` | the next unit on you; in focus mode, the next focus unit |
 | `⇧F` | focus mode: the board shows only the Focus units |
 | `⌘T` | stream ↔ terminal |
-| `⌘↵` | start the unit's agent |
+| `⌘↵` | start the unit's agent; allow what it asks permission for (`⌘.` denies) |
 | `d` `t` `x` `p` | defer, add a task, close, add to Focus |
 
 ## How it works
