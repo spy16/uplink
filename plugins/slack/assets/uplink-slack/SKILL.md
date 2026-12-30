@@ -16,7 +16,18 @@ It ends with `Reply with:` when it is in a thread you watch. When you asked some
 
 It ends with `Thread:` when it tags the person or the bot, or DMs the bot, and no unit watches the thread. You are monitoring: **never reply, react, or DM anyone about it.**
 
-- About a unit's work (`uplink ls`): `uplink send <slug>` what they said, with the link, then `uplink watch <slug> slack <channel> <ts>` so the rest of the thread goes straight to that unit.
+- About a unit's work (`uplink ls`): send that unit the message as it came, with its header, `>` quotes and link. Without them it reads there as the person's own order.
+
+  ```sh
+  uplink send <slug> <<'EOF'
+  [slack · #ops · @alex]
+  > is this deployed?
+
+  Link: https://acme.slack.com/archives/C0123/p17290007
+  EOF
+  ```
+
+  Then `uplink watch <slug> slack <channel> <ts>`, so the rest of the thread goes straight to it.
 - Asks something of the person ("please review x", "is this done?"): put it on their todo with the `uplink-todo` skill, `--from` the writer and `--link` the message's link. Then `uplink watch <your slug> slack <channel> <ts>` to see how it ends.
 - Thanks, FYIs, announcements: nothing.
 
