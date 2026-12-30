@@ -15,6 +15,7 @@ use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
 use crate::config::{Git, Github, Reviews};
 use crate::control;
+use crate::diff;
 use crate::feedback::{self, News, Outbox};
 use crate::github::{self, Cache};
 use crate::http;
@@ -79,6 +80,7 @@ const IGNORED: &[&str] = &[
     "/.uplink/checkouts/",
     "/.uplink/repos/",
     "/.uplink/reviews/",
+    "/.uplink/diffs/",
     "/.claude/settings.local.json",
     "*.log",
 ];
@@ -627,6 +629,7 @@ impl Workspace {
             return Ok(());
         };
         r.prs.retain(|p| p.key != key);
+        diff::forget(&self.root.join(INTERNAL), key);
         self.keep_review(&r)
     }
 
@@ -647,6 +650,10 @@ impl Workspace {
         let draft = review::parse(text)?;
         let key = self.review_key(pr)?;
         let internal = self.root.join(INTERNAL);
+        match diff::at(&internal, &key, &draft.head, &self.space.env) {
+            Ok(diff) => review::check(&draft, &diff)?,
+            Err(e) => eprintln!("uplink: the draft of {key} is not checked: {e}"),
+        }
         let mut r =
             review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
         let auto = r.auto;
@@ -658,6 +665,11 @@ impl Workspace {
         p.draft = Some(review::take(draft, auto, &rules));
         review::write(&internal, &r)?;
         Ok(key)
+    }
+
+    /// The diff of `key` at `head`, from disk when it was read before.
+    pub fn diff(&self, key: &str, head: &str) -> Result<diff::Diff> {
+        diff::at(&self.root.join(INTERNAL), key, head, &self.space.env)
     }
 
     /// Applies your edit to `key`'s draft.
@@ -723,10 +735,12 @@ impl Workspace {
         for mut r in self.reviews() {
             let before = r.prs.len();
             r.prs.retain(|p| {
-                !cache
-                    .prs
-                    .get(&p.key)
-                    .is_some_and(|pr| matches!(pr.state.as_str(), "merged" | "closed"))
+                let pr = cache.prs.get(&p.key);
+                let ended = pr.is_some_and(|pr| matches!(pr.state.as_str(), "merged" | "closed"));
+                if ended {
+                    diff::forget(&self.root.join(INTERNAL), &p.key);
+                }
+                !ended
             });
             let mut asks = Vec::new();
             for p in &mut r.prs {

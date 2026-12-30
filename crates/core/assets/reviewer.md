@@ -38,6 +38,8 @@ unless the draft sets `ask`. Write every draft as if it is posted unread.
   "merge": "skim",
   "merge_why": "Touches the retry path only; tests cover it.",
   "ask": null,
+  "card": {},
+  "chunks": [],
   "comments": [
     {
       "path": "src/x.rs",
@@ -52,6 +54,5 @@ unless the draft sets `ask`. Write every draft as if it is posted unread.
 ```
 
 `kinds`: 1 to 3 of feature, fix, performance, security, refactor, config,
-docs, test, chore. `severity`: blocking or nit.
-
-The person's instructions follow.
+docs, test, chore. `severity`: blocking or nit. `card` and `chunks` are below;
+a draft for a PR you send back unread or ask to split still has both.

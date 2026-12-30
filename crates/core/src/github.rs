@@ -925,7 +925,7 @@ fn owner_repo(url: &str) -> Option<String> {
 
 /// `owner`, `name`, `number` — only for a key GitHub could hold, so one odd
 /// line in a README cannot get the whole query rejected.
-fn split(key: &str) -> Option<(&str, &str, u32)> {
+pub(crate) fn split(key: &str) -> Option<(&str, &str, u32)> {
     let (path, number) = key.rsplit_once('#')?;
     let (owner, name) = path.split_once('/')?;
     let plain = |s: &str| {

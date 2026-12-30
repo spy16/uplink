@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, Hooks};
+use crate::card::{self, Card, Chunk};
+use crate::diff::Diff;
 use crate::github::{Key, Pr};
 use crate::session::{self, Launch, Space};
 use crate::{Error, Result, store, time};
@@ -122,6 +124,11 @@ pub struct Draft {
     /// Why, in one line.
     pub merge_why: String,
     pub comments: Vec<Comment>,
+    /// What is different once the PR is live; none in a draft from before
+    /// there were cards.
+    pub card: Option<Card>,
+    /// The diff, split by what it does.
+    pub chunks: Vec<Chunk>,
     /// What the person must decide, in one line, when the agent cannot.
     pub ask: Option<String>,
     /// When a draft to replace this one was asked for, RFC 3339; the agent
@@ -308,7 +315,11 @@ pub fn start(
         return Ok(false);
     }
     ensure_rules(root)?;
-    let instructions = format!("{CONTRACT}\n{}", store::read(&root.join(RULES))?);
+    let instructions = format!(
+        "{CONTRACT}\n{}\nThe person's instructions follow.\n\n{}",
+        card::FORMAT,
+        store::read(&root.join(RULES))?
+    );
     let resume = agent.exists(space, root, &review.session);
     let opening = match prompt {
         _ if resume => prompt.map(str::to_string),
@@ -392,6 +403,13 @@ pub fn parse(text: &str) -> Result<Draft> {
             return bad(format!("comment {}: `severity` is blocking or nit", i + 1));
         }
     }
+    let Some(card) = &draft.card else {
+        return bad(format!("it has no `card` and `chunks`\n\n{}", card::FORMAT));
+    };
+    let wrong = card::shape(card, &draft.chunks);
+    if !wrong.is_empty() {
+        return bad(wrong.join("\n"));
+    }
     for c in &mut draft.comments {
         c.dropped = false;
     }
@@ -403,6 +421,28 @@ pub fn parse(text: &str) -> Result<Draft> {
     draft.submitted = None;
     draft.at = time::to_rfc3339(time::now_ms());
     Ok(draft)
+}
+
+/// Refuses a draft that points at lines `diff` does not have, or leaves a
+/// change out of its chunks.
+pub fn check(draft: &Draft, diff: &Diff) -> Result<()> {
+    let mut bad: Vec<String> = draft
+        .comments
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !diff.takes_comment(&c.path, c.line))
+        .map(|(i, c)| {
+            let (n, path, line) = (i + 1, &c.path, c.line);
+            format!("comment {n}: GitHub takes no comment on {path}:{line}, which the diff does not show")
+        })
+        .collect();
+    if let Some(card) = &draft.card {
+        bad.extend(card::check(card, &draft.chunks, diff));
+    }
+    match bad.is_empty() {
+        true => Ok(()),
+        false => Err(Error::BadDraft(bad.join("\n"))),
+    }
 }
 
 impl Review {
@@ -653,7 +693,11 @@ mod tests {
     #[test]
     fn a_draft_is_held_to_what_github_and_the_app_need() {
         let ok = r#"{"head":"abc","kinds":["fix"],"overview":"o","summary":"s","fails":false,
-            "merge":"skim","merge_why":"w","comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}]}"#;
+            "merge":"skim","merge_why":"w","comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}],
+            "card":{"headline":"h","facts":[{"delta":"+1","what":"w","detail":"d","basis":"counted","risk":"none","at":["x.rs"]},
+            {"delta":"+2","what":"w","detail":"d","basis":"estimated","risk":"bad","at":["x.rs:3"]}],
+            "reach":{"level":1,"why":"w"},"undo":{"level":1,"why":"w"},"proof":{"level":1,"why":"w"}},
+            "chunks":[{"title":"t","why":"w","level":"skip","at":["x.rs"]}]}"#;
         let d = parse(ok).unwrap();
         assert_eq!(d.comments.len(), 1);
         assert!(!d.at.is_empty());
@@ -663,6 +707,9 @@ mod tests {
         assert!(parse(&ok.replace(r#""head":"abc""#, r#""head":"""#)).is_err());
         assert!(parse(&ok.replace(r#""skim""#, r#""maybe""#)).is_err());
         assert!(parse(&ok.replace(r#""merge_why":"w""#, r#""merge_why":"""#)).is_err());
+        let bare = parse(&ok.replace(r#""card""#, r#""no_card""#)).unwrap_err();
+        assert!(bare.to_string().contains(card::FORMAT), "it says how");
+        assert!(parse(&ok.replace(r#""level":"skip""#, r#""level":"read""#)).is_err());
         let set = ok.replace(r#""excerpt":["l"]"#, r#""excerpt":["l"],"dropped":true"#);
         assert!(
             !parse(&set).unwrap().comments[0].dropped,
