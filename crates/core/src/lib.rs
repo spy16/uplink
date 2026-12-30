@@ -17,9 +17,12 @@
 
 pub mod agent;
 pub mod auto;
+pub mod card;
+pub mod change;
 pub mod checkout;
 pub mod config;
 pub mod control;
+pub mod diff;
 pub mod feedback;
 pub mod git;
 pub mod github;

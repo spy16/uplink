@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
+use uplink_api::core::change::Answer;
 use uplink_api::core::{agent, config, session, time};
 use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
 use uplink_todo::api::{Kind, Priority, Todo};
@@ -877,9 +878,30 @@ fn draft_text(p: &uplink_reviews::api::PrView) -> String {
         d.overview.trim(),
         d.summary.trim()
     ));
+    if !d.facts.is_empty() {
+        out.push_str("\nCard:\n");
+    }
+    for f in &d.facts {
+        let value = Some(f.value.trim()).filter(|v| !v.is_empty());
+        out.push_str(&format!("- {}: {}\n", f.name, value.unwrap_or("no change")));
+    }
+    if !d.changes.is_empty() {
+        out.push_str("\nChanges:\n");
+    }
+    for (i, c) in d.changes.iter().enumerate() {
+        let answer = match c.answer {
+            Some(Answer::Approved) => " (approved)",
+            Some(Answer::Declined) => " (declined)",
+            None => "",
+        };
+        out.push_str(&format!("{}. {}{answer}\n   {}\n", i + 1, c.title, c.text));
+    }
+    if !d.comments.is_empty() {
+        out.push_str("\nComments:\n");
+    }
     for (i, c) in d.comments.iter().enumerate() {
         out.push_str(&format!(
-            "\n{}. [{}]{} {}:{}\n   {}\n",
+            "{}. [{}]{} {}:{}\n   {}\n",
             i + 1,
             c.severity,
             if c.dropped { " dropped" } else { "" },

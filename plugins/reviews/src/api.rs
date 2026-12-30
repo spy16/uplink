@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use uplink_api::core::card;
+use uplink_api::core::change::Answer;
+use uplink_api::core::diff::Diff;
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Next, Review};
 use uplink_api::core::{Workspace, spawn, time};
@@ -275,6 +278,14 @@ pub fn pr(host: &Host, ws: &str, key: &str) -> Result<PrView> {
         .with_context(|| format!("{} is not under review", short(key)))
 }
 
+/// The diff `key`'s draft read; the PR's head while there is no draft. Asks
+/// GitHub the first time a head is read.
+pub fn diff(host: &Host, ws: &str, key: &str) -> Result<Diff> {
+    let pr = pr(host, ws, key)?;
+    let head = pr.draft.map(|d| d.head).filter(|h| !h.is_empty());
+    Ok(host.core(ws)?.diff(key, &head.unwrap_or(pr.head))?)
+}
+
 /// The PR `raw` names, when it is a GitHub PR link.
 pub fn link(raw: &str) -> Option<String> {
     raw.contains("github.com/")
@@ -418,6 +429,36 @@ pub fn approve(host: &Host, ws: &str, key: &str) -> Result<()> {
     publish(host, ws, key, "APPROVE", false)
 }
 
+/// Takes your answer to the changes `ixs` of `key`'s draft, or takes it back:
+/// see [`Draft::answer`].
+pub fn answer(
+    host: &Host,
+    ws: &str,
+    key: &str,
+    ixs: &[usize],
+    answer: Option<Answer>,
+    why: &str,
+) -> Result<()> {
+    let diff = diff(host, ws, key)?;
+    host.core(ws)?.edit_draft(key, |d| {
+        for ix in ixs {
+            d.answer(*ix, answer, why, &diff);
+        }
+    })?;
+    Ok(())
+}
+
+/// Posts what your answers come to: see [`Draft::verdict`]. An approval goes
+/// without the review body. Returns the event.
+pub fn send(host: &Host, ws: &str, key: &str) -> Result<&'static str> {
+    let draft = pr(host, ws, key)?.draft;
+    let verdict = draft
+        .and_then(|d| d.verdict())
+        .context("some changes have no answer yet")?;
+    publish(host, ws, key, verdict, verdict != "APPROVE")?;
+    Ok(verdict)
+}
+
 /// Keeps or drops the draft's comment `ix`.
 pub fn toggle(host: &Host, ws: &str, key: &str, ix: usize) -> Result<()> {
     host.core(ws)?.edit_draft(key, |d| {
@@ -455,21 +496,16 @@ pub fn edit_summary(host: &Host, ws: &str, key: &str, text: &str) -> Result<()> 
     Ok(())
 }
 
-/// Replaces the body of the draft's comment `ix`.
-pub fn edit_comment(host: &Host, ws: &str, key: &str, ix: usize, text: &str) -> Result<()> {
-    host.core(ws)?.edit_draft(key, |d| {
-        if let Some(c) = d.comments.get_mut(ix) {
-            c.body = text.to_string();
-        }
-    })?;
-    Ok(())
-}
-
 /// The person's instructions, written from the starter if missing.
 pub fn rules(host: &Host, ws: &str) -> Result<PathBuf> {
     let w = host.core(ws)?;
     review::ensure_rules(w.root())?;
     Ok(w.root().join(review::RULES))
+}
+
+/// The file that names the card's rows, written from the starter if missing.
+pub fn card(host: &Host, ws: &str) -> Result<PathBuf> {
+    Ok(card::ensure(host.core(ws)?.root())?)
 }
 
 /// `api#1253` for `acme/api#1253`.
@@ -516,6 +552,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
         .map(|c| LineComment {
             path: c.path.clone(),
             line: c.line,
+            old: c.old,
             body: c.body.clone(),
         })
         .collect();

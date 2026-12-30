@@ -135,8 +135,9 @@ pub struct Mine {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LineComment {
     pub path: String,
-    /// In the new file.
     pub line: u32,
+    /// The line is one the PR removes, by its old number.
+    pub old: bool,
     pub body: String,
 }
 
@@ -482,7 +483,10 @@ pub fn submit(
     })?;
     let comments: Vec<Value> = comments
         .iter()
-        .map(|c| serde_json::json!({"path": c.path, "line": c.line, "side": "RIGHT", "body": c.body}))
+        .map(|c| {
+            let side = if c.old { "LEFT" } else { "RIGHT" };
+            serde_json::json!({"path": c.path, "line": c.line, "side": side, "body": c.body})
+        })
         .collect();
     let review = serde_json::json!({
         "commit_id": head,
@@ -925,7 +929,7 @@ fn owner_repo(url: &str) -> Option<String> {
 
 /// `owner`, `name`, `number` — only for a key GitHub could hold, so one odd
 /// line in a README cannot get the whole query rejected.
-fn split(key: &str) -> Option<(&str, &str, u32)> {
+pub(crate) fn split(key: &str) -> Option<(&str, &str, u32)> {
     let (path, number) = key.rsplit_once('#')?;
     let (owner, name) = path.split_once('/')?;
     let plain = |s: &str| {

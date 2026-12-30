@@ -4,6 +4,8 @@
 
 pub mod api;
 #[cfg(feature = "ui")]
+mod reading;
+#[cfg(feature = "ui")]
 mod ui;
 
 pub use api::Reviews;

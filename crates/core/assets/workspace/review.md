@@ -25,7 +25,7 @@ How the reviewer reviews, and what it holds every PR to. Edit any of it.
 
 ## The draft
 
-- `summary`: the review body GitHub shows. Start with `## Preliminary review: Pass`, `Needs changes` or `Fail`. Then one GFM alert (`> [!NOTE]` for Pass, `> [!WARNING]` for Needs changes, `> [!CAUTION]` for Fail) with the reason in one sentence. Then a findings table when there are several findings: `| # | File | Finding | Severity |`. No stage headings and no praise.
+- `summary`: the review body GitHub shows. Start with `## Preliminary review: Pass`, `Needs changes` or `Fail`. Then one GFM alert (`> [!NOTE]` for Pass, `> [!WARNING]` for Needs changes, `> [!CAUTION]` for Fail) with the reason in one sentence. It lists no findings: the comments say them, and the person may drop any. No stage headings and no praise.
 - `comments`: `severity` is `blocking` or `nit`. `excerpt` is 3–7 lines of the new file around `line`, starting at `excerpt_from`.
 - `kinds`: what kind of change the PR is, 1–3 of `feature`, `fix`, `performance`, `security`, `refactor`, `config`, `docs`, `test`, `chore`. The first is the main one.
 - `overview`: what the PR changes, for the person, who has not read it. It describes the change, never your review or how you read it. GitHub markdown, in ASD-STE100: short sentences, active voice, one word for one thing (the code's own name, in `code` font), no "this PR", no "should". No diagrams. Keep it under 150 words for a PR under 400 lines.

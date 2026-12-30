@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! <root>/review.md                    your instructions to the reviewer
+//! <root>/review-card.md               the rows of every PR's card: see [`crate::card`]
 //! <root>/.uplink/reviews/<id>.json    the review: your note, its PRs, each one's round and draft
 //! ```
 //!
@@ -16,6 +17,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{Agent, Hooks};
+use crate::card::{self, Fact, Slot};
+use crate::change::{self, Answer, Change, Spot};
+use crate::diff::Diff;
 use crate::github::{Key, Pr};
 use crate::session::{self, Launch, Space};
 use crate::{Error, Result, store, time};
@@ -46,6 +50,9 @@ const MERGES: &[&str] = &["blind", "skim", "careful"];
 const LAST_ROUND: &str = "the last round: re-reviews stop here";
 /// Why every auto review waits for you while `review.md` names no case to post.
 const NO_RAISE: &str = "review.md has no Raise section, so every draft waits for you";
+/// The review's body once you overrule the agent: what it wrote may speak of
+/// what you dropped.
+const OVERRULED: &str = "Changes requested: see the comments on the lines.";
 /// How long after your review new commits earn a re-review with threads still
 /// open.
 pub const PUSH_WAIT_MS: i64 = 12 * 60 * 60 * 1000;
@@ -121,6 +128,13 @@ pub struct Draft {
     pub merge: String,
     /// Why, in one line.
     pub merge_why: String,
+    /// What the PR does, for you to decide on one by one; none in a draft
+    /// from before there were changes.
+    pub changes: Vec<Change>,
+    /// What the changed lines in none of them are.
+    pub rest: String,
+    /// The card's rows.
+    pub facts: Vec<Fact>,
     pub comments: Vec<Comment>,
     /// What the person must decide, in one line, when the agent cannot.
     pub ask: Option<String>,
@@ -135,8 +149,10 @@ pub struct Draft {
 #[serde(default)]
 pub struct Comment {
     pub path: String,
-    /// In the new file.
+    /// In the new file, unless `old`.
     pub line: u32,
+    /// The line is one the PR removes, by its old number.
+    pub old: bool,
     /// `blocking` · `nit`.
     pub severity: String,
     pub body: String,
@@ -144,6 +160,8 @@ pub struct Comment {
     pub excerpt: Vec<String>,
     /// You left it out of the review; the agent never sets it.
     pub dropped: bool,
+    /// Yours, made by declining this change; the agent never sets it.
+    pub declines: Option<usize>,
 }
 
 // ===== public API =====
@@ -308,7 +326,12 @@ pub fn start(
         return Ok(false);
     }
     ensure_rules(root)?;
-    let instructions = format!("{CONTRACT}\n{}", store::read(&root.join(RULES))?);
+    card::ensure(root)?;
+    let instructions = format!(
+        "{CONTRACT}\n{}\nThe person's instructions follow.\n\n{}",
+        format(&card::slots(root)),
+        store::read(&root.join(RULES))?
+    );
     let resume = agent.exists(space, root, &review.session);
     let opening = match prompt {
         _ if resume => prompt.map(str::to_string),
@@ -358,8 +381,9 @@ pub fn kill(space: &Space, id: &str) {
     session::kill_at(&session(space, id));
 }
 
-/// A draft as the agent hands it over, held to what GitHub and the app need.
-pub fn parse(text: &str) -> Result<Draft> {
+/// A draft as the agent hands it over, held to what GitHub and the app need;
+/// its card to `slots`.
+pub fn parse(text: &str, slots: &[Slot]) -> Result<Draft> {
     let mut draft: Draft =
         serde_json::from_str(text).map_err(|e| Error::BadDraft(e.to_string()))?;
     let bad = |why: String| Err(Error::BadDraft(why));
@@ -392,8 +416,21 @@ pub fn parse(text: &str) -> Result<Draft> {
             return bad(format!("comment {}: `severity` is blocking or nit", i + 1));
         }
     }
+    let mut wrong = change::shape(&draft.changes);
+    if draft.changes.is_empty() {
+        wrong.push(format!("\n{}", format(slots)));
+    } else {
+        wrong.extend(card::shape(&draft.facts, slots));
+    }
+    if !wrong.is_empty() {
+        return bad(wrong.join("\n"));
+    }
     for c in &mut draft.comments {
         c.dropped = false;
+        c.declines = None;
+    }
+    for c in &mut draft.changes {
+        c.answer = None;
     }
     draft.ask = draft
         .ask
@@ -403,6 +440,30 @@ pub fn parse(text: &str) -> Result<Draft> {
     draft.submitted = None;
     draft.at = time::to_rfc3339(time::now_ms());
     Ok(draft)
+}
+
+/// Refuses a draft that points at lines `diff` does not have, or leaves
+/// changed lines unsaid.
+pub fn check(draft: &Draft, diff: &Diff) -> Result<()> {
+    let comments = draft.comments.iter().enumerate();
+    let lost = comments.filter(|(_, c)| !c.old && !diff.takes_comment(&c.path, c.line));
+    let mut bad: Vec<String> = lost
+        .map(|(i, c)| {
+            let (n, path, line) = (i + 1, &c.path, c.line);
+            format!("comment {n}: GitHub takes no comment on {path}:{line}, which the diff does not show")
+        })
+        .collect();
+    bad.extend(change::check(
+        &draft.changes,
+        &draft.rest,
+        &draft.comments,
+        diff,
+    ));
+    bad.extend(card::check(&draft.facts, diff));
+    match bad.is_empty() {
+        true => Ok(()),
+        false => Err(Error::BadDraft(bad.join("\n"))),
+    }
 }
 
 impl Review {
@@ -450,11 +511,83 @@ impl Draft {
     }
 
     pub fn blocking(&self) -> bool {
-        self.fails || self.kept().any(|c| c.severity == "blocking")
+        self.fails || self.kept().any(Comment::blocks)
+    }
+
+    /// Takes your answer to change `ix`, or takes it back. Approving drops the
+    /// agent's blocking comments there; declining keeps them, the first with
+    /// `why` as its words, or makes `why` a comment of yours when there is
+    /// none.
+    pub fn answer(&mut self, ix: usize, answer: Option<Answer>, why: &str, diff: &Diff) {
+        let Some(change) = self.changes.get(ix) else {
+            return;
+        };
+        let spot = change.spot(diff);
+        let title = change.title.clone();
+        self.comments.retain(|c| c.declines != Some(ix));
+        let changes = &self.changes;
+        let mut notes: Vec<&mut Comment> = self
+            .comments
+            .iter_mut()
+            .filter(|c| c.blocks() && change::owner(changes, c, diff) == Some(ix))
+            .collect();
+        let approved = answer == Some(Answer::Approved);
+        for c in &mut notes {
+            c.dropped = approved;
+        }
+        if approved && !notes.is_empty() {
+            self.summary = OVERRULED.into();
+        }
+        if answer == Some(Answer::Declined) {
+            match (notes.first_mut(), spot) {
+                (Some(c), _) => c.body = why.into(),
+                (None, Some(Spot { path, line, old })) => self.comments.push(Comment {
+                    path,
+                    line,
+                    old,
+                    severity: "blocking".into(),
+                    body: why.into(),
+                    declines: Some(ix),
+                    ..Comment::default()
+                }),
+                (None, None) => self.summary += &format!("\n\n**{title}:** {why}"),
+            }
+        }
+        self.changes[ix].answer = answer;
+    }
+
+    /// What your answers send: nothing until every change has one, unless you
+    /// declined one or the PR fails. A draft with no changes sends the agent's
+    /// verdict.
+    pub fn verdict(&self) -> Option<&'static str> {
+        let every = |a| self.changes.iter().all(|c| c.answer == Some(a));
+        let declined = |c: &Change| c.answer == Some(Answer::Declined);
+        if self.changes.is_empty() {
+            return Some(match self.blocking() {
+                true => "REQUEST_CHANGES",
+                false => "COMMENT",
+            });
+        }
+        if every(Answer::Approved) && !self.kept().any(Comment::blocks) {
+            return Some("APPROVE");
+        }
+        let back = self.fails || self.changes.iter().any(declined) || every(Answer::Approved);
+        back.then_some("REQUEST_CHANGES")
+    }
+}
+
+impl Comment {
+    pub fn blocks(&self) -> bool {
+        self.severity == "blocking"
     }
 }
 
 // ===== private =====
+
+/// The part of a draft you decide on, as the agent is told to write it.
+fn format(slots: &[Slot]) -> String {
+    format!("{}\n{}", change::FORMAT, card::brief(slots))
+}
 
 fn has_raise(rules: &str) -> bool {
     rules.lines().any(|l| {
@@ -486,6 +619,8 @@ fn opening(review: &Review) -> String {
 mod tests {
     use super::*;
 
+    use crate::change::tests::change;
+    use crate::diff::tests::sample;
     use crate::github::Mine;
 
     const MAX_ROUNDS: u32 = 4;
@@ -652,7 +787,13 @@ mod tests {
 
     #[test]
     fn a_draft_is_held_to_what_github_and_the_app_need() {
+        let slots = [Slot {
+            name: "Load".into(),
+            asks: String::new(),
+        }];
+        let parse = |text: &str| parse(text, &slots);
         let ok = r#"{"head":"abc","kinds":["fix"],"overview":"o","summary":"s","fails":false,
+            "changes":[{"title":"t","text":"x","at":["x.rs"]}],"facts":[{"name":"Load","value":"","risk":"none"}],
             "merge":"skim","merge_why":"w","comments":[{"path":"x.rs","line":3,"severity":"nit","body":"b","excerpt_from":1,"excerpt":["l"]}]}"#;
         let d = parse(ok).unwrap();
         assert_eq!(d.comments.len(), 1);
@@ -663,6 +804,14 @@ mod tests {
         assert!(parse(&ok.replace(r#""head":"abc""#, r#""head":"""#)).is_err());
         assert!(parse(&ok.replace(r#""skim""#, r#""maybe""#)).is_err());
         assert!(parse(&ok.replace(r#""merge_why":"w""#, r#""merge_why":"""#)).is_err());
+        assert!(parse(&ok.replace(r#""Load""#, r#""Cost""#)).is_err());
+        let bare = parse(&ok.replace(r#""changes""#, r#""chunks""#)).unwrap_err();
+        assert!(bare.to_string().contains(change::FORMAT), "it says how");
+        let set = ok.replace(r#""at":["x.rs"]"#, r#""at":["x.rs"],"answer":"approved""#);
+        assert!(
+            parse(&set).unwrap().changes[0].answer.is_none(),
+            "the agent cannot answer"
+        );
         let set = ok.replace(r#""excerpt":["l"]"#, r#""excerpt":["l"],"dropped":true"#);
         assert!(
             !parse(&set).unwrap().comments[0].dropped,
@@ -674,6 +823,66 @@ mod tests {
         assert!(
             parse(&blank).unwrap().ask.is_none(),
             "a blank ask raises nothing"
+        );
+    }
+
+    /// Its first change has the agent's blocking comment, on `a.go:2`.
+    fn answerable() -> Draft {
+        let comment = |line, severity: &str, body: &str| Comment {
+            path: "a.go".into(),
+            line,
+            severity: severity.into(),
+            body: body.into(),
+            ..Comment::default()
+        };
+        Draft {
+            summary: "the agent's".into(),
+            changes: vec![change(&["a.go:2"]), change(&["a.go:5-6"])],
+            comments: vec![comment(2, "blocking", "b"), comment(5, "nit", "n")],
+            ..Draft::default()
+        }
+    }
+
+    #[test]
+    fn your_answers_keep_drop_and_make_comments_and_can_be_taken_back() {
+        let (diff, mut d) = (sample(), answerable());
+        let (yes, no) = (Some(Answer::Approved), Some(Answer::Declined));
+        d.answer(0, no, "too slow", &diff);
+        assert_eq!(d.comments[0].body, "too slow");
+        assert_eq!(d.comments.len(), 2, "the agent's comment says it");
+        d.answer(0, yes, "", &diff);
+        assert!(d.comments[0].dropped);
+        assert_eq!(d.summary, OVERRULED);
+        d.answer(1, no, "why?", &diff);
+        let yours = d.comments.last().unwrap();
+        assert_eq!((yours.line, yours.body.as_str()), (5, "why?"));
+        assert!(yours.blocks());
+        d.answer(1, no, "why at all?", &diff);
+        assert_eq!(d.comments.len(), 3, "said again, not twice");
+        d.answer(1, None, "", &diff);
+        d.answer(0, None, "", &diff);
+        assert_eq!(d.comments.len(), 2);
+        assert!(!d.comments[0].dropped);
+    }
+
+    #[test]
+    fn nothing_is_sent_until_every_change_is_answered_or_one_is_declined() {
+        let (diff, mut d) = (sample(), answerable());
+        let (yes, no) = (Some(Answer::Approved), Some(Answer::Declined));
+        assert_eq!(d.verdict(), None, "a comment blocks, but you said nothing");
+        d.answer(1, yes, "", &diff);
+        assert_eq!(d.verdict(), None);
+        d.answer(0, yes, "", &diff);
+        assert_eq!(d.verdict(), Some("APPROVE"));
+        d.answer(1, no, "w", &diff);
+        assert_eq!(d.verdict(), Some("REQUEST_CHANGES"));
+        let mut fails = answerable();
+        fails.fails = true;
+        assert_eq!(fails.verdict(), Some("REQUEST_CHANGES"));
+        assert_eq!(
+            Draft::default().verdict(),
+            Some("COMMENT"),
+            "no changes to answer"
         );
     }
 

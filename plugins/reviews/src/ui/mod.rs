@@ -20,20 +20,25 @@ actions!(
     [
         OpenPr,
         NewReview,
-        Submit,
-        SubmitAll,
+        Send,
         Approve,
+        ApproveRest,
+        Decline,
+        Undo,
+        Ask,
         Amend,
         Edit,
         Again,
         ForceAgain,
         Forget,
         OpenOnGitHub,
-        NextComment,
-        PrevComment,
-        ToggleComment,
-        ShowSummary,
-        ShowComments,
+        NextChange,
+        PrevChange,
+        ToggleCode,
+        CloseCode,
+        NextStep,
+        PrevStep,
+        ShowChanges,
         ShowSession,
         NextPr,
         PrevPr,
@@ -111,6 +116,13 @@ fn new_review(window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
+}
+
+/// Opens the file that names the card's rows.
+fn edit_card(window: &mut Window, cx: &mut App) {
+    ctx::act(window, cx, api::card, |path, _, cx| {
+        cx.open_url(&format!("file://{}", path.display()))
+    });
 }
 
 impl UiPlugin for ReviewsUi {
@@ -207,6 +219,7 @@ impl UiPlugin for ReviewsUi {
                 });
             })
             .icon(IconName::FileText),
+            Command::new("Reviews", "Edit the PR card's rows", edit_card).icon(IconName::FileText),
         ]
     }
 
@@ -249,9 +262,17 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("p", Pause, list),
             KeyBinding::new("/", Search, list),
             KeyBinding::new("escape", ClearSearch, list),
-            KeyBinding::new("s", Submit, pr),
-            KeyBinding::new("shift-s", SubmitAll, pr),
+            KeyBinding::new("s", Send, pr),
             KeyBinding::new("a", Approve, pr),
+            KeyBinding::new("shift-a", ApproveRest, pr),
+            KeyBinding::new("d", Decline, pr),
+            KeyBinding::new("u", Undo, pr),
+            KeyBinding::new("enter", ToggleCode, pr),
+            KeyBinding::new("escape", CloseCode, pr),
+            KeyBinding::new("right", NextStep, pr),
+            KeyBinding::new("left", PrevStep, pr),
+            KeyBinding::new("q", Ask, pr),
+            KeyBinding::new("t", ShowSession, pr),
             KeyBinding::new("m", Amend, pr),
             KeyBinding::new("e", Edit, pr),
             KeyBinding::new("r", Again, pr),
@@ -259,16 +280,14 @@ impl UiPlugin for ReviewsUi {
             KeyBinding::new("x", Forget, pr),
             KeyBinding::new("p", Pause, pr),
             KeyBinding::new("o", OpenOnGitHub, pr),
-            KeyBinding::new("space", ToggleComment, pr),
-            KeyBinding::new("ctrl-1", ShowSummary, Some("Review")),
-            KeyBinding::new("ctrl-2", ShowComments, Some("Review")),
-            KeyBinding::new("ctrl-3", ShowSession, Some("Review")),
+            KeyBinding::new("ctrl-1", ShowChanges, Some("Review")),
+            KeyBinding::new("ctrl-2", ShowSession, Some("Review")),
             KeyBinding::new("]", NextPr, pr),
             KeyBinding::new("[", PrevPr, pr),
-            KeyBinding::new("j", NextComment, pr),
-            KeyBinding::new("k", PrevComment, pr),
-            KeyBinding::new("down", NextComment, pr),
-            KeyBinding::new("up", PrevComment, pr),
+            KeyBinding::new("j", NextChange, pr),
+            KeyBinding::new("k", PrevChange, pr),
+            KeyBinding::new("down", NextChange, pr),
+            KeyBinding::new("up", PrevChange, pr),
         ]
     }
 }

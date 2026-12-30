@@ -26,9 +26,11 @@ already in another review is refused.
 
 | Fact | Lives in |
 | --- | --- |
-| A review: its id, your note, whether the loop picked it up, its PRs, each one's round and draft, which comments you dropped, when a new draft was asked for, when the draft was submitted and how many threads were resolved then | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
+| A review: its id, your note, whether the loop picked it up, its PRs, each one's round and draft, your answer to each change, which comments you dropped, when a new draft was asked for, when the draft was submitted and how many threads were resolved then | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
 | Its conversation | the agent's own transcript, resumed when the session restarts |
 | Title, author, head, checks, open and resolved threads, size | the PR cache, `.uplink/prs.state.json` |
+| The diff a draft read | `.uplink/diffs/<owner>.<repo>.<n>/<head>.json` (gitignored), one head per PR, gone with the PR |
+| The card's rows | `review-card.md`, in the workspace root |
 | What you submitted | GitHub: the cache's `mine`, your latest review's state and commit |
 
 ## The session
@@ -36,7 +38,7 @@ already in another review is refused.
 A tmux session, `uplink~<workspace>~review~<id>`, in the workspace root,
 with no unit behind it, like control's. Its instructions are the app's fixed
 contract (publish nothing; drafts GitHub accepts; how to hand one over;
-what `ask` does) followed by `review.md`, which holds everything else and is
+what `ask` does; what a change and the card are) followed by `review.md`, which holds everything else and is
 yours to edit. It opens with the PRs and your note. It starts without Remote
 Control; `/remote-control` in the session turns it on.
 
@@ -48,7 +50,21 @@ uplink review draft <id> <owner/repo#n> < draft.json
 
 `review::parse` refuses a draft with no head or summary, unknown kinds, no
 `merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
-or a comment without a path, line, body and severity, and says why.
+a comment without a path, line, body and severity, no `changes`, or a card
+with other rows than yours, and says why. `review::check` then holds it to the
+diff: every place it points at is there, a blocking comment sits in a change,
+and `rest` says what the changed lines in no change are. When GitHub does not
+give the diff, the draft is taken unchecked.
+
+**The changes** are what you decide on: 1 to 8 things the PR makes different,
+each a title, one sentence, the lines that do it across files, and its rule as
+pseudocode when it has one. The app counts the lines no change holds and shows
+them under Everything else, so nothing is left out unseen.
+
+**The card** is the same rows for every PR, in the same order. You name them in
+`review-card.md`, one per line, `- Name: what to say there`; "Edit the rows" on
+the card opens it. An edit is in force from the next draft; a running session
+hears of it when its next draft is refused. No rows, no card.
 
 A draft's `ask` raises you: one line saying what you must decide. The agent
 sets it as `review.md`'s `Raise` section says. With no heading starting
@@ -67,13 +83,14 @@ that thread is about.
 
 ## From the CLI or Slack
 
-What the review page does, for control acting on a reply:
+For control acting on a reply. These take the draft whole, as the reviewer
+wrote it, whatever you answered on the page:
 
 ```sh
-uplink review show <pr>                  # the draft, comments numbered, dropped ones marked
-uplink review submit <pr> [--drop 2,5]   # as S, after dropping comments 2 and 5
-uplink review submit --all <review|pr>   # as ⇧S
-uplink review approve <pr> [--drop 2,5]  # as A
+uplink review show <pr>                  # the card, the changes with your answers, the comments numbered
+uplink review submit <pr> [--drop 2,5]   # the reviewer's verdict, after dropping comments 2 and 5
+uplink review submit --all <review|pr>   # the same for every PR with a draft waiting
+uplink review approve <pr> [--drop 2,5]  # approve, with the comments that are left
 uplink review again <pr> [--force]       # as R; --force as ⇧R
 uplink review amend <pr> <how…>          # as M
 ```
@@ -94,42 +111,61 @@ first. Esc clears it.
 
 ## The review page
 
-One page per review. On top, a row per PR: its state, kinds, `+a −d`,
-checks, merge verdict and how many comments you kept. Under it, the Summary
-tab holds your note and every PR's review body and overview; the Comments
-tab holds every PR's comments, a heading per PR. On the right, the focused
-PR's verdict and buttons, each named for the PR it acts on. On a review of
-several PRs every comment carries its PR. A drop is saved on the draft until
-a new draft replaces it.
+One page per review. What the focused PR changes is on the left, a card per
+change, the ones the reviewer has a note on first. On the right are the PR's
+card and the one button that sends your answers. A review of several PRs has a
+row for each on top.
 
-S, ⇧S and A show a spinner on their button, on the PR's row and in the
-toolbar until GitHub answers; the other buttons wait. A failure stays over
-the buttons until the next action. A submit whose answer is lost (a timeout,
-a 5xx) is looked for on the PR before it is sent again, and sent again only
-when it is not there. The draft records when it was submitted, and is not
-posted twice: only an approval may follow a review GitHub shows as not one.
-A new draft clears the record. M, R and a re-review mark the draft
-(`redraft`, the time it was asked): the PR reads **Redrafting** until the
-session hands over a new draft or you submit the old one. The app cannot see
-the session think; a redraft that never lands stays, with how long ago it
-was asked.
+You answer each change:
+
+- **Approve** drops the reviewer's blocking comments on it.
+- **Decline** asks why, starting from the reviewer's note. Your words become
+  the comment on the change's line: the reviewer's comment reworded, or a new
+  one. A change with no line GitHub can show gets them in the review body.
+- **Review code** opens the change's lines in place, from every file it is in.
+  Long removals are folded, and a long change shows more when asked. A step of
+  the pseudocode, a row of the card and a note each mark their lines.
+
+What it comes to is `Draft::verdict`: approve once you approved every change;
+request changes as soon as you declined one, or when the PR fails; until then
+the button counts your answers, and S goes to the next change with none. A
+comment that blocks nothing goes along either way; drop it under its line. An
+approval goes without the review body. Overruling the reviewer replaces the
+body, which may speak of what you dropped, with a plain sentence; E edits it.
+
+An answer is saved on the draft as you give it, and a new draft clears them
+all. A draft from before there were changes shows its overview, its comments
+and all its code, and S sends the reviewer's verdict.
+
+S and an approval of a whole PR show a spinner on their button, on the PR's
+row and in the toolbar until GitHub answers. A failure stays over the button
+until the next action. A submit whose answer is lost (a timeout, a 5xx) is
+looked for on the PR before it is sent again, and sent again only when it is
+not there. The draft records when it was submitted, and is not posted twice:
+only an approval may follow a review GitHub shows as not one. A new draft
+clears the record. M, R and a re-review mark the draft (`redraft`, the time it
+was asked): the PR reads **Redrafting** until the session hands over a new
+draft or you submit the old one. The app cannot see the session think; a
+redraft that never lands stays, with how long ago it was asked.
 
 | Key | Does |
 | --- | --- |
-| ⌃1 ⌃2 ⌃3 | the Summary, Comments and Session tabs, also inside the terminal |
-| T | the Session tab: the review's terminal, started if it is down |
-| [ ] | focus the previous or next PR, and scroll to it |
-| J K · Space | move through comments, across PRs · keep or drop one |
-| E | edit the highlighted comment (Comments), else the focused PR's review body |
-| S | submit the focused PR's draft with the kept comments: `REQUEST_CHANGES` when the PR fails or one blocks, else `COMMENT` |
-| ⇧S | submit every PR with a draft you have not submitted, each as S would |
-| A | approve the focused PR, with the kept comments and no body |
+| J K | the next or previous change |
+| A · D · U | approve it · decline it · take the answer back |
+| ⇧A | approve every change the reviewer has no note on; the PR itself once it is sent, or when its draft has no changes |
+| Enter · Esc | show · hide its code |
+| ← → | the previous or next step of its pseudocode, its lines marked |
+| S | send what your answers come to; the next unanswered change while they come to nothing |
+| E | edit the review body |
+| Q | ask the session about the change; the answer comes there |
+| T · ⌃2 · ⌃1 | the session, started if it is down · the same, also from inside it · back to the changes |
+| [ ] | the previous or next PR |
 | M | amend: your words, typed into the session |
 | R | review the focused PR again: asks the session for a new draft. Checks GitHub first, and refuses when the draft read the PR's head |
 | ⇧R | review it again even then |
 | P | pause or resume the review's auto re-reviews; R still asks one (also on the list) |
 | X | stop watching the focused PR; a review with no PR left goes, and its session |
-| O | the highlighted comment's line, else the focused PR, on GitHub |
+| O | the change's first line, else the PR, on GitHub |
 
 ## Re-review and the end
 

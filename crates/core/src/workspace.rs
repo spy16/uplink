@@ -12,9 +12,11 @@ use uplink_md::{Actor, Config, Doc, Mark};
 
 use crate::agent::{self, Agent};
 use crate::auto::Auto;
+use crate::card;
 use crate::checkout::{self, Checkout};
 use crate::config::{Git, Github, Reviews};
 use crate::control;
+use crate::diff;
 use crate::feedback::{self, News, Outbox};
 use crate::github::{self, Cache};
 use crate::http;
@@ -64,6 +66,8 @@ const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 const SLACK_SKILL: &str = "uplink-slack";
 const FEEDBACK_LOCK: &str = "feedback.lock";
+/// Held while a review is read, changed and written.
+const REVIEWS_LOCK: &str = "reviews.lock";
 /// When each unit's agent last ticked a task naming a PR, by `slug owner/repo#n`.
 const TICKED: &str = "ticked.state.json";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
@@ -79,6 +83,7 @@ const IGNORED: &[&str] = &[
     "/.uplink/checkouts/",
     "/.uplink/repos/",
     "/.uplink/reviews/",
+    "/.uplink/diffs/",
     "/.claude/settings.local.json",
     "*.log",
 ];
@@ -627,6 +632,7 @@ impl Workspace {
             return Ok(());
         };
         r.prs.retain(|p| p.key != key);
+        diff::forget(&self.root.join(INTERNAL), key);
         self.keep_review(&r)
     }
 
@@ -644,9 +650,14 @@ impl Workspace {
     /// Takes the draft of `pr` that review `id`'s agent hands over; returns
     /// the PR's key.
     pub fn draft_review(&self, id: &str, pr: &str, text: &str) -> Result<github::Key> {
-        let draft = review::parse(text)?;
+        let draft = review::parse(text, &card::slots(&self.root))?;
         let key = self.review_key(pr)?;
         let internal = self.root.join(INTERNAL);
+        match diff::at(&internal, &key, &draft.head, &self.space.env) {
+            Ok(diff) => review::check(&draft, &diff)?,
+            Err(e) => eprintln!("uplink: the draft of {key} is not checked: {e}"),
+        }
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let mut r =
             review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
         let auto = r.auto;
@@ -658,6 +669,11 @@ impl Workspace {
         p.draft = Some(review::take(draft, auto, &rules));
         review::write(&internal, &r)?;
         Ok(key)
+    }
+
+    /// The diff of `key` at `head`, from disk when it was read before.
+    pub fn diff(&self, key: &str, head: &str) -> Result<diff::Diff> {
+        diff::at(&self.root.join(INTERNAL), key, head, &self.space.env)
     }
 
     /// Applies your edit to `key`'s draft.
@@ -678,6 +694,7 @@ impl Workspace {
         key: &str,
         edit: impl FnOnce(&mut review::PrReview) -> Result<()>,
     ) -> Result<()> {
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let mut r = self
             .review_of(key)
             .ok_or_else(|| Error::NoDraft(key.to_string()))?;
@@ -719,14 +736,21 @@ impl Workspace {
     pub fn review_rounds(&self) -> bool {
         let cache = self.prs();
         let now = time::now_ms();
+        let internal = self.root.join(INTERNAL);
         let mut changed = false;
-        for mut r in self.reviews() {
+        for id in self.reviews().into_iter().map(|r| r.id) {
+            let lock = store::lock(&self.internal(REVIEWS_LOCK));
+            let Some(mut r) = review::read(&internal, &id) else {
+                continue;
+            };
             let before = r.prs.len();
             r.prs.retain(|p| {
-                !cache
-                    .prs
-                    .get(&p.key)
-                    .is_some_and(|pr| matches!(pr.state.as_str(), "merged" | "closed"))
+                let pr = cache.prs.get(&p.key);
+                let ended = pr.is_some_and(|pr| matches!(pr.state.as_str(), "merged" | "closed"));
+                if ended {
+                    diff::forget(&internal, &p.key);
+                }
+                !ended
             });
             let mut asks = Vec::new();
             for p in &mut r.prs {
@@ -749,7 +773,9 @@ impl Workspace {
                 continue;
             }
             changed = true;
-            if self.keep_review(&r).is_ok() && !asks.is_empty() {
+            let kept = self.keep_review(&r).is_ok();
+            drop(lock);
+            if kept && !asks.is_empty() {
                 let _ = review::tell(&self.root, &self.space, &*self.agent, &r, &asks.join("\n"));
             }
         }
