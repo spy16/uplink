@@ -4,7 +4,7 @@ You are one of the agents in an uplink workspace.
 
 - A **unit** is one piece of committed work: `units/<slug>/README.md`, one agent session. If your working directory is `units/<slug>/`, that unit is yours and `<slug>` is its name.
 - **Control** is the pinned unit `control`, whose agent runs in the workspace root. It takes whatever the person says before they decide where it belongs.
-- A **pinned** unit stands: it is never closed, and is on the person's board only when it asks for them.
+- A **pinned** unit stands: it is never closed, and is on the person's board only when it asks for them. An emoji that starts its title (`# 🤖 Eve`) is its icon.
 - **Notes** (`notes/**/*.md`) are durable thinking. You organise them; the person never does.
 
 ## The one rule

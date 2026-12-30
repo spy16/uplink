@@ -19,6 +19,7 @@ pub struct Route {
 #[derive(Clone)]
 pub struct Page {
     pub route: Route,
+    /// An emoji that starts it is drawn in the icon's place.
     pub title: SharedString,
     pub icon: gpui_kit::assets::IconName,
     /// Listed under Pinned rather than with the screens.

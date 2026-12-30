@@ -44,7 +44,7 @@ pub use shell::{
     Plugins, browse, current_screen_commands, dismiss, navigate, overlay, refresh_pages,
     switch_workspace,
 };
-pub use units::{blip, unit_route};
+pub use units::{blip, unit_route, unit_title};
 
 use shell::Shell;
 

@@ -12,13 +12,14 @@ use gpui::{
     linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
+use uplink_api::core::control;
 
 use crate::appearance::{
     self, Band, Mode, NavActive, Position, Side, SidebarStyle, Surface, TitleLayout, ToolbarMode,
 };
 use crate::browser::Browser;
 use crate::help::Help;
-use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, widgets};
+use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, unit_route, widgets};
 
 actions!(
     shell,
@@ -163,6 +164,9 @@ impl Shell {
             .filter(|p| ctx::on(p.id(), cx))
             .flat_map(|p| p.pages(cx))
             .collect();
+        // Control leads the pinned ones.
+        let control = unit_route(control::NAME);
+        self.pages.sort_by_key(|p| p.pinned && p.route != control);
         cx.notify();
     }
 
@@ -304,84 +308,82 @@ impl Shell {
         let pages = self.pages.clone();
         let workspace = ctx::workspace(cx);
         let current = self.route.clone();
-        let entry =
-            |page: Page, shortcut: Option<String>, cx: &mut Context<Self>| {
-                let selected = current
-                    .as_ref()
-                    .is_some_and(|r| r.plugin == page.route.plugin && r.path == page.route.path);
-                let route = page.route.clone();
-                let rows = &a.base.rows;
-                let height = if page.pinned {
-                    rows.pinned_item.height
-                } else {
-                    rows.nav_item.height
-                };
-                let edge_bar = a.frame.layout.nav_active == NavActive::EdgeBar;
-                div()
-                    .id(SharedString::from(format!(
-                        "page-{}-{}",
-                        page.route.plugin, page.route.path
-                    )))
-                    .relative()
-                    .h(px(height))
-                    .px(px(inner))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .when(!edge_bar, |el| el.rounded(px(a.frame.radius.control)))
-                    .text_size(px(13.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(a.base.text.secondary.alpha(0.74))
-                    .cursor_pointer()
-                    .hover(|el| el.bg(a.base.fill.hover.0))
-                    .when(selected, |el| {
-                        el.bg(a.base.fill.raised.0)
-                            .text_color(a.base.text.primary.0)
-                            .when(edge_bar, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top_0()
-                                        .bottom_0()
-                                        .w(px(2.))
-                                        .bg(a.accent.accent),
-                                )
-                            })
-                    })
-                    .child(Icon::new(page.icon).size(px(a.base.icon.size)).text_color(
-                        if selected {
-                            a.accent.accent
-                        } else {
-                            a.base.text.secondary.0
-                        },
-                    ))
-                    .when(page.live == Some(true), |el| {
-                        let id = format!("live-{}-{}", page.route.plugin, page.route.path);
-                        el.child(widgets::live_dot(SharedString::from(id), cx))
-                    })
-                    .child(div().flex_1().child(page.title.clone()))
-                    .when_some(page.badge.filter(|&n| n > 0 || page.alert), |el, n| {
-                        el.child(
-                            div()
-                                .px(px(6.))
-                                .rounded_full()
-                                .map(|el| match page.alert {
-                                    true => el
-                                        .bg(a.base.status.danger.color.0)
-                                        .text_color(gpui::white()),
-                                    false => el.bg(a.accent.accent).text_color(a.accent.ink),
-                                })
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(n.to_string()),
-                        )
-                    })
-                    .when_some(shortcut, |el, k| el.child(widgets::keycap(&k, cx)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open(route.clone(), true, window, cx)
-                    }))
+        let entry = |page: Page, shortcut: Option<String>, cx: &mut Context<Self>| {
+            let selected = current
+                .as_ref()
+                .is_some_and(|r| r.plugin == page.route.plugin && r.path == page.route.path);
+            let route = page.route.clone();
+            let rows = &a.base.rows;
+            let height = if page.pinned {
+                rows.pinned_item.height
+            } else {
+                rows.nav_item.height
             };
+            let edge_bar = a.frame.layout.nav_active == NavActive::EdgeBar;
+            div()
+                .id(SharedString::from(format!(
+                    "page-{}-{}",
+                    page.route.plugin, page.route.path
+                )))
+                .relative()
+                .h(px(height))
+                .px(px(inner))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(!edge_bar, |el| el.rounded(px(a.frame.radius.control)))
+                .text_size(px(13.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(a.base.text.secondary.alpha(0.74))
+                .cursor_pointer()
+                .hover(|el| el.bg(a.base.fill.hover.0))
+                .when(selected, |el| {
+                    el.bg(a.base.fill.raised.0)
+                        .text_color(a.base.text.primary.0)
+                        .when(edge_bar, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top_0()
+                                    .bottom_0()
+                                    .w(px(2.))
+                                    .bg(a.accent.accent),
+                            )
+                        })
+                })
+                .child(page_icon(&page, a.base.icon.size, selected, &a))
+                .when(page.live == Some(true), |el| {
+                    let id = format!("live-{}-{}", page.route.plugin, page.route.path);
+                    el.child(widgets::live_dot(SharedString::from(id), cx))
+                })
+                .child(div().flex_1().min_w_0().truncate().child(
+                    match widgets::split_emoji(&page.title) {
+                        Some((_, name)) => name.to_string().into(),
+                        None => page.title.clone(),
+                    },
+                ))
+                .when_some(page.badge.filter(|&n| n > 0 || page.alert), |el, n| {
+                    el.child(
+                        div()
+                            .px(px(6.))
+                            .rounded_full()
+                            .map(|el| match page.alert {
+                                true => el
+                                    .bg(a.base.status.danger.color.0)
+                                    .text_color(gpui::white()),
+                                false => el.bg(a.accent.accent).text_color(a.accent.ink),
+                            })
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(n.to_string()),
+                    )
+                })
+                .when_some(shortcut, |el, k| el.child(widgets::keycap(&k, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open(route.clone(), true, window, cx)
+                }))
+        };
         let (pinned, main): (Vec<Page>, Vec<Page>) = pages.into_iter().partition(|p| p.pinned);
         let main: Vec<_> = main
             .into_iter()
@@ -877,15 +879,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(|el| el.bg(a.base.fill.hover.0))
                 .when(selected, |el| el.bg(a.base.fill.raised.0))
-                .child(
-                    Icon::new(page.icon)
-                        .size(px(a.base.icon.size + 2.))
-                        .text_color(if selected {
-                            a.accent.accent
-                        } else {
-                            a.base.text.secondary.0
-                        }),
-                )
+                .child(page_icon(&page, a.base.icon.size + 2., selected, &a))
                 .when(
                     page.badge.is_some_and(|n| n > 0) || page.live == Some(true) || page.alert,
                     |el| {
@@ -984,6 +978,19 @@ impl Shell {
 enum Which {
     Toolbar,
     Status,
+}
+
+/// A page's icon, or the emoji its title starts with.
+fn page_icon(page: &Page, size: f32, selected: bool, a: &appearance::Appearance) -> AnyElement {
+    if let Some((sign, _)) = widgets::split_emoji(&page.title) {
+        return widgets::emoji(sign, size).into_any_element();
+    }
+    let color = match selected {
+        true => a.accent.accent,
+        false => a.base.text.secondary.0,
+    };
+    let icon = Icon::new(page.icon).size(px(size)).text_color(color);
+    icon.into_any_element()
 }
 
 /// The rings and the name, beside the traffic lights.
