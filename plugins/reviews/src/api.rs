@@ -9,6 +9,8 @@ use uplink_api::core::review::{self, Draft, Next, Review};
 use uplink_api::core::{Workspace, spawn, time};
 use uplink_api::{Attach, Host, Kind, Lane, Locate, Mark, Plugin, Row, Target};
 
+use crate::reading::Reading;
+
 pub const ID: &str = "reviews";
 const WATCHES: &[&str] = &[".uplink/reviews"];
 
@@ -273,6 +275,16 @@ pub fn pr(host: &Host, ws: &str, key: &str) -> Result<PrView> {
         .into_iter()
         .find(|p| p.key == key)
         .with_context(|| format!("{} is not under review", short(key)))
+}
+
+/// `key`'s draft laid over the diff it read; the PR's head while there is no
+/// draft. Asks GitHub the first time a head is read.
+pub fn reading(host: &Host, ws: &str, key: &str) -> Result<Reading> {
+    let pr = pr(host, ws, key)?;
+    let draft = pr.draft.unwrap_or_default();
+    let head = Some(draft.head.as_str()).filter(|h| !h.is_empty());
+    let diff = host.core(ws)?.diff(key, head.unwrap_or(&pr.head))?;
+    Ok(Reading::new(&draft, diff))
 }
 
 /// The PR `raw` names, when it is a GitHub PR link.

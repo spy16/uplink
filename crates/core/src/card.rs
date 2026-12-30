@@ -11,6 +11,12 @@ const FACTS: std::ops::RangeInclusive<usize> = 2..=7;
 const PLAIN: std::ops::RangeInclusive<usize> = 2..=12;
 /// Chunks a person can be asked to look at.
 const MOST_CHUNKS: usize = 7;
+/// A fact has to fit a phone: characters of `delta`, and words of `what`,
+/// `detail` and a chunk's `why`. A little over what the agent is told.
+const DELTA: usize = 14;
+const WHAT: usize = 7;
+const DETAIL: usize = 20;
+const WHY: usize = 18;
 /// Missing spans one refusal names.
 const NAMED: usize = 30;
 
@@ -135,6 +141,17 @@ pub fn shape(card: &Card, chunks: &[Chunk]) -> Vec<String> {
                 i + 1
             ));
         }
+        if f.delta.chars().count() > DELTA {
+            bad.push(format!(
+                "fact {}: `delta` is over {DELTA} characters",
+                i + 1
+            ));
+        }
+        for (name, text, most) in [("what", &f.what, WHAT), ("detail", &f.detail, DETAIL)] {
+            if words(text) > most {
+                bad.push(format!("fact {}: `{name}` is over {most} words", i + 1));
+            }
+        }
     }
     for (name, g) in [
         ("reach", &card.reach),
@@ -151,6 +168,9 @@ pub fn shape(card: &Card, chunks: &[Chunk]) -> Vec<String> {
     for (i, c) in chunks.iter().enumerate() {
         if blank(&c.title) || c.at.is_empty() {
             bad.push(format!("chunk {}: needs a `title` and `at`", i + 1));
+        }
+        if words(&c.why) > WHY {
+            bad.push(format!("chunk {}: `why` is over {WHY} words", i + 1));
         }
         if c.level != Level::Skip && !PLAIN.contains(&c.plain.len()) {
             bad.push(format!(
@@ -195,6 +215,12 @@ pub fn check(card: &Card, chunks: &[Chunk], diff: &Diff) -> Vec<String> {
 /// The changes no chunk holds.
 pub fn missing(chunks: &[Chunk], diff: &Diff) -> Vec<String> {
     diff.missing(chunks.iter().flat_map(|c| &c.at).map(String::as_str))
+}
+
+// ===== private =====
+
+fn words(s: &str) -> usize {
+    s.split_whitespace().count()
 }
 
 #[cfg(test)]

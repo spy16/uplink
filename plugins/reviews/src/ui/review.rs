@@ -1,17 +1,25 @@
-//! One review: a row per PR, then every PR's summary and comments on the
-//! left; the focused PR's round and what you can do with it on the right.
+//! One review: the focused PR's impact card on the left; its diff on the
+//! right, split by what it does or file by file, with the draft's comments.
 
+mod card;
+mod chunks;
+mod diff;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle,
-    Focusable, ScrollHandle, SharedString, Task, Window, div, point, prelude::*, pulsating_between,
-    px, relative,
+    Focusable, ListAlignment, ListState, ScrollHandle, SharedString, Stateful, Task, Window, div,
+    point, prelude::*, pulsating_between, px, relative,
 };
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::text::TextView;
 use sha2::{Digest, Sha256};
 use uplink_api::Host;
+use uplink_api::core::card::Level;
 use uplink_api::core::review::Comment;
 use uplink_api::core::time;
 use uplink_ui::appearance::{self, Appearance, Surface};
@@ -19,17 +27,15 @@ use uplink_ui::stream::AgentPane;
 use uplink_ui::{Hint, Screen, Span, ctx, edit, fmt, navigate, prompt, report, toast, widgets};
 
 use super::{
-    Again, Amend, Approve, Edit, ForceAgain, Forget, NextComment, NextPr, OpenOnGitHub, Pause,
-    PrevComment, PrevPr, ShowComments, ShowSession, ShowSummary, Submit, SubmitAll, ToggleComment,
+    Again, Amend, Approve, Ask, Edit, ForceAgain, Forget, NextPr, NextStop, OpenOnGitHub, Pause,
+    PrevPr, PrevStop, ShowChunks, ShowDiff, ShowSession, Submit, SubmitAll, ToggleComment,
     list_route,
 };
 use crate::api::{self, PrView, ReviewView, Section};
+use crate::reading::{Part, Reading, Row as PartRow};
 
 // ===== constants =====
 
-const VERDICT_WIDTH: f32 = 300.;
-/// The comment body and excerpt sit under the path, past the checkbox.
-const COMMENT_INDENT: f32 = 28.;
 const GUTTER: f32 = 44.;
 const PR_ROW_HEIGHT: f32 = 34.;
 
@@ -39,12 +45,22 @@ pub struct ReviewScreen {
     id: String,
     review: Option<ReviewView>,
     error: Option<SharedString>,
-    /// The PR that S, A, M, R, X and O act on.
+    /// The PR on show, which every key acts on.
     focus: String,
-    /// The highlighted comment: its PR and its index in that PR's draft.
-    at: Option<(String, usize)>,
-    summary_scroll: ScrollHandle,
-    comments_scroll: ScrollHandle,
+    /// Each PR's draft over its diff, by key.
+    read: HashMap<String, Read>,
+    /// Where J and K are in the focused PR.
+    at: At,
+    /// The line of pseudocode picked in the open part.
+    step: Option<usize>,
+    /// Parts opened since the page was, by PR.
+    seen: HashSet<(String, usize)>,
+    /// Parts whose every row shows.
+    whole: HashSet<(String, usize)>,
+    parts_scroll: ScrollHandle,
+    /// The Diff tab's rows, and what is in view of them.
+    rows: Vec<diff::Row>,
+    lines: ListState,
     tab: Tab,
     /// The review's session, attached once the tab is shown.
     terminal: Option<Entity<AgentPane>>,
@@ -70,10 +86,15 @@ impl ReviewScreen {
             review: None,
             error: None,
             focus,
-            at: None,
-            summary_scroll: ScrollHandle::new(),
-            comments_scroll: ScrollHandle::new(),
-            tab: Tab::Summary,
+            read: HashMap::new(),
+            at: At::default(),
+            step: None,
+            seen: HashSet::new(),
+            whole: HashSet::new(),
+            parts_scroll: ScrollHandle::new(),
+            rows: Vec::new(),
+            lines: ListState::new(0, ListAlignment::Top, px(600.)),
+            tab: Tab::Chunks,
             terminal: None,
             focus_handle: cx.focus_handle(),
             busy: None,
@@ -94,31 +115,83 @@ impl ReviewScreen {
         );
     }
 
-    /// A new draft of the highlighted comment's PR clears the highlight.
     fn apply(&mut self, review: anyhow::Result<ReviewView>, cx: &mut Context<Self>) {
         match review {
             Ok(r) => {
                 if !r.prs.iter().any(|p| p.key == self.focus) {
                     self.focus = r.prs.first().map(|p| p.key.clone()).unwrap_or_default();
-                }
-                let drafted = |r: &ReviewView, key: &str| {
-                    r.prs
-                        .iter()
-                        .find(|p| p.key == key)
-                        .and_then(|p| p.draft.as_ref())
-                        .map(|d| d.at.clone())
-                };
-                if let Some((key, _)) = &self.at
-                    && self.review.as_ref().map(|old| drafted(old, key)) != Some(drafted(&r, key))
-                {
-                    self.at = None;
+                    self.at = At::default();
                 }
                 self.review = Some(r);
                 self.error = None;
+                self.read_focused(cx);
             }
             Err(e) => self.error = Some(format!("{e:#}").into()),
         }
         cx.notify();
+    }
+
+    /// Lays the focused PR's draft over its diff, unless that is done or under
+    /// way for this draft and head.
+    fn read_focused(&mut self, cx: &mut Context<Self>) {
+        let Some(pr) = self.focused() else { return };
+        let key = pr.key.clone();
+        let of = match &pr.draft {
+            Some(d) => format!("{} {}", d.head, d.at),
+            None => pr.head.clone(),
+        };
+        if self.read.get(&key).is_some_and(|r| r.of == of) {
+            return self.lay_rows();
+        }
+        if pr.draft.is_none() && pr.head.is_empty() {
+            return;
+        }
+        let old = self.read.contains_key(&key);
+        let k = key.clone();
+        let task = ctx::load(cx, move |host, ws| api::reading(host, ws, &k), {
+            let key = key.clone();
+            move |this, got, cx| this.arrived(key, got, cx)
+        });
+        if old {
+            self.seen.retain(|(k, _)| *k != key);
+            self.whole.retain(|(k, _)| *k != key);
+            self.at = At::default();
+            self.step = None;
+        }
+        self.read.insert(
+            key,
+            Read {
+                of,
+                got: None,
+                _task: task,
+            },
+        );
+        self.lay_rows();
+    }
+
+    fn arrived(&mut self, key: String, got: anyhow::Result<Reading>, cx: &mut Context<Self>) {
+        if let Some(r) = self.read.get_mut(&key) {
+            r.got = Some(match got {
+                Ok(reading) => Ok(Arc::new(reading)),
+                Err(e) => Err(format!("{e:#}").into()),
+            });
+        }
+        if key == self.focus {
+            if self.at == At::default()
+                && let Some(first) = self.stops().first()
+            {
+                self.go(*first);
+            }
+            self.lay_rows();
+            cx.notify();
+        }
+    }
+
+    /// `key`'s draft over its diff, or why there is none; `None` while it is
+    /// on its way.
+    fn reading(&self, key: &str) -> Option<Result<&Reading, &SharedString>> {
+        let got = self.read.get(key)?.got.as_ref()?;
+        Some(got.as_ref().map(|r| &**r))
     }
 
     fn prs(&self) -> &[PrView] {
@@ -144,59 +217,145 @@ impl ReviewScreen {
             .collect()
     }
 
-    fn comment(&self) -> Option<&Comment> {
-        let (key, ix) = self.at.as_ref()?;
-        let pr = self.prs().iter().find(|p| &p.key == key)?;
-        pr.draft.as_ref()?.comments.get(*ix)
+    /// The highlighted comment.
+    fn comment(&self) -> Option<(usize, &Comment)> {
+        let ix = self.at.comment?;
+        Some((ix, comments(self.focused()?).get(ix)?))
     }
 
-    /// Every comment, PR by PR, as its PR's key and its index in the draft.
-    fn items(&self) -> Vec<(String, usize)> {
-        self.prs()
-            .iter()
-            .flat_map(|p| (0..comments(p).len()).map(move |ix| (p.key.clone(), ix)))
-            .collect()
-    }
-
-    /// Where a PR's heading, or one of its comments, sits in the Comments
-    /// list: a heading per PR, then its comments or one empty line.
-    fn row(&self, key: &str, ix: Option<usize>) -> usize {
-        let mut row = 0;
-        for p in self.prs() {
-            if p.key == key {
-                return row + ix.map_or(0, |ix| ix + 1);
-            }
-            row += 1 + comments(p).len().max(1);
-        }
-        row
-    }
-
-    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let items = self.items();
-        if items.is_empty() {
-            return;
-        }
-        let i = match self
-            .at
-            .as_ref()
-            .and_then(|at| items.iter().position(|i| i == at))
-        {
-            Some(i) => (i as isize + delta).clamp(0, items.len() as isize - 1) as usize,
-            None => items
-                .iter()
-                .position(|(key, _)| *key == self.focus)
-                .unwrap_or(0),
+    /// Where J and K stop in the focused PR: each part worth a look, then its
+    /// comments; then the comments no part shows.
+    fn stops(&self) -> Vec<At> {
+        let Some(pr) = self.focused() else {
+            return Vec::new();
         };
-        let (key, ix) = items[i].clone();
-        self.comments_scroll
-            .scroll_to_item(self.row(&key, Some(ix)));
-        self.focus = key.clone();
-        self.at = Some((key, ix));
-        self.tab = Tab::Comments;
+        let alone = |ix| At {
+            part: None,
+            comment: Some(ix),
+        };
+        let Some(Ok(reading)) = self.reading(&pr.key) else {
+            return (0..comments(pr).len()).map(alone).collect();
+        };
+        let mut out = Vec::new();
+        for (i, p) in reading.parts.iter().enumerate() {
+            let part = Some(i);
+            if p.chunk.level != Level::Skip {
+                out.push(At {
+                    part,
+                    comment: None,
+                });
+            }
+            out.extend(p.comments.iter().map(|&ix| At {
+                part,
+                comment: Some(ix),
+            }));
+        }
+        out.extend(reading.loose.iter().copied().map(alone));
+        out
+    }
+
+    /// To the next or previous stop, and on to the next PR past the last.
+    fn walk(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let stops = self.stops();
+        let from = stops.iter().position(|s| *s == self.at);
+        let to = match from {
+            Some(i) => i as isize + delta,
+            None => 0,
+        };
+        match usize::try_from(to).ok().and_then(|to| stops.get(to)) {
+            Some(stop) => {
+                self.go(*stop);
+                self.reveal();
+            }
+            None if self.prs().len() > 1 => {
+                let at = self.prs().iter().position(|p| p.key == self.focus);
+                let next = at.and_then(|at| self.prs().get(at.checked_add_signed(delta)?));
+                if let Some(key) = next.map(|p| p.key.clone()) {
+                    self.select(key, cx);
+                }
+            }
+            None => {}
+        }
         cx.notify();
     }
 
-    /// Focuses the next or previous PR and scrolls to it.
+    fn go(&mut self, to: At) {
+        if self.at.part != to.part {
+            self.step = None;
+        }
+        self.at = to;
+        if let Some(part) = to.part {
+            self.seen.insert((self.focus.clone(), part));
+        }
+    }
+
+    /// Scrolls the tab on show to where J and K are.
+    fn reveal(&self) {
+        match self.tab {
+            Tab::Chunks => {
+                let last = match self.reading(&self.focus) {
+                    Some(Ok(r)) => r.parts.len(),
+                    _ => self.at.comment.unwrap_or(0) + 1,
+                };
+                self.parts_scroll
+                    .scroll_to_item(self.at.part.unwrap_or(last));
+            }
+            Tab::Diff => {
+                let first = || {
+                    let Some(Ok(r)) = self.reading(&self.focus) else {
+                        return None;
+                    };
+                    let rows = &r.parts.get(self.at.part?)?.rows;
+                    let line = rows.iter().find_map(|r| match *r {
+                        PartRow::Line(f, l) => Some(diff::Row::Line(f, l)),
+                        _ => None,
+                    });
+                    line.or(match rows.first()? {
+                        PartRow::File(f) => Some(diff::Row::File(*f)),
+                        _ => None,
+                    })
+                };
+                if let Some(row) = self.at.comment.map(diff::Row::Comment).or_else(first) {
+                    self.show_row(row);
+                }
+            }
+            Tab::Session => {}
+        }
+    }
+
+    /// Opens part `i`, or closes it.
+    fn toggle_part(&mut self, i: usize, cx: &mut Context<Self>) {
+        let part = (self.at.part != Some(i)).then_some(i);
+        self.go(At {
+            part,
+            comment: None,
+        });
+        cx.notify();
+    }
+
+    /// Opens the part that holds the first of the lines `ats` name.
+    fn open_at(&mut self, ats: &[String], cx: &mut Context<Self>) {
+        let Some(Ok(reading)) = self.reading(&self.focus) else {
+            return;
+        };
+        let named = reading.named(ats);
+        let holds = |p: &Part| {
+            let line = |r: &PartRow| matches!(*r, PartRow::Line(f, l) if named.contains(&(f, l)));
+            p.rows.iter().any(line)
+        };
+        let Some(i) = reading.parts.iter().position(holds) else {
+            return;
+        };
+        self.tab = Tab::Chunks;
+        self.go(At {
+            part: Some(i),
+            comment: None,
+        });
+        self.reveal();
+        cx.notify();
+    }
+
+    /// Focuses the next or previous PR.
     fn switch(&mut self, delta: isize, cx: &mut Context<Self>) {
         let prs = self.prs();
         let Some(at) = prs.iter().position(|p| p.key == self.focus) else {
@@ -208,19 +367,17 @@ impl ReviewScreen {
     }
 
     fn select(&mut self, key: String, cx: &mut Context<Self>) {
-        let Some(at) = self.prs().iter().position(|p| p.key == key) else {
+        if self.focus == key || !self.prs().iter().any(|p| p.key == key) {
             return;
-        };
-        let noted = self
-            .review
-            .as_ref()
-            .is_some_and(|r| !r.note.trim().is_empty());
-        self.summary_scroll.scroll_to_item(at + usize::from(noted));
-        self.comments_scroll.scroll_to_item(self.row(&key, None));
-        if self.at.as_ref().is_some_and(|(k, _)| *k != key) {
-            self.at = None;
         }
         self.focus = key;
+        self.at = At::default();
+        self.step = None;
+        self.read_focused(cx);
+        if let Some(first) = self.stops().first() {
+            self.go(*first);
+        }
+        self.parts_scroll.scroll_to_item(0);
         cx.notify();
     }
 
@@ -256,14 +413,20 @@ impl ReviewScreen {
             _ => self.focus_handle.clone(),
         };
         window.focus(&focus, cx);
+        self.reveal();
         cx.notify();
     }
 
     /// Flips the highlighted comment here at once, then saves it.
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((key, ix)) = self.at.clone() else {
+        let Some(ix) = self.at.comment else {
             return;
         };
+        self.toggle_comment(ix, window, cx);
+    }
+
+    fn toggle_comment(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let key = self.focus.clone();
         if self.doing(&key).is_some() {
             return;
         }
@@ -382,6 +545,44 @@ impl ReviewScreen {
         );
     }
 
+    /// Asks the session about the open part, and shows the session, where the
+    /// answer comes.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = api::short(&self.focus).to_string();
+        let part = match (self.reading(&self.focus), self.at.part) {
+            (Some(Ok(r)), Some(i)) => r.parts.get(i),
+            _ => None,
+        };
+        let about = match part {
+            Some(p) => format!("the chunk “{}” of {}", p.chunk.title, self.focus),
+            None => self.focus.clone(),
+        };
+        let id = self.id.clone();
+        let this = cx.entity().downgrade();
+        prompt(
+            format!("Ask about {name}"),
+            part.map_or("What do you want to know?".to_string(), |p| {
+                p.chunk.title.clone()
+            }),
+            move |question, window, cx| {
+                let text = format!(
+                    "A question about {about}: {question}\n\nAnswer here, in a few lines. Change the draft only if I ask for it."
+                );
+                let (id, this) = (id.clone(), this.clone());
+                ctx::act(
+                    window,
+                    cx,
+                    move |host, ws| api::tell(host, ws, &id, &text),
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |this, cx| this.show(Tab::Session, window, cx));
+                    },
+                );
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Pauses or resumes this review's re-reviews.
     fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
@@ -441,14 +642,9 @@ impl ReviewScreen {
         .detach();
     }
 
-    /// The highlighted comment on the Comments tab, else the focused PR's
-    /// review body.
+    /// The highlighted comment, else the focused PR's review body.
     fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let comment = match (self.tab, &self.at, self.comment()) {
-            (Tab::Comments, Some((key, ix)), Some(c)) => Some((key.clone(), *ix, c)),
-            (Tab::Comments, ..) => return,
-            _ => None,
-        };
+        let comment = self.comment().map(|(ix, c)| (self.focus.clone(), ix, c));
         let (key, ix, title, text) = match comment {
             Some((key, ix, c)) => (
                 key,
@@ -516,17 +712,10 @@ impl ReviewScreen {
 
     /// The highlighted comment's line on GitHub, else the focused PR.
     fn open_on_github(&mut self, cx: &mut Context<Self>) {
-        let url = match (&self.at, self.comment()) {
-            (Some((key, _)), Some(c)) if self.tab == Tab::Comments => {
-                let Some(pr) = self.prs().iter().find(|p| &p.key == key) else {
-                    return;
-                };
-                format!("{}/files#diff-{}R{}", pr.url, hex(&c.path), c.line)
-            }
-            _ => match self.focused() {
-                Some(pr) => pr.url.clone(),
-                None => return,
-            },
+        let Some(pr) = self.focused() else { return };
+        let url = match self.comment() {
+            Some((_, c)) => format!("{}/files#diff-{}R{}", pr.url, hex(&c.path), c.line),
+            None => pr.url.clone(),
         };
         cx.open_url(&url);
     }
@@ -650,180 +839,27 @@ impl ReviewScreen {
             .children(rows)
     }
 
-    fn render_summary(&self, a: &Appearance, cx: &mut Context<Self>) -> (String, AnyElement) {
-        let prs = self.prs();
-        let (adds, dels) = prs
-            .iter()
-            .fold((0, 0), |(x, y), p| (x + p.additions, y + p.deletions));
-        let aside = format!(
-            "{} PR{} · +{adds} −{dels}",
-            prs.len(),
-            if prs.len() == 1 { "" } else { "s" }
-        );
-        let note = self
-            .review
-            .as_ref()
-            .map(|r| r.note.trim().to_string())
-            .filter(|n| !n.is_empty());
-        let body = div()
-            .id("overview")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.summary_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .children(note.map(|n| {
-                inset(a)
-                    .child(meta(a, "Your note"))
-                    .child(a.text(div(), &a.base.text_style.body).child(n))
-            }))
-            .children(
-                prs.iter()
-                    .enumerate()
-                    .map(|(i, p)| self.render_overview(i, p, a, cx)),
-            )
-            .into_any_element();
-        (aside, body)
-    }
-
-    /// One PR's kinds, review body and what it changes.
-    fn render_overview(
-        &self,
-        i: usize,
-        p: &PrView,
-        a: &Appearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let focused = p.key == self.focus;
-        let key = p.key.clone();
-        let draft = p.draft.as_ref().filter(|d| !d.overview.trim().is_empty());
-        div()
-            .id(("overview", i))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .when(i > 0, |el| {
-                el.pt(px(18.))
-                    .border_t_1()
-                    .border_color(a.frame.panel.hairline.0)
-            })
-            .on_click(cx.listener(move |this, _, _, cx| this.select(key.clone(), cx)))
-            .child(heading(p, focused, a))
-            .child(match draft {
-                None => a
-                    .text(div(), &a.base.text_style.body)
-                    .text_color(a.base.text.secondary.0)
-                    .child("Not written yet.")
-                    .into_any_element(),
-                Some(d) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .when(!d.kinds.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .children(d.kinds.iter().map(|k| badge(k, a, cx))),
-                        )
-                    })
-                    .when(!d.summary.trim().is_empty(), |el| {
-                        el.child(
-                            inset(a)
-                                .child(meta(
-                                    a,
-                                    if focused {
-                                        "Review body · E to edit"
-                                    } else {
-                                        "Review body"
-                                    },
-                                ))
-                                .child(TextView::markdown(
-                                    SharedString::from(format!("summary-md-{i}")),
-                                    d.summary.clone(),
-                                )),
-                        )
-                    })
-                    .child(TextView::markdown(
-                        SharedString::from(format!("overview-md-{i}")),
-                        d.overview.clone(),
-                    ))
-                    .into_any_element(),
-            })
-            .into_any_element()
-    }
-
-    fn render_comments(&self, a: &Appearance, cx: &mut Context<Self>) -> (String, AnyElement) {
-        let all: Vec<&Comment> = self.prs().iter().flat_map(comments).collect();
-        let aside = match all.len() {
-            0 => String::new(),
-            n => format!(
-                "{} of {n} in your reviews",
-                all.iter().filter(|c| !c.dropped).count()
-            ),
-        };
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for p in self.prs() {
-            rows.push(heading(p, p.key == self.focus, a).into_any_element());
-            let cs = comments(p);
-            if cs.is_empty() {
-                let empty = if p.section() == Section::Reviewing {
-                    "No draft yet."
-                } else {
-                    "Nothing to comment on."
-                };
-                rows.push(
-                    a.text(div(), &a.base.text_style.body)
-                        .flex_shrink_0()
-                        .pb(px(8.))
-                        .text_color(a.base.text.secondary.0)
-                        .child(empty)
-                        .into_any_element(),
-                );
-            }
-            for (ix, c) in cs.iter().enumerate() {
-                let n = rows.len();
-                rows.push(self.render_comment(n, &p.key, ix, c, a, cx));
-            }
-        }
-        let body = div()
-            .id("comments")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.comments_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .children(rows)
-            .into_any_element();
-        (aside, body)
-    }
-
+    /// A comment on the focused PR; with the lines the agent quoted when
+    /// `quoted`, where the diff is not beside it.
     fn render_comment(
         &self,
-        row: usize,
-        key: &str,
         ix: usize,
         c: &Comment,
+        quoted: bool,
         a: &Appearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let kept = !c.dropped;
-        let focused = self.at.as_ref().is_some_and(|(k, i)| k == key && *i == ix);
+        let focused = self.at.comment == Some(ix);
         let s = &a.base.status;
-        let tag = if c.severity == "blocking" {
-            widgets::pill("blocking", s.danger.color.0, a.tint(s.danger), cx)
-        } else {
-            widgets::pill("nit", a.base.text.secondary.0, a.base.fill.raised.0, cx)
+        let blocks = c.severity == "blocking";
+        let (name, color, tint) = match blocks {
+            true => ("Blocking", s.danger.color.0, a.tint(s.danger)),
+            false => ("Nit", a.base.text.secondary.0, a.base.fill.raised.0),
         };
-        let of = (self.prs().len() > 1).then(|| target(key, key == self.focus, a, cx));
-        let key = key.to_string();
+        let label = if c.dropped { "Put back" } else { "Drop" };
         inset(a)
-            .id(("comment", row))
+            .id(("comment", ix))
+            .bg(tint)
             .when(focused, |el| {
                 el.border_color(a.accent.line).shadow(vec![BoxShadow {
                     color: a.accent.glow,
@@ -833,10 +869,9 @@ impl ReviewScreen {
                     inset: false,
                 }])
             })
-            .when(!kept, |el| el.opacity(0.55))
+            .when(c.dropped, |el| el.opacity(0.55))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.focus = key.clone();
-                this.at = Some((key.clone(), ix));
+                this.at.comment = Some(ix);
                 cx.notify();
             }))
             .child(
@@ -844,8 +879,12 @@ impl ReviewScreen {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(widgets::checkbox(kept, 18., cx))
-                    .children(of)
+                    .child(
+                        a.text(div(), &a.base.text_style.meta)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(name),
+                    )
                     .child(
                         a.text(div(), &a.base.text_style.mono_meta)
                             .flex_1()
@@ -854,14 +893,21 @@ impl ReviewScreen {
                             .text_color(a.base.text.secondary.0)
                             .child(format!("{}:{}", c.path, c.line)),
                     )
-                    .child(tag),
+                    .child(
+                        meta(a, label)
+                            .id(("drop", ix))
+                            .cursor_pointer()
+                            .hover(|el| el.text_color(a.base.text.primary.0))
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.toggle_comment(ix, w, cx)),
+                            ),
+                    )
+                    .when(focused, |el| el.child(widgets::keycap("Space", cx))),
             )
-            .child(
-                a.text(div(), &a.base.text_style.body)
-                    .pl(px(COMMENT_INDENT))
-                    .child(c.body.clone()),
-            )
-            .when(!c.excerpt.is_empty(), |el| el.child(excerpt(c, a)))
+            .child(a.text(div(), &a.base.text_style.body).child(c.body.clone()))
+            .when(quoted && !c.excerpt.is_empty(), |el| {
+                el.child(excerpt(c, a))
+            })
             .into_any_element()
     }
 
@@ -869,24 +915,23 @@ impl ReviewScreen {
     fn render_session(&self, a: &Appearance, cx: &App) -> (String, AnyElement) {
         let body = match &self.terminal {
             Some(t) => div().flex_1().min_h_0().child(t.clone()).into_any_element(),
-            None => empty(IconName::SquareTerminal, "Not attached.", a, cx),
+            None => empty(IconName::SquareTerminal, "Starting the session.", a, cx),
         };
         (format!("review {}", self.id), body)
     }
 
-    /// Summary, comments and the review's session: one at a time.
-    fn render_tabs(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
-        let n: usize = self.prs().iter().map(|p| comments(p).len()).sum();
+    /// The chunks, the whole diff and the review's session: one at a time.
+    fn render_tabs(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let drafting = self.prs().iter().any(|p| Verdict::of(p).under_way());
         let tabs = [
-            (Tab::Summary, "Summary"),
-            (Tab::Comments, "Comments"),
+            (Tab::Chunks, "Chunks"),
+            (Tab::Diff, "Diff"),
             (Tab::Session, "Session"),
         ];
         let tab = self.tab;
         let (aside, body) = match tab {
-            Tab::Summary => self.render_summary(a, cx),
-            Tab::Comments => self.render_comments(a, cx),
+            Tab::Chunks => self.render_chunks(pr, a, cx),
+            Tab::Diff => self.render_diff(pr, a, cx),
             Tab::Session => self.render_session(a, cx),
         };
         let bar = a
@@ -912,13 +957,6 @@ impl ReviewScreen {
                     })
                     .on_click(cx.listener(move |this, _, window, cx| this.show(t, window, cx)))
                     .child(label)
-                    .when(t == Tab::Comments && n > 0, |el| {
-                        el.child(
-                            div()
-                                .text_color(a.base.text.tertiary.0)
-                                .child(n.to_string()),
-                        )
-                    })
                     .when(t == Tab::Session && drafting, |el| {
                         el.child(widgets::spinner(
                             "drafting",
@@ -946,238 +984,6 @@ impl ReviewScreen {
                     ),
             )
             .child(body)
-    }
-
-    /// `act`'s button: a spinner while it is under way for the focused PR or
-    /// the whole review, dim while anything else is.
-    fn button(
-        &self,
-        act: Act,
-        label: &str,
-        key: &str,
-        primary: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = act.name();
-        match &self.busy {
-            Some((doing, keys))
-                if *doing == act && (act == Act::SubmitAll || keys.contains(&self.focus)) =>
-            {
-                widgets::busy_button(id, &under_way(act, keys), cx).into_any_element()
-            }
-            Some(_) => widgets::button(id, label, key, false, cx)
-                .opacity(0.4)
-                .cursor_default()
-                .into_any_element(),
-            None => widgets::button(id, label, key, primary, cx)
-                .on_click(cx.listener(move |this, _, w, cx| this.start(act, w, cx)))
-                .into_any_element(),
-        }
-    }
-
-    /// The focused PR: where it stands, and every button named for what it
-    /// acts on.
-    fn render_verdict(&self, pr: &PrView, a: &Appearance, cx: &mut Context<Self>) -> Div {
-        let s = &a.base.status;
-        let name = api::short(&pr.key);
-        let verdict = Verdict::of(pr);
-        let doing = self.doing(&pr.key);
-        let draft = pr.draft.as_ref();
-        let (icon, color, title) = verdict.look(a);
-        let title = match (&self.busy, doing) {
-            (Some((act, keys)), Some(_)) => under_way(*act, keys),
-            _ => title.to_string(),
-        };
-        let reason = match (doing, verdict) {
-            (Some(Act::Amend | Act::Again | Act::Force), _) => "On its way to the session.".into(),
-            (Some(_), _) => "On its way to GitHub.".into(),
-            (None, Verdict::Reviewing) => {
-                "The session is reading the PRs. It is on the Session tab.".into()
-            }
-            (None, Verdict::Redrafting) => format!(
-                "A new draft was {}. This one stays until it lands. The session is on the Session tab.",
-                asked(pr)
-            ),
-            (None, Verdict::Clean | Verdict::Blocking) if pr.raised.is_some() => {
-                format!("Needs you: {}", pr.raised.as_deref().unwrap_or_default())
-            }
-            (None, Verdict::Clean) => "Nothing blocks.".into(),
-            (None, Verdict::Blocking) if draft.is_some_and(|d| d.fails) => {
-                "The PR fails as it is.".into()
-            }
-            (None, Verdict::Blocking) => "A comment blocks.".into(),
-            (None, Verdict::Submitted) if pr.paused => {
-                "Auto re-review is paused for this review. Press P to resume, or R for one now."
-                    .into()
-            }
-            (None, Verdict::Submitted) if pr.round >= pr.max_rounds => {
-                "That was the last round. Press R for one more.".into()
-            }
-            (None, Verdict::Submitted) => format!(
-                "Round {} starts when every thread is resolved, or 12 hours after your review if the author pushed.",
-                pr.round + 1
-            ),
-        };
-        let drafted = draft.map(|d| {
-            let ago = time::from_rfc3339(&d.at).map(fmt::ago);
-            format!(
-                "{} · {}",
-                ago.unwrap_or_default(),
-                &d.head[..d.head.len().min(7)]
-            )
-        });
-        let stats = [
-            ("Round", format!("{} of {}", pr.round, pr.max_rounds)),
-            ("Open threads", pr.unresolved.to_string()),
-            ("Drafted", drafted.unwrap_or("not yet".into())),
-            ("Head", head(pr)),
-            ("Submitted", submitted(pr).unwrap_or("not yet".into())),
-        ];
-        let sends = if draft.is_some_and(|d| d.blocking()) {
-            "Request changes"
-        } else {
-            "Submit review"
-        };
-        let submit = (Act::Submit, format!("{sends} · {name}"), "S");
-        let approve = (Act::Approve, format!("Approve {name}"), "A");
-        let amend = (Act::Amend, format!("Amend {name}"), "M");
-        let again = (Act::Again, format!("Review {name} again"), "R");
-        let force = (Act::Force, format!("Force re-review {name}"), "⇧R");
-        let acts = match verdict {
-            Verdict::Reviewing => vec![],
-            Verdict::Clean => vec![approve, submit, amend, again],
-            Verdict::Blocking | Verdict::Redrafting => vec![submit, approve, amend, again],
-            Verdict::Submitted if pr.stale() => vec![again, approve],
-            Verdict::Submitted => vec![again, force, approve],
-        };
-        let primary = matches!(verdict, Verdict::Clean | Verdict::Blocking);
-        let mut buttons: Vec<AnyElement> = acts
-            .into_iter()
-            .enumerate()
-            .map(|(i, (act, label, key))| self.button(act, &label, key, primary && i == 0, cx))
-            .collect();
-        let github = widgets::button("github", &format!("Open {name} on GitHub"), "O", false, cx)
-            .on_click(cx.listener(|this, _, _, cx| this.open_on_github(cx)))
-            .into_any_element();
-        let paused = self.review.as_ref().is_some_and(|r| r.paused);
-        let label = match paused {
-            true => "Resume auto re-review",
-            false => "Pause auto re-review",
-        };
-        buttons.push(
-            widgets::button("pause", label, "P", false, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.pause(w, cx)))
-                .into_any_element(),
-        );
-        buttons.insert(
-            if verdict == Verdict::Submitted {
-                0
-            } else {
-                buttons.len()
-            },
-            github,
-        );
-        let hairline = a.frame.panel.hairline.0;
-        let drafts = self.drafts();
-        let all = (drafts.len() > 1).then(|| {
-            let names: Vec<&str> = drafts.iter().map(|k| api::short(k)).collect();
-            div()
-                .pt(px(12.))
-                .border_t_1()
-                .border_color(hairline)
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(self.button(
-                    Act::SubmitAll,
-                    &format!("Submit all · {} PRs", drafts.len()),
-                    "⇧S",
-                    false,
-                    cx,
-                ))
-                .child(meta(a, names.join(", ")).truncate())
-        });
-        let failed = self.failed.as_ref().map(|(act, keys, why)| {
-            let names: Vec<&str> = keys.iter().map(|k| api::short(k)).collect();
-            inset(a)
-                .bg(a.tint(s.danger))
-                .border_color(s.danger.color.0.alpha(0.3))
-                .child(
-                    a.text(div(), &a.base.text_style.meta)
-                        .text_color(s.danger.color.0)
-                        .child(format!("{} failed · {}", act.name(), names.join(", "))),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(relative(1.5))
-                        .text_color(a.base.text.secondary.0)
-                        .child(why.clone()),
-                )
-        });
-        let n = self.prs().len();
-        let at = self.prs().iter().position(|p| p.key == pr.key).unwrap_or(0);
-        let working = doing.is_some() || verdict.under_way();
-        widgets::panel(Surface::Card, cx)
-            .w(px(VERDICT_WIDTH))
-            .flex_shrink_0()
-            .p(px(18.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .when(a.hairline(), |el| el.border_l_1().border_color(hairline))
-            .child(if working {
-                widgets::spinner_tile("verdict-spinner", s.working.color.0, 40., cx)
-            } else {
-                widgets::tile(icon, color, 40., cx)
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(meta(a, "Acts on"))
-                    .child(target(&pr.key, true, a, cx))
-                    .when(n > 1, |el| {
-                        el.child(div().flex_1())
-                            .child(meta(a, format!("{} of {n}", at + 1)))
-                    }),
-            )
-            .child(a.text(div(), &a.base.text_style.heading).child(title))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .line_height(relative(1.5))
-                    .text_color(a.base.text.secondary.0)
-                    .child(reason),
-            )
-            .when(working, |el| el.child(progress(a, cx)))
-            .child(
-                div()
-                    .pt(px(6.))
-                    .flex()
-                    .flex_col()
-                    .children(stats.into_iter().map(|(label, value)| {
-                        div()
-                            .h(px(34.))
-                            .flex()
-                            .items_center()
-                            .border_t_1()
-                            .border_color(hairline)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(12.5))
-                                    .text_color(a.base.text.secondary.0)
-                                    .child(label),
-                            )
-                            .child(a.text(div(), &a.base.text_style.mono_meta).child(value))
-                    })),
-            )
-            .child(div().flex_1())
-            .children(failed)
-            .child(div().flex().flex_col().gap(px(8.)).children(buttons))
-            .children(all)
     }
 }
 
@@ -1251,8 +1057,9 @@ impl Screen for ReviewScreen {
             out.push(Hint::new("[ ]", "PRs"));
         }
         out.extend([
-            Hint::new("J K", "Comments"),
+            Hint::new("J K", "Next chunk or comment"),
             Hint::new("Space", "Keep/drop"),
+            Hint::new("Q", "Ask"),
             Hint::new("R", "Again"),
             Hint::new("⇧R", "Force"),
             Hint::new("X", "Stop watching"),
@@ -1291,11 +1098,12 @@ impl Render for ReviewScreen {
             .on_action(cx.listener(|this, _: &Forget, w, cx| this.forget(w, cx)))
             .on_action(cx.listener(|this, _: &Pause, w, cx| this.pause(w, cx)))
             .on_action(cx.listener(|this, _: &OpenOnGitHub, _, cx| this.open_on_github(cx)))
-            .on_action(cx.listener(|this, _: &NextComment, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &PrevComment, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextStop, _, cx| this.walk(1, cx)))
+            .on_action(cx.listener(|this, _: &PrevStop, _, cx| this.walk(-1, cx)))
             .on_action(cx.listener(|this, _: &ToggleComment, w, cx| this.toggle(w, cx)))
-            .on_action(cx.listener(|this, _: &ShowSummary, w, cx| this.show(Tab::Summary, w, cx)))
-            .on_action(cx.listener(|this, _: &ShowComments, w, cx| this.show(Tab::Comments, w, cx)))
+            .on_action(cx.listener(|this, _: &Ask, w, cx| this.ask(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowChunks, w, cx| this.show(Tab::Chunks, w, cx)))
+            .on_action(cx.listener(|this, _: &ShowDiff, w, cx| this.show(Tab::Diff, w, cx)))
             .on_action(cx.listener(|this, _: &ShowSession, w, cx| this.show(Tab::Session, w, cx)))
             .on_action(cx.listener(|this, _: &NextPr, _, cx| this.switch(1, cx)))
             .on_action(cx.listener(|this, _: &PrevPr, _, cx| this.switch(-1, cx)));
@@ -1308,17 +1116,16 @@ impl Render for ReviewScreen {
                     .child(self.error.clone().unwrap_or_default()),
             );
         };
-        root.child(
+        root.child(self.render_card(&pr, &a, cx)).child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(a.frame.layout.panel_gap))
-                .child(self.render_prs(&a, cx))
-                .child(self.render_tabs(&a, cx)),
+                .when(self.prs().len() > 1, |el| el.child(self.render_prs(&a, cx)))
+                .child(self.render_tabs(&pr, &a, cx)),
         )
-        .child(self.render_verdict(&pr, &a, cx))
     }
 }
 
@@ -1326,9 +1133,26 @@ impl Render for ReviewScreen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    Summary,
-    Comments,
+    Chunks,
+    Diff,
     Session,
+}
+
+/// Where J and K are: a part of the focused PR, a comment in it, or a comment
+/// no part shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct At {
+    part: Option<usize>,
+    comment: Option<usize>,
+}
+
+/// A PR's draft laid over its diff, off the main thread.
+struct Read {
+    /// The draft and head it is for.
+    of: String,
+    /// `None` until it arrives.
+    got: Option<Result<Arc<Reading>, SharedString>>,
+    _task: Task<()>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1423,17 +1247,6 @@ fn asked(p: &PrView) -> String {
     }
 }
 
-/// The PR a comment is on or a panel acts on, in the accent when it is the
-/// focused one.
-fn target(key: &str, focused: bool, a: &Appearance, cx: &App) -> Div {
-    let (fg, bg) = if focused {
-        (a.accent.accent, a.accent.soft)
-    } else {
-        (a.base.text.secondary.0, a.base.fill.raised.0)
-    };
-    widgets::pill(api::short(key).to_string(), fg, bg, cx).flex_shrink_0()
-}
-
 /// A bar for work with no end in sight; it moves while the window is in
 /// front.
 fn progress(a: &Appearance, cx: &App) -> Div {
@@ -1479,16 +1292,6 @@ fn submitted(p: &PrView) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-/// The PR's head as last fetched, and whether the draft read it.
-fn head(p: &PrView) -> String {
-    let short = &p.head[..p.head.len().min(7)];
-    match (&p.draft, p.stale()) {
-        _ if p.head.is_empty() => "unknown".into(),
-        (Some(_), false) => format!("{short} · reviewed"),
-        _ => format!("{short} · not reviewed"),
-    }
-}
-
 fn comments(p: &PrView) -> &[Comment] {
     p.draft.as_ref().map_or(&[], |d| &d.comments)
 }
@@ -1505,30 +1308,6 @@ fn checks(checks: Option<&str>, a: &Appearance) -> (String, gpui::Hsla) {
         Some(other) => (other.into(), s.working.color.0),
         None => ("no checks".into(), a.base.text.secondary.0),
     }
-}
-
-/// A PR's key and title over its part of a tab.
-fn heading(p: &PrView, focused: bool, a: &Appearance) -> Div {
-    div()
-        .flex_shrink_0()
-        .flex()
-        .items_baseline()
-        .gap(px(10.))
-        .child(
-            a.text(div(), &a.base.text_style.mono_meta)
-                .text_color(if focused {
-                    a.accent.accent
-                } else {
-                    a.base.text.secondary.0
-                })
-                .child(api::short(&p.key).to_string()),
-        )
-        .child(
-            a.text(div(), &a.base.text_style.heading)
-                .min_w_0()
-                .truncate()
-                .child(p.title.clone()),
-        )
 }
 
 /// A boxed block inside a tab: a comment, a review body, your note.
@@ -1565,7 +1344,7 @@ fn card(cx: &App) -> Div {
 }
 
 /// A tab with nothing to show yet.
-fn empty(icon: IconName, message: &'static str, a: &Appearance, cx: &App) -> AnyElement {
+fn empty(icon: IconName, message: &str, a: &Appearance, cx: &App) -> AnyElement {
     div()
         .flex_1()
         .flex()
@@ -1575,7 +1354,7 @@ fn empty(icon: IconName, message: &'static str, a: &Appearance, cx: &App) -> Any
         .gap(px(10.))
         .text_color(a.base.text.secondary.0)
         .child(widgets::tile(icon, a.base.text.secondary.0, 36., cx))
-        .child(message)
+        .child(message.to_string())
         .into_any_element()
 }
 
@@ -1595,7 +1374,6 @@ fn badge(kind: &str, a: &Appearance, cx: &App) -> Div {
 /// The lines around a comment, numbered, its own line marked.
 fn excerpt(c: &Comment, a: &Appearance) -> impl IntoElement {
     a.text(div(), &a.base.text_style.code)
-        .ml(px(COMMENT_INDENT))
         .py(px(6.))
         .rounded(px(a.frame.radius.button))
         .bg(a.base.surface.well.alpha(0.86))

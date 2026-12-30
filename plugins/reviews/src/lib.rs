@@ -3,6 +3,7 @@
 //! handed to their agents.
 
 pub mod api;
+pub mod reading;
 #[cfg(feature = "ui")]
 mod ui;
 

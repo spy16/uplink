@@ -43,12 +43,15 @@ file. New lines take in the lines removed between them.
 
 **Facts**, 2 to 7, the riskiest first: what someone who runs or uses the
 system would notice. Load, queries, endpoints, tables, events, config that
-others set, dependencies, money, access, a changed default or limit. Never
-line, file or test counts, and never how the code is arranged.
+others set, dependencies, access, a changed default or limit. Money first
+where there is any: what a user pays, holds or is owed. Then what happens when
+it fails, if that changes. Never line, file or test counts, and never how the
+code is arranged.
 
-- `delta` is the change in a few characters: `2×`, `+3`, `−1`, `5 s → 30 s`,
-  `new`, `gone`. `what` names the thing. `detail` gives before and after, or
-  the catch.
+- `delta` is the change in at most 12 characters: `2×`, `+3`, `−1`,
+  `5 s → 30 s`, `new`, `gone`. `what` names the thing in at most 5 words.
+  `detail` gives before and after, or the catch, in at most 16 words. It is
+  read on a phone: cut names and paths, which `at` already gives.
 - `counted` means the lines in `at` prove it. Anything else is `estimated`,
   and `detail` says what you worked it out from. A diff does not hold traffic,
   row counts or latency: never state those as counted.
@@ -64,7 +67,8 @@ file may hold several. The title is a statement of what now happens. `read`
 is where a mistake would cost something, `glance` is ordinary code, `skip` is
 tests, generated code, renames, moves and formatting. At most 7 that are not
 `skip`, in the order that makes the change easiest to follow. A chunk's `why`
-says why it matters, not what it is.
+says why it matters, not what it is, in at most 14 words. A test that is
+deleted, switched off or made to expect less is `glance`, never `skip`.
 
 **Plain** is the chunk as pseudocode in plain words, 2 to 12 lines, indented
 by 2 spaces, for a `read` or `glance` chunk: the real order, branches and
