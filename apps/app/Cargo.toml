@@ -14,6 +14,7 @@ uplink-reviews = { path = "../../plugins/reviews" }
 uplink-schedules = { path = "../../plugins/schedules" }
 uplink-slack = { path = "../../plugins/slack" }
 uplink-sync = { path = "../../plugins/sync" }
+uplink-todo = { path = "../../plugins/todo" }
 uplink-ui = { path = "../../crates/ui" }
 
 [lints]

@@ -7766,6 +7766,7 @@ dependencies = [
  "uplink-schedules",
  "uplink-slack",
  "uplink-sync",
+ "uplink-todo",
  "uplink-ui",
 ]
 
@@ -7781,6 +7782,7 @@ dependencies = [
  "uplink-reviews",
  "uplink-schedules",
  "uplink-slack",
+ "uplink-todo",
 ]
 
 [[package]]
@@ -7864,6 +7866,19 @@ name = "uplink-sync"
 version = "0.1.0"
 dependencies = [
  "gpui-pre",
+ "uplink-api",
+ "uplink-ui",
+]
+
+[[package]]
+name = "uplink-todo"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "gpui-pre",
+ "serde",
+ "toml 0.8.23",
  "uplink-api",
  "uplink-ui",
 ]

@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use uplink_core::store;
 use uplink_core::workspace::UNITS;
 
 use crate::{Event, Host};
@@ -76,13 +77,16 @@ impl Runtime {
             }
             for plugin in host.plugins() {
                 for dir in plugin.watches() {
+                    let dir = ws.root().join(dir);
+                    // A folder that is not there cannot be watched.
+                    let _ = store::mkdir(&dir);
                     let event = Event::Plugin {
                         workspace: name.to_string(),
                         plugin: plugin.id(),
                     };
                     watchers.extend(watch(
                         &host,
-                        &ws.root().join(dir),
+                        &dir,
                         UNITS_SETTLE,
                         |_| Some(None),
                         move |_| event.clone(),

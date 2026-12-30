@@ -145,6 +145,7 @@ schedules = true
 notes = true
 slack = false                          # off by default
 sync = true                            # needs [git] sync too
+todo = true
 
 [appearance]
 theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
