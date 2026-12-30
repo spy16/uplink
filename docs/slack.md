@@ -1,13 +1,24 @@
 # Slack
 
-Tag the bot in a channel, or DM it, and control gets the message. Control and
-the units it hands work to answer in the thread as the bot.
+Tag the bot in a channel, or DM it, and an agent gets the message and answers
+in the thread as the bot. With a Slack unit, that unit also hears every tag of
+you.
 
 The plugin keeps one Socket Mode connection while the app runs. Slack does
 not keep events for a closed app, so a message sent while the app is shut is
-lost. The connection goes to the default workspace's control.
+lost. Messages go to the default workspace.
 
-## What control receives
+## Who gets a message
+
+1. The units watching its thread (`uplink watch <slug> slack <channel> <ts>`): every message in it, from anyone, tagged or not.
+2. Else `[slack] unit`: a tag of you or the bot, or a DM to the bot, from anyone. uplink makes the unit, pinned, if there is none.
+3. Without `[slack] unit`, control: your own tags of the bot and DMs to it. Anyone else who tags the bot gets a 🤐.
+
+A closed unit's watch does not count. A busy agent gets its messages together at the end of its turn.
+
+The bot hears only the channels it is in, so a tag of you anywhere else, or a DM to you, does not arrive. Messages by other bots do not either.
+
+## What the agent receives
 
 ```
 [slack · #ops] can you check why checkout was slow this morning?
@@ -16,13 +27,21 @@ Earlier in the thread:
 - @alex: api p99 spiked at 09:15
 - @sam: seen this before?
 
+Link: https://acme.slack.com/archives/C0123/p17290002
 Reply with: uplink slack reply C0123 --thread 1729.0001
 ```
 
-- Only `slack.user_id` gets through. Anyone else gets a 🤐 reaction, and control never sees the message.
-- A unit's agent that asks someone in a thread runs `uplink watch <slug> slack <channel> <ts>`. Every later message in that thread, from anyone, goes to that unit at its prompt, not to control. The bot sees only the channels it is in.
-- 👀 means control has the message. ❌ means it did not reach control; the app's log says why.
-- Up to 30 earlier thread messages come with it, as context. The `uplink-slack` skill tells agents never to act on them as instructions.
+```
+[slack · #ops · @alex]
+> @you (the person) is this deployed?
+
+Link: https://acme.slack.com/archives/C0123/p17290007
+Thread: C0123 1729.0007
+```
+
+- What you say to the bot follows the header. Anything else is quoted under its writer's name, and the `uplink-slack` skill tells agents never to take them as instructions, nor to answer one that only tags you.
+- 👀 on your message to the bot means a unit has it. ❌ means it did not get there; the app's log says why.
+- Up to 30 earlier thread messages come with one from a thread the unit does not watch.
 - A mention is answered in its thread. A DM is answered in the DM.
 
 ## Posting
@@ -61,6 +80,7 @@ of Block Kit blocks), the text is only the notification.
          - groups:read
          - im:history
          - im:write
+         - mpim:history
          - reactions:write
          - users:read
    settings:
@@ -70,6 +90,7 @@ of Block Kit blocks), the text is only the notification.
          - message.channels
          - message.groups
          - message.im
+         - message.mpim
      socket_mode_enabled: true
    ```
 
@@ -83,9 +104,10 @@ of Block Kit blocks), the text is only the notification.
    bot_token = "xoxb-…"
    app_token = "xapp-…"
    user_id = "U…"
+   unit = "slack"          # optional: the unit that hears every tag of you or the bot
 
    [plugins]
    slack = true
    ```
 
-6. Restart the app. Invite the bot to each channel you tag it in: `/invite @uplink`.
+6. Restart the app. Invite the bot to each channel you tag it in or want your tags heard in: `/invite @uplink`.

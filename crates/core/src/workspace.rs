@@ -14,7 +14,7 @@ use crate::agent::{self, Agent};
 use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
 use crate::config::{Git, Github, Reviews};
-use crate::control::{self, Source};
+use crate::control;
 use crate::feedback::{self, News, Outbox};
 use crate::github::{self, Cache};
 use crate::http;
@@ -257,11 +257,23 @@ impl Workspace {
         self.start(control::NAME, None)
     }
 
-    /// Hands `body` to control — from ⌘K, the CLI, Slack — headed with where
-    /// it came from.
-    pub fn tell_control(&self, body: &str, source: &Source) -> Result<()> {
+    pub fn tell_control(&self, body: &str) -> Result<()> {
         self.ensure_control()?;
-        self.prompt(control::NAME, &control::compose(body, source))
+        self.prompt(control::NAME, body)
+    }
+
+    /// The unit `slug`; made, pinned, if there is none.
+    pub fn ensure_pinned(&self, slug: &str, title: &str, brief: &str) -> Result<Unit> {
+        if let Ok(u) = self.unit(slug) {
+            return Ok(u);
+        }
+        if unit::slugify(slug) != slug {
+            return Err(Error::Invalid {
+                what: "unit slug".into(),
+                value: slug.into(),
+            });
+        }
+        self.write_unit(slug, title, brief, &format!("{}: true\n", unit::PINNED))
     }
 
     /// What a SessionStart hook reports: the conversation the agent is on
@@ -376,23 +388,21 @@ impl Workspace {
         let changed = cache.prs != previous.prs;
         cache.write(&self.internal(PRS))?;
         for e in &events {
-            self.route(&News::Github(e.clone()))?;
+            self.route(&News::Github(e.clone()), None)?;
         }
         Ok((changed, events))
     }
 
     /// Puts `news` in the outbox of each unit it is for: the units that watch
     /// what it is about, and, with `[reviews] feedback`, the unit that owns
-    /// the PR. News that something finished ends the watches on it. Returns
-    /// the units.
-    pub fn route(&self, news: &News) -> Result<Vec<String>> {
+    /// the PR. News none of them takes goes to `fallback`. News that something
+    /// finished ends the watches on it. Returns the units.
+    pub fn route(&self, news: &News, fallback: Option<&str>) -> Result<Vec<String>> {
         let _lock = store::lock(&self.internal(FEEDBACK_LOCK))?;
         let mut watches = self.watches();
         let mut units = match news {
             News::Github(e) => watches.units(|s| s.github() == Some(&e.key)),
-            News::Slack(r) => watches.units(|s| {
-                matches!(s, Subject::Slack { channel, thread } if *channel == r.channel && *thread == r.thread)
-            }),
+            News::Slack(r) => self.thread_units(&r.channel, &r.thread),
         };
         if let News::Github(e) = news
             && self.reviews.feedback
@@ -400,6 +410,9 @@ impl Workspace {
             && !units.contains(&owner)
         {
             units.push(owner);
+        }
+        if units.is_empty() {
+            units.extend(fallback.map(str::to_string));
         }
         if !units.is_empty() {
             let path = self.internal(feedback::FILE);
@@ -451,11 +464,13 @@ impl Workspace {
         Ok(removed)
     }
 
-    /// Whether any unit watches the Slack thread `thread` in `channel`.
-    pub fn watches_thread(&self, channel: &str, thread: &str) -> bool {
-        self.watches().0.iter().any(|w| {
-            matches!(&w.subject, Subject::Slack { channel: c, thread: t } if c == channel && t == thread)
-        })
+    /// The units not closed that watch the Slack thread `thread` in `channel`.
+    pub fn thread_units(&self, channel: &str, thread: &str) -> Vec<String> {
+        let mut units = self.watches().units(|s| {
+            matches!(s, Subject::Slack { channel: c, thread: t } if c == channel && t == thread)
+        });
+        units.retain(|slug| self.unit(slug).is_ok());
+        units
     }
 
     // ----- reviews -----
