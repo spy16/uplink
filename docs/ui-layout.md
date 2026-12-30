@@ -49,7 +49,7 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
 1. **Traffic lights** row (macOS, 12px dots, 8px gap), 14px below.
 2. **Workspace switcher**: height 40, radius `F.radius.button`, fill `B.fill.raised`, 1px border white .07.
    Contents: 24px accent square with ink initial, workspace name (14/600), up-down chevron. 10px below.
-3. **Nav items** ×4: Board ⌘1, Reviews ⌘2, Notes ⌘3, Schedules ⌘4. Height `B.rows.nav_item`, radius `F.radius.control`.
+3. **Nav items** ×4: Board ⌘1, Reviews ⌘2, Notes ⌘3, Todo ⌘4. Height `B.rows.nav_item`, radius `F.radius.control`.
    Icon 16 + label 13.5/500 + spacer + optional count badge (accent pill, ink text, e.g. Board "5" = items on you) + keycap.
    - default: text secondary .74
    - hover: `B.fill.hover`
@@ -97,7 +97,7 @@ count chip (mono 11, fill white .07, radius 7).
 **On deck** is one list, newest first, read like an inbox: a unit that changed since you last opened it is
 unread, on a `fill.raised` ground with a semibold title; the rest are quiet. The toolbar's right holds its
 filters as chips with counts: All · Unread · @you · @agent (F cycles them). The board lists units only: the
-`reviews.stats` bar slot counts reviews, and a failed schedule is a red badge on Schedules.
+`reviews.stats` bar slot counts reviews, and a todo that failed is a red badge on Todo (§12).
 
 **Row**: column gap 12, inside the lane with 6px side inset and 2px between rows, radius `F.radius.control`:
 
@@ -241,18 +241,6 @@ Toolbar: "Notes", subtitle "2 notes · saved". Content: **list panel 276 wide** 
   Current line = white .045 band; 2px accent caret with a soft glow. Footer 34: `Ln 15, Col 38 · 58 words` … `markdown`.
 - Hints: `J K Move · ↵ Edit · esc Back to list · ⌘E Preview · N New · O Open in app · ⌘K Commands`.
 
-## 7. Schedules
-
-Toolbar: "Schedules", subtitle `2 of 2 on · .uplink/schedules.toml` (path mono).
-Content: **Entries panel** (auto height) + **Output panel** (flex 1, surface `terminal`).
-
-- Job row (`B.rows.job_row`) grid `36 switch | 1fr | 96 status | 110 next | 90 ran`:
-  switch (`B.switch`) · name 14/500 over (cron chip mono 11.5 on white .07 + command mono 12 secondary, ellipsis)
-  · status pill (OK = ok tint, Failed = danger tint, 6px dot) · "NEXT"/"RAN" micro-labels over mono values.
-- Output header 46, bottom hairline: terminal icon, job name, "last run 48m ago", `exit 1` chip (danger tint), spacer, `Run now R` button.
-- Output body mono 13/22, each line = 52px stream column (`stdout` dim / `stderr` danger) + text; stderr lines get danger tint .08 background.
-- Hints: `J K Move · Space On / off · R Run now · ⌘K Commands`.
-
 ## 8. Unit page
 
 Toolbar: a dot, then the unit title. The dot's colour is whose turn it is (working blue, your turn or asking warn,
@@ -350,45 +338,86 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
 
 ## 12. Todo
 
-Toolbar: "Todo", subtitle `● 1 overdue  ● 4 now  ● 6 later` (danger, accent, tertiary). At the right: in the
-timeline its range with `− +` keycaps, then the segmented **List | Timeline** (3px padding, 24 high segments) and a
-`V` keycap. Sidebar: Todo, badge = overdue + now, red while anything is overdue.
-Content: **one panel**, every todo a row in the order to do them. The two views draw the same rows; the selection
-stays on its todo across the toggle, and the view and range last used are the ones the screen opens on.
+Everything with a time: the person's todos, what an agent is to be told, what the system is to run.
 
-**List.** Labelled groups in the panel: **Overdue** (danger dot) and **Now** (accent dot) in `section`, then
-Later today · Tomorrow · This week · Later as quiet labels, and **Done** folded.
+Toolbar: "Todo", subtitle `● 2 overdue  ● 4 now  ● 11 later` (danger, accent, tertiary; overdue counts what failed).
+At the right: in the timeline its range with `− +` keycaps, the segmented **All | Mine** with an `M` keycap, the
+segmented **List | Timeline** with `V` (3px padding, 24 high segments). Mine keeps the person's, and what failed.
+The view, range and filter last used are the ones the screen opens on. Sidebar: Todo, badge = the person's overdue
+and now plus what failed, red while anything is overdue or failed.
+Content: the **todos panel** (flex 1) over the **log panel**. Both views draw the same rows in the order they come;
+the selection stays on its todo across the toggle.
 
-Row 40 high, padding 10, gap 12: `18 tick | 1fr title and what it is about | when (mono, right)`.
+**Whose it is** is the row's first 18px, in both views and the log:
 
-- **Title** `row_title`: semibold with a `high` pill (`status.warn` on its tint) at high priority, secondary at low,
-  tertiary and struck through when done.
+| whose | sign | title |
+|---|---|---|
+| the person's | a checkbox, the only thing that can be ticked | `text.primary` |
+| an agent's | its unit's creature from the board, still | `text.secondary` |
+| the system's | a terminal icon | `text.secondary` |
+
+**List.** Labelled groups: **Overdue** (danger dot; also a one-off that failed) and **Now** (accent dot) in
+`section`, then Later today · Tomorrow · This week · Later as quiet labels.
+
+Row 40 high, padding 10, gap 12: `18 whose | 1fr title and what it is about | when (mono, right)`.
+
+- **Title** `row_title`: semibold with a `high` pill (`status.warn` on its tint) at high priority.
 - **About**, after the title: an eye (review) or a bubble (answer) and who asked as an owner chip, the unit's slug
-  as a mono chip on `fill.raised`, an external-link icon when it has a link.
-- **When**: `by 16:06`, `17:00 – 20:00`, `after tomorrow 15:00`; `1h late` in danger once overdue; `done 8m` when done.
+  as a mono chip on `fill.raised`, an external-link icon for a link, and for a repeating one a repeat icon with its
+  words, `every Fri 17:00` (tertiary).
+- **When**: its next time. `by 16:06`, `17:00 – 20:00`, `tomorrow 09:00`; `1h late` in danger once the person's is
+  overdue.
+- **Failed**: the last line of its output after the title and `failed 5m ago` as its when, both danger.
 
 **Timeline.** An axis 30 high over the rows (mono, tertiary; a date at midnight, else the hour; the time now in
 accent), tick hairlines and a 2px `accent.line` now line under them. Now sits a thirteenth of the way in; the range is
-12 hours · 24 hours (the usual) · 3 days · 7 days · 30 days ahead. No group headers, no done todos.
+12 hours · 24 hours (the usual) · 3 days · 7 days · 30 days ahead. No group headers.
 
-Row 44 high: the tick, title, about and when sit on a 6px bar, and start where the bar does.
+Row 46 high: whose, title, about and when sit on an 8px lane, and start where its mark does. A repeating one
+shows the icon alone.
 
-| todo | bar |
+| todo | in its lane |
 |---|---|
-| `after` and `before` | from one to the other |
+| the person's, `after` and `before` | a 6px bar from one to the other |
 | no `after`, or one that has passed | from now, in accent: it can be done |
-| no `before` | fades out a tenth of the window on |
+| `after` alone | to the end of that day |
+| neither | fades out a tenth of the window on |
 | starts later | `text.tertiary` |
-| overdue | danger, from its deadline back to now; the title stays at now |
+| overdue | danger, from when it became late to now; the title stays at now |
 | runs past an edge | cut square there |
-| starts past the right edge | no bar; the row ends at the right edge with a → |
+| an agent's or the system's | an 8px point at its time, `text.secondary`; danger when it failed |
+| a repeating one's later times | 4px points, tertiary at 45%; more than 48 in view, one 2px line to the right edge |
+| starts past the right edge | nothing; the row ends at the right edge with a → |
 
-A row too long to start at its bar ends at the right edge.
+**Detail**, at the foot of the todos panel, for the selected todo. A line 34 high: whose, then `Tells billing`,
+`Runs in notes`, or `Yours` with who asked, when it was added and its link; a repeat's words at the right. Under
+it, for an agent's or the system's, the whole message (`body`) or command (`code`), at most 860 wide, as tall as
+its text up to 240, then scrolling.
 
-- **Add** (A, or ⌘K → *Add todo…*): the prompt (§9) with one line, `Deploy billing after 5pm by 8pm !high`, and under
-  it what was understood: `Deploy billing · 17:00 – 20:00 · high`. **When** (T) is the same for the selected todo's
-  times: `after 5pm by 8pm`, or `clear`.
-- **Empty** (in the timeline, also when all is done): centred, a 44px accent tile, "Nothing to do", `Press A
-  and say it in a line…`, and that agents and Slack fill it.
-- Hints: `J K Move · Space Done · A Add · T When · P Priority · ↵ Unit · O Link · ⌘⌫ Delete · V Timeline · D Show done`;
-  in the timeline `V List · − + Range`.
+**Log**, its own panel, one line 38 high when shut: chevron, "Log", `13 this week`, `1 failed in the last day`
+(danger), the latest entry (tertiary), an `L` keycap. L or a click opens it and gives it the keys; L again gives
+them back. Open, 236 high under the line: entries (30 high: whose, title, what happened in its colour, the last
+line of output, how long ago) scrolling at the left, and the selected entry's time, message or command and whole
+output at the right 40%, on `surface.well`.
+
+- **Add** (A, or ⌘K → *Add todo…*): the prompt (§9) with one line and under it what was understood:
+  `Digest · every weekday 09:30 · first tomorrow 09:30 · runs uplink slack notify`, or in warn what is wrong with it:
+  `No open unit billin`. **When** (T) is the same for the selected todo's times: `after 5pm by 8pm`,
+  `every friday 5pm`, or `clear`.
+- **Empty**: centred, a 44px accent tile, "Nothing to do", `Press A and say it in a line…`, and the three kinds
+  each with its sign and a line to type. With Mine on and nothing of the person's: one line naming `M`.
+
+| key | on a todo | in the log |
+|---|---|---|
+| `J` `K` `G` `⇧G` | move | move |
+| `Space` | tick the person's; dismiss one that failed; else a toast naming `R` and `⌘⌫` | put back one done or deleted |
+| `A` | add | add |
+| `T` | when, and how often | |
+| `P` | priority | |
+| `R` | do an agent's or the system's now | |
+| `↵` | its unit | its unit |
+| `O` | its link | |
+| `⌘⌫` | delete | |
+| `M` | only mine | only mine |
+| `V` · `−` `+` | list or timeline · its range | the same |
+| `L` | open the log | shut it |

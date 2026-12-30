@@ -1,5 +1,5 @@
 //! The one place a child process is built. Everything a workspace runs —
-//! tmux, git, gh, a schedule's shell — gets the login shell's environment
+//! tmux, git, gh, a timed command's shell — gets the login shell's environment
 //! with that workspace's `env` over it, so its Claude account and GitHub
 //! login are the ones that apply.
 

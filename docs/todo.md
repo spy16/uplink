@@ -1,55 +1,66 @@
 # Todo
 
-What you have to do yourself, and when you can do it. One list per workspace,
-in `.uplink/todo/todo.toml`.
+One list per workspace of what is to be done and when, in `.uplink/todo/todo.toml`. Each todo is somebody's:
 
-It fills from three places:
+| | At its time | Then |
+| --- | --- | --- |
+| **Yours** | it is due; after its deadline, or the day it was for, it is overdue | it stays until you tick it |
+| **An agent's** | its unit's agent gets a message | it leaves the list |
+| **The system's** | a shell command runs | it leaves the list |
+
+One that repeats moves on to its next time instead of leaving. A message or a command that **fails** stays in red, on
+the Todo screen and the board, until you run it again or tick it away.
+
+Agents' and the system's happen while the app is open. One that was missed happens once when it opens again. When
+its unit is closed by then, it is dropped.
+
+## Where they come from
 
 - **You**, on the Todo screen or with ⌘K → *Add todo…*.
-- **Agents.** Tell a unit "remind me to deploy this after 5pm" and it adds the todo with that time.
+- **Agents.** Tell a unit "remind me to deploy this after 5pm", or "check the run at 8 tomorrow".
 - **Slack.** With a [Slack unit](slack.md), "please review x" or "is this done?" under a tag of you becomes a todo with who asked and a link. It is ticked once you have answered in the thread. The agent never answers for you.
 
-A todo has a kind (`review`, `answer` or `do`), a priority, and up to two times:
+On one line:
 
-| | |
+| Type | For |
 | --- | --- |
-| `after` | it cannot be done before this |
-| `before` | it is late after this |
-| both | the window to do it in |
-
-The list runs Overdue, Now, Later today, Tomorrow, This week, Later. Within
-Now, what is due today comes first, then high priority, then the nearest
-deadline. A done todo leaves the file after 30 days.
+| `Deploy billing after 5pm by 8pm !high` | you, in a window |
+| `Send the report every friday 5pm` | you, each Friday |
+| `@billing check the run tomorrow 8am` | the agent of the unit `billing` |
+| `Digest every weekday 9:30 $ uplink slack notify 'Good morning'` | the system: what follows the `$` runs |
 
 ## On the screen
 
-The list groups them; `V` flips to the timeline, where each todo sits on a bar from `after` to `before` around a now line.
+Todo in the sidebar. A checkbox is yours, a unit's creature is its agent's, a terminal is the system's.
 
-| | |
-| --- | --- |
+| key | does |
+|---|---|
 | `J` `K` | move |
-| `Space` | done, or not done |
-| `A` | add, on one line: `Deploy billing after 5pm by 8pm !high` |
-| `T` | when: `after 5pm by 8pm`, `by friday`, `clear` |
-| `P` | priority: normal, high, low |
-| `↵` | go to its unit |
-| `O` | open its link |
+| `Space` | tick yours, or dismiss one that failed |
+| `A` | add, in one line |
+| `T` | when, and how often: `after 5pm by 8pm`, `every friday 5pm`, `clear` |
+| `P` | priority |
+| `R` | do an agent's or the system's now |
+| `↵` · `O` | its unit · its link |
 | `⌘⌫` | delete |
-| `V` | list or timeline |
-| `−` `+` | timeline: a longer or shorter range, 12 hours to 30 days |
-| `D` | list: show or fold Done |
-
-There are no notifications. For one, add a schedule:
-`uplink sched add "Deploy" "5pm" uplink slack notify "Deploy billing"`.
+| `M` | only mine |
+| `V` · `−` `+` | list or timeline · the timeline's range |
+| `L` | the week's log; there `Space` puts back one done or deleted |
 
 ## From the CLI
 
 ```sh
-uplink todo ls [--all]
+uplink todo ls
+uplink todo log                                                # the last week
 uplink todo add Deploy billing --after 5pm --before 8pm --priority high
-uplink todo edit 4 --before "friday 6pm"      # an empty time clears it
-uplink todo done|undo|rm 4
+uplink todo add Check the run --after "tomorrow 8am" --unit billing --tell "Check the UAT run"
+uplink todo add Digest --every "weekday 9:30" --run "uplink slack notify 'Good morning'"
+uplink todo edit 4 --before "friday 6pm"                       # an empty time clears it
+uplink todo done|undo|rm|run 4
 ```
 
-Times are local: `5pm`, `tomorrow 9am`, `friday 16:00`, `2h`, `3d`, or RFC 3339.
-A deadline that is only a day means 6pm.
+Times are local: `5pm`, `tomorrow 9am`, `friday 16:00`, `2h`, `3d`, or RFC 3339. A deadline that is only a day means
+6pm. A repeat is `day`, `weekday`, `weekend`, `friday` or `mon,thu` with a time, `2h`, or cron.
+
+The log is this machine's own, in `.uplink/todo.state.json`, and goes back 7 days. Schedules of builds before this
+one are taken over once; `.uplink/schedules.toml.old` keeps the file.

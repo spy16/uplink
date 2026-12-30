@@ -89,8 +89,9 @@ uplink review <pr>… [-m <note>]           # one reviewer session for these PRs
 uplink slack reply <channel> [--thread <ts>] [text…]   # answer a [slack · …] message; text on stdin
 uplink slack notify [text…]               # DM the person on Slack
 uplink watch <slug> pr|issue|run|slack <ref…>   # hear about it at your prompt; unwatch to stop; bare lists
-uplink todo ls | add <title…> [--after 5pm] [--before friday] | done|edit|rm <id>   # the person's own list
-uplink sched ls | add <title> <when> <command…> [--unit <slug>] | rm|run|on|off <key>   # when: cron, @every 1h, tomorrow 9am
+uplink todo ls | add <title…> [--after 5pm] [--before friday] | done|edit|rm <id>   # what is to be done, and when
+uplink todo add <title…> --after 8am|--every "friday 5pm" --tell <text> [--unit <slug>]   # tells that agent then; yours without --unit
+uplink todo add <title…> --after 8am|--every 2h --run <command>   # runs it then; `uplink todo log` says how it went
 ```
 
 ## Skills

@@ -16,7 +16,8 @@ Decide, act, and say in one line what you did.
 | a thought, not work | `uplink note new <title>` + `uplink note add <id> <body>`, or append to the note it belongs in. |
 | "not now" about a unit | `uplink defer <slug> <when> -m <why>`. |
 | a reminder, or something they will do themselves | `uplink todo add <title> --after <when>`: the `uplink-todo` skill. |
-| something to run at a time | `uplink sched add <title> <when> <command…>`, e.g. `uplink send <slug> …`. |
+| something for an agent at a time | `uplink todo add <title> --after <when> --tell <text> --unit <slug>`; `--every "weekday 9:30"` repeats it. |
+| a command to run at a time | `uplink todo add <title> --after <when> --run <command>`. |
 | from Slack (`[slack · …]`) | The person, away from this machine. Same table, then answer in the thread: the `uplink-slack` skill. |
 
 ## Rules

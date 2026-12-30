@@ -111,12 +111,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: NoteCmd,
     },
-    /// The workspace's schedules, which the app runs while it is open.
+    #[command(hide = true)]
     Sched {
-        #[command(subcommand)]
-        cmd: SchedCmd,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        _rest: Vec<String>,
     },
-    /// What the person has to do, and when.
+    /// What is to be done at a time: by the person, by a unit's agent, or by
+    /// uplink running a command. The app does the last two while it is open.
     Todo {
         #[command(subcommand)]
         cmd: TodoCmd,
@@ -239,44 +240,11 @@ enum ReviewCmd {
 }
 
 #[derive(Subcommand)]
-enum SchedCmd {
-    Ls,
-    /// `when` is cron (`30 9 * * 1-5`), `@every 1h`, `@ts <RFC3339>`, or a
-    /// time like `tomorrow 9am` for a one-shot. Prints the entry's key.
-    Add {
-        title: String,
-        when: String,
-        /// A command, e.g. `uplink send <slug> text…`; each word stays one
-        /// argument. A single argument is shell text, e.g. a pipeline.
-        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
-        command: Vec<String>,
-        /// Run from that unit's folder; inert while the unit is closed.
-        #[arg(long)]
-        unit: Option<String>,
-    },
-    Rm {
-        key: String,
-    },
-    /// Run an entry now, whatever its schedule.
-    Run {
-        key: String,
-    },
-    On {
-        key: String,
-    },
-    Off {
-        key: String,
-    },
-}
-
-#[derive(Subcommand)]
 enum TodoCmd {
-    /// Open todos by when they can be done, then priority.
-    Ls {
-        /// Done ones too.
-        #[arg(long)]
-        all: bool,
-    },
+    /// By when they are for, then priority.
+    Ls,
+    /// What was done, told, run and deleted in the last week.
+    Log,
     /// Add one; prints its id.
     Add {
         #[arg(required = true)]
@@ -291,13 +259,19 @@ enum TodoCmd {
         #[command(flatten)]
         with: TodoArgs,
     },
+    /// Tick it; one that repeats moves on to its next time.
     Done {
         id: u32,
     },
+    /// Put back what was done or deleted.
     Undo {
         id: u32,
     },
     Rm {
+        id: u32,
+    },
+    /// Do an agent's or a command's now, whatever its time.
+    Run {
         id: u32,
     },
 }
@@ -308,7 +282,7 @@ struct TodoArgs {
     /// review, answer or do.
     #[arg(long, value_parser = kind)]
     kind: Option<Kind>,
-    /// It cannot be done before this.
+    /// It cannot be done before this; what uplink does, it does then.
     #[arg(long)]
     after: Option<String>,
     /// It is late after this; a day alone means 6pm.
@@ -326,6 +300,15 @@ struct TodoArgs {
     /// The unit it belongs to.
     #[arg(long)]
     unit: Option<String>,
+    /// Repeat: `friday 5pm`, `weekday 9:30`, `2h` or cron.
+    #[arg(long)]
+    every: Option<String>,
+    /// Tell the unit's agent this at that time. Without --unit, yours.
+    #[arg(long)]
+    tell: Option<String>,
+    /// Run this shell command at that time, in the unit's folder if it has one.
+    #[arg(long, conflicts_with = "tell")]
+    run: Option<String>,
 }
 
 /// Text comes from the arguments, else stdin, and is Markdown. With
@@ -457,7 +440,10 @@ fn exec(cli: Cli) -> Result<()> {
             println!("{}", c.path.display());
         }
         Cmd::Note { cmd } => note(&host, &name, cmd)?,
-        Cmd::Sched { cmd } => sched(&host, &name, cmd)?,
+        Cmd::Sched { .. } => bail!(
+            "schedules are todos now: `uplink todo add <title> --after <when>` or `--every <when>`, \
+             with `--tell <text> --unit <slug>` or `--run <command>`; `uplink todo ls` has yours"
+        ),
         Cmd::Slack { cmd } => slack(&host, &name, cmd)?,
         Cmd::Todo { cmd } => todo(&host, &name, cmd)?,
         Cmd::Watch { slug, kind, what } => {
@@ -621,77 +607,49 @@ fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
     Ok(())
 }
 
-fn sched(host: &Host, ws: &str, cmd: SchedCmd) -> Result<()> {
-    use uplink_schedules::api;
-    match cmd {
-        SchedCmd::Ls => {
-            for s in api::list(host, ws)? {
-                let next = match s.next {
-                    _ if !s.enabled => "off".to_string(),
-                    _ if s.inert => "inert".to_string(),
-                    Some(at) => local(at),
-                    None => "done".to_string(),
-                };
-                let last = match s.ok {
-                    Some(true) => "ok",
-                    Some(false) => "failed",
-                    None => "-",
-                };
-                println!(
-                    "{:<28} {:<18} {:<16} {:<6} {}",
-                    s.key, s.when, next, last, s.command
-                );
-            }
-        }
-        SchedCmd::Add {
-            title,
-            when,
-            command,
-            unit,
-        } => println!(
-            "{}",
-            api::add(host, ws, &title, &when, &script(command), unit.as_deref())?
-        ),
-        SchedCmd::Rm { key } => api::remove(host, ws, &key)?,
-        SchedCmd::Run { key } => {
-            if !api::run_now(host, ws, &key)? {
-                bail!("{key} failed; `uplink sched ls` shows its state");
-            }
-        }
-        SchedCmd::On { key } => api::set_enabled(host, ws, &key, true)?,
-        SchedCmd::Off { key } => api::set_enabled(host, ws, &key, false)?,
-    }
-    Ok(())
-}
-
 fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
-    use uplink_todo::api::{self, Group};
+    use uplink_todo::api::{self, Owner};
     let now = time::now_ms();
     match cmd {
-        TodoCmd::Ls { all } => {
+        TodoCmd::Ls => {
             let mut shown = None;
             for t in api::list(host, ws)? {
                 let group = t.group(now);
-                if group == Group::Done && !all {
-                    continue;
-                }
                 if shown.replace(group) != Some(group) {
                     println!("{}", group.title());
                 }
                 let mark = match t.priority {
+                    _ if t.failed => "x",
                     Priority::High => "!",
                     Priority::Normal => "",
                     Priority::Low => "·",
                 };
-                let about = [t.from.clone(), t.unit.clone(), t.link.clone()];
+                let what = match t.owner() {
+                    Owner::You => t.kind.name(),
+                    Owner::Agent => "agent",
+                    Owner::System => "system",
+                };
+                let repeats = t.repeat.as_deref().map(api::repeats);
+                let about = [repeats, t.from.clone(), t.unit.clone(), t.link.clone()];
                 let about: Vec<String> = about.into_iter().flatten().collect();
                 println!(
-                    "{:>4} {mark:<1} {:<6} {:<44} {:<24} {}",
+                    "{:>4} {mark:<1} {what:<6} {:<44} {:<24} {}",
                     t.id,
-                    t.kind.name(),
                     t.title,
                     t.when(now),
                     about.join("  ")
+                );
+            }
+        }
+        TodoCmd::Log => {
+            for e in api::log(host, ws)? {
+                let last = e.output.lines().last().unwrap_or("");
+                println!(
+                    "{}  {:>4} {:<8} {:<44} {last}",
+                    local(e.at),
+                    e.todo.id,
+                    e.what.name(),
+                    e.todo.title
                 );
             }
         }
@@ -701,6 +659,11 @@ fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
                 ..Todo::default()
             };
             with.apply(&mut todo, now)?;
+            if todo.tell.is_some() && todo.unit.is_none() {
+                let session = std::env::var(agent::SESSION_ENV).unwrap_or_default();
+                let own = session::slug_of(host.core(ws)?.space(), &session);
+                todo.unit = own.map(str::to_string);
+            }
             println!("{}", api::add(host, ws, todo)?);
         }
         TodoCmd::Edit { id, title, with } => api::edit(host, ws, id, |t| {
@@ -709,9 +672,14 @@ fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
             }
             with.apply(t, now)
         })?,
-        TodoCmd::Done { id } => api::set_done(host, ws, id, true)?,
-        TodoCmd::Undo { id } => api::set_done(host, ws, id, false)?,
+        TodoCmd::Done { id } => api::done(host, ws, id)?,
+        TodoCmd::Undo { id } => api::undo(host, ws, id, None)?,
         TodoCmd::Rm { id } => api::remove(host, ws, id)?,
+        TodoCmd::Run { id } => {
+            if !api::run_now(host, ws, id)? {
+                bail!("{id} failed; `uplink todo log` says why");
+            }
+        }
     }
     Ok(())
 }
@@ -730,15 +698,12 @@ impl TodoArgs {
         todo.from = self.from.or(todo.from.take());
         todo.link = self.link.or(todo.link.take());
         todo.unit = self.unit.or(todo.unit.take());
+        todo.tell = self.tell.or(todo.tell.take());
+        todo.run = self.run.or(todo.run.take());
+        if let Some(raw) = self.every {
+            todo.every(&raw, now)?;
+        }
         Ok(())
-    }
-}
-
-/// One argument is already shell text; several are an argv to quote.
-fn script(mut command: Vec<String>) -> String {
-    match command.len() {
-        1 => command.remove(0),
-        _ => session::shell_join(&command),
     }
 }
 

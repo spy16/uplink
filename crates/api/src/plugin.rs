@@ -6,7 +6,7 @@ use uplink_core::Workspace;
 
 use crate::{Host, Row};
 
-/// A feature beyond units and their agents: reviews, schedules, notes,
+/// A feature beyond units and their agents: reviews, todos, notes,
 /// control. Each method has a default, so a plugin implements only what it
 /// adds. Methods run on the host's threads, never the UI's.
 pub trait Plugin: Send + Sync + 'static {

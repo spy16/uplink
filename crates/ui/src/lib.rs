@@ -44,7 +44,7 @@ pub use shell::{
     Plugins, browse, current_screen_commands, dismiss, navigate, overlay, refresh_pages,
     switch_workspace,
 };
-pub use units::unit_route;
+pub use units::{blip, unit_route};
 
 use shell::Shell;
 
@@ -72,6 +72,7 @@ gpui_kit::assets::icon_assets!(
         Palette,
         MessageSquare,
         RadioTower,
+        Repeat,
         SquarePen,
         Terminal,
         Wrench,
