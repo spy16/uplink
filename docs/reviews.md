@@ -2,9 +2,9 @@
 
 Nothing is reviewed until you hand over PRs. The PRs you hand over together,
 often one feature split into several, are one review: one Claude session,
-which reads them all and drafts a review of each: the review body, line
-comments, and a summary of what the PR changes, with type badges (feature,
-fix, performance…). You read the drafts in the app, keep, drop or edit
+which reads them all and drafts a review of each: a card of what the PR
+changes for the system, its diff split into chunks with pseudocode, line
+comments and the review body. You read the drafts in the app, keep, drop or edit
 comments, talk to the session, and submit. The agent never writes to
 GitHub; the app posts. The review loop can also pick up PRs by rule and post
 its drafts on its own, unless a draft raises you.
@@ -29,6 +29,7 @@ already in another review is refused.
 | A review: its id, your note, whether the loop picked it up, its PRs, each one's round and draft, which comments you dropped, when a new draft was asked for, when the draft was submitted and how many threads were resolved then | `.uplink/reviews/<id>.json` (gitignored), `<id>` like `web-934` |
 | Its conversation | the agent's own transcript, resumed when the session restarts |
 | Title, author, head, checks, open and resolved threads, size | the PR cache, `.uplink/prs.state.json` |
+| The diff a draft was read at | `.uplink/diffs/<owner>.<repo>.<n>/<head>.json` (gitignored), until the PR leaves its review |
 | What you submitted | GitHub: the cache's `mine`, your latest review's state and commit |
 
 ## The session
@@ -36,7 +37,7 @@ already in another review is refused.
 A tmux session, `uplink~<workspace>~review~<id>`, in the workspace root,
 with no unit behind it, like control's. Its instructions are the app's fixed
 contract (publish nothing; drafts GitHub accepts; how to hand one over;
-what `ask` does) followed by `review.md`, which holds everything else and is
+what `ask` does; the card and the chunks) followed by `review.md`, which holds everything else and is
 yours to edit. It opens with the PRs and your note. It starts without Remote
 Control; `/remote-control` in the session turns it on.
 
@@ -49,6 +50,26 @@ uplink review draft <id> <owner/repo#n> < draft.json
 `review::parse` refuses a draft with no head or summary, unknown kinds, no
 `merge` verdict (`blind`, `skim` or `careful`, with a one-line `merge_why`),
 or a comment without a path, line, body and severity, and says why.
+
+## The card and the chunks
+
+[`card.md`](../crates/core/assets/card.md) is what the agent is told. The
+card holds 2 to 7 facts (`2×` calls to inventory, `+3` endpoints), each
+counted from the lines or marked an estimate, how far the change reaches, how
+hard it is to undo and what proves it. A chunk is a part of the diff that does
+one thing, to `read`, `glance` at or `skip`, with its pseudocode.
+
+The agent can be wrong, so the app holds every draft to the diff GitHub gives
+for its head (`review::check`), and hands back one where:
+
+- a fact, a chunk, a line of pseudocode or a comment names lines the diff does
+  not have;
+- a fact has no lines, or is too long to read at a glance.
+
+Lines no chunk holds are not a refusal: they are a chunk of their own at the
+top, **Left out**. Nothing in the diff goes unsaid. What a fact claims about
+its lines is the agent's word: the lines are one click away. When GitHub does not give the diff, the
+draft is taken unchecked, and the log says so.
 
 A draft's `ask` raises you: one line saying what you must decide. The agent
 sets it as `review.md`'s `Raise` section says. With no heading starting
@@ -94,13 +115,12 @@ first. Esc clears it.
 
 ## The review page
 
-One page per review. On top, a row per PR: its state, kinds, `+a −d`,
-checks, merge verdict and how many comments you kept. Under it, the Summary
-tab holds your note and every PR's review body and overview; the Comments
-tab holds every PR's comments, a heading per PR. On the right, the focused
-PR's verdict and buttons, each named for the PR it acts on. On a review of
-several PRs every comment carries its PR. A drop is saved on the draft until
-a new draft replaces it.
+One page per review. On the left, the focused PR's card, and under it what
+the draft would send and the buttons. On the right, its chunks, one open at a
+time, pseudocode beside code; the whole diff; the session. A comment sits on
+its code in both. A review of several PRs has a row per PR on top. A drop is
+saved on the draft until a new draft replaces it. A draft from before the
+cards shows its summary and comments; R asks for one with a card.
 
 S, ⇧S and A show a spinner on their button, on the PR's row and in the
 toolbar until GitHub answers; the other buttons wait. A failure stays over
@@ -116,11 +136,12 @@ was asked.
 
 | Key | Does |
 | --- | --- |
-| ⌃1 ⌃2 ⌃3 | the Summary, Comments and Session tabs, also inside the terminal |
+| ⌃1 ⌃2 ⌃3 | the Chunks, Diff and Session tabs, also inside the terminal |
 | T | the Session tab: the review's terminal, started if it is down |
-| [ ] | focus the previous or next PR, and scroll to it |
-| J K · Space | move through comments, across PRs · keep or drop one |
-| E | edit the highlighted comment (Comments), else the focused PR's review body |
+| [ ] | the previous or next PR |
+| J K · Space | the next or previous chunk or comment, on into the next PR · keep or drop the comment |
+| Q | ask the session about the open chunk; the answer comes in the Session tab |
+| E | edit the highlighted comment, else the focused PR's review body |
 | S | submit the focused PR's draft with the kept comments: `REQUEST_CHANGES` when the PR fails or one blocks, else `COMMENT` |
 | ⇧S | submit every PR with a draft you have not submitted, each as S would |
 | A | approve the focused PR, with the kept comments and no body |

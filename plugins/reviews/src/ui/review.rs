@@ -139,7 +139,8 @@ impl ReviewScreen {
     }
 
     /// Lays the focused PR's draft over its diff, unless that is done or under
-    /// way for this draft and head.
+    /// way for this draft and head. One that failed is tried again, its error
+    /// on show until then.
     fn read_focused(&mut self, cx: &mut Context<Self>) {
         let Some(pr) = self.focused() else { return };
         let key = pr.key.clone();
@@ -147,29 +148,35 @@ impl ReviewScreen {
             Some(d) => format!("{} {}", d.head, d.at),
             None => pr.head.clone(),
         };
-        if self.read.get(&key).is_some_and(|r| r.of == of) {
-            return self.lay_rows();
-        }
         if pr.draft.is_none() && pr.head.is_empty() {
             return;
         }
-        let old = self.read.contains_key(&key);
-        let k = key.clone();
-        let task = ctx::load(cx, move |host, ws| api::reading(host, ws, &k), {
-            let key = key.clone();
-            move |this, got, cx| this.arrived(key, got, cx)
-        });
-        if old {
-            self.seen.retain(|(k, _)| *k != key);
-            self.whole.retain(|(k, _)| *k != key);
-            self.at = At::default();
-            self.step = None;
+        let mut got = None;
+        match self.read.remove(&key) {
+            Some(r) if r.of == of && !matches!(r.got, Some(Err(_))) => {
+                self.read.insert(key, r);
+                return self.lay_rows();
+            }
+            Some(r) if r.of == of => got = r.got,
+            Some(_) => {
+                self.seen.retain(|(k, _)| *k != key);
+                self.whole.retain(|(k, _)| *k != key);
+                self.at = At::default();
+                self.step = None;
+            }
+            None => {}
         }
+        let (k, back) = (key.clone(), key.clone());
+        let task = ctx::load(
+            cx,
+            move |host, ws| api::reading(host, ws, &k),
+            move |this, got, cx| this.arrived(back, got, cx),
+        );
         self.read.insert(
             key,
             Read {
                 of,
-                got: None,
+                got,
                 _task: task,
             },
         );
@@ -848,7 +855,7 @@ impl ReviewScreen {
 
     /// Laid over the highlighted comment: once asked to, scrolls the Chunks tab
     /// just far enough to show all of it, or its top when it is too tall.
-    fn into_view(&self) -> impl IntoElement + use<> {
+    fn scroll_here(&self) -> impl IntoElement + use<> {
         let (asked, scroll) = (self.reveal.clone(), self.parts_scroll.clone());
         canvas(
             move |at, window, _| {
@@ -905,7 +912,7 @@ impl ReviewScreen {
                 }])
             })
             .when(c.dropped, |el| el.opacity(0.55))
-            .when(focused, |el| el.child(self.into_view()))
+            .when(focused, |el| el.child(self.scroll_here()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.at.comment = Some(ix);
                 cx.notify();
