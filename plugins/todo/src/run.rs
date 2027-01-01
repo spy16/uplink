@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use uplink_api::core::schedule::{Spec, late_marker};
+use uplink_api::core::schedule::{LATE_MS, Spec, late_marker};
 use uplink_api::core::unit::State;
 use uplink_api::core::workspace::UNITS;
 use uplink_api::core::{Workspace, control, spawn, store, time};
@@ -88,8 +88,15 @@ fn act(ws: &Workspace, todo: &Todo) -> (What, String) {
     {
         return (What::Skipped, format!("{slug} is closed"));
     }
+    let now = time::now_ms();
+    // One that was missed happens late, but not once it is over.
+    if todo.repeat.is_some() && todo.until.is_some_and(|at| at + LATE_MS < now) {
+        return (
+            What::Skipped,
+            "it ended before uplink was open again".into(),
+        );
+    }
     if let Some(text) = &todo.tell {
-        let now = time::now_ms();
         let text = late_marker(text, todo.after.unwrap_or(now), now);
         let told = match slug {
             Some(slug) if slug != control::NAME => ws.prompt(slug, &text),

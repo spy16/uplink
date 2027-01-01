@@ -300,7 +300,7 @@ struct TodoArgs {
     /// The unit it belongs to.
     #[arg(long)]
     unit: Option<String>,
-    /// Repeat: `friday 5pm`, `weekday 9:30`, `2h` or cron.
+    /// Repeat: `friday 5pm`, `weekday 9:30`, `2h until friday` or cron.
     #[arg(long)]
     every: Option<String>,
     /// Tell the unit's agent this at that time. Without --unit, yours.
@@ -337,9 +337,8 @@ enum SlackCmd {
 
 #[derive(Subcommand)]
 enum TaskCmd {
-    Ls {
-        slug: String,
-    },
+    /// A unit's tasks; without one, the open `@you` tasks of every unit.
+    Ls { slug: Option<String> },
     /// `who` is you, agent, or a person's name.
     Add {
         slug: String,
@@ -358,15 +357,9 @@ enum TaskCmd {
         mark: Option<Mark>,
     },
     /// Tick task `n` (1-based).
-    Done {
-        slug: String,
-        n: usize,
-    },
+    Done { slug: String, n: usize },
     /// Untick task `n` (1-based).
-    Undo {
-        slug: String,
-        n: usize,
-    },
+    Undo { slug: String, n: usize },
 }
 
 fn main() {
@@ -629,7 +622,7 @@ fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
                     Owner::Agent => "agent",
                     Owner::System => "system",
                 };
-                let repeats = t.repeat.as_deref().map(api::repeats);
+                let repeats = t.repeats(now);
                 let about = [repeats, t.from.clone(), t.unit.clone(), t.link.clone()];
                 let about: Vec<String> = about.into_iter().flatten().collect();
                 println!(
@@ -980,7 +973,16 @@ fn message(words: Vec<String>) -> Result<String> {
 
 fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
     match cmd {
-        TaskCmd::Ls { slug } => print_tasks(&units.unit(&slug)?.tasks),
+        TaskCmd::Ls { slug: Some(slug) } => print_tasks(&units.unit(&slug)?.tasks),
+        TaskCmd::Ls { slug: None } => {
+            let mut shown = None;
+            for a in units.asks() {
+                if shown.replace(a.ask) != Some(a.ask) {
+                    println!("{}", a.ask.title());
+                }
+                println!("  {} {}  {}", a.slug, a.index + 1, a.what);
+            }
+        }
         TaskCmd::Add {
             slug,
             who,

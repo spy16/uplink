@@ -3,13 +3,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use uplink_core::queue::{self, Entry};
-use uplink_core::{Actor, Phase, Unit, Workspace, control, review, session, spawn, time, when};
+use uplink_core::unit::State;
+use uplink_core::{
+    Actor, Phase, Unit, Workspace, ask, control, review, session, spawn, time, when,
+};
 
 use crate::{
-    Attach, Board, CheckoutView, Event, Host, Kind, Lane, Locate, Mark, Resource, ResourceKind,
-    Row, Section, Target, TaskView, Turn, UnitPr, UnitView,
+    Ask, AskView, Attach, Board, CheckoutView, Event, Host, Kind, Lane, Locate, Mark, Resource,
+    ResourceKind, Row, Section, Target, TaskView, Turn, UnitPr, UnitView,
 };
 
 /// How far below a unit's folder its Markdown files are looked for.
@@ -204,6 +207,71 @@ impl<'a> Units<'a> {
         }
         self.changed(slug);
         Ok(())
+    }
+
+    /// What waits on the person, task by task: every open `@you` task of every
+    /// open unit, by what it asks.
+    pub fn asks(&self) -> Vec<AskView> {
+        let now = time::now_ms();
+        let mut out = Vec::new();
+        for u in self.ws.units() {
+            if u.state() == State::Closed || (u.state() == State::Deferred && !u.due(now)) {
+                continue;
+            }
+            let tasks = u.tasks();
+            let open = || tasks.iter().enumerate().filter(|(_, t)| !t.done);
+            let mut behind = false;
+            for (index, t) in open() {
+                if t.actor != Actor::You {
+                    behind = true;
+                    continue;
+                }
+                let next = open().find(|(i, _)| *i > index).map(|(_, t)| t);
+                let what = t.text.trim().to_string();
+                out.push(AskView {
+                    slug: u.slug.clone(),
+                    unit: u.title().to_string(),
+                    index,
+                    mark: t.mark,
+                    ask: if behind { Ask::Later } else { Ask::of(t) },
+                    ways: ask::ways(&what),
+                    yes_no: ask::yes_no(&what),
+                    next: next
+                        .filter(|t| t.actor == Actor::Agent)
+                        .map(|t| t.text.trim().to_string()),
+                    url: t.refs.iter().find_map(|r| self.pr_url(r)),
+                    what,
+                });
+            }
+        }
+        out.sort_by_key(|a| a.ask);
+        out
+    }
+
+    /// The person's word on the open `@you` task `what`: ticks it when it
+    /// `settles` it, and tells the unit's agent the `words`, starting it if it
+    /// is down. An agent that shows a dialog is not told: the words would
+    /// answer that.
+    pub fn answer(&self, slug: &str, what: &str, settles: bool, words: Option<&str>) -> Result<()> {
+        let u = self.ws.unit(slug)?;
+        let index = u
+            .tasks()
+            .iter()
+            .position(|t| !t.done && t.actor == Actor::You && t.text.trim() == what)
+            .ok_or_else(|| anyhow!("{}: that task is not open any more", u.title()))?;
+        if words.is_some() && u.asking() && self.ws.live(&u) {
+            bail!("{}: its agent asks you something else first", u.title());
+        }
+        if settles {
+            self.set_done(slug, index, true)?;
+        }
+        let Some(words) = words else { return Ok(()) };
+        let state = if settles { "ticked" } else { "still open" };
+        let told = self.send(slug, &format!("On your task “{what}” ({state}): {words}"));
+        if told.is_err() && settles {
+            self.set_done(slug, index, false)?;
+        }
+        told
     }
 
     /// Notes that the agent session named `session` ticked a task.
@@ -410,15 +478,18 @@ impl<'a> Units<'a> {
                 let known = key.as_ref().and_then(|k| cache.prs.get(k));
                 UnitPr {
                     label: p.pr.label(),
-                    url: known
-                        .map(|k| k.url.clone())
-                        .or_else(|| p.pr.url.clone())
-                        .or_else(|| key.map(|k| github_url(&k))),
+                    url: known.map(|k| k.url.clone()).or_else(|| self.pr_url(&p.pr)),
                     title: known.map(|k| k.title.clone()),
                     state: known.map(|k| k.state.clone()),
                 }
             })
             .collect()
+    }
+
+    fn pr_url(&self, r: &uplink_core::Ref) -> Option<String> {
+        r.url
+            .clone()
+            .or_else(|| self.ws.pr_key(r).map(|k| github_url(&k)))
     }
 
     fn activity(&self, u: &Unit) -> Option<String> {

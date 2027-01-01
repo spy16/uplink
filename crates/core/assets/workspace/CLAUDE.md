@@ -77,6 +77,7 @@ uplink ls                                 # the queue
 uplink show <slug>                        # a unit, with PR states
 uplink new <title…>                       # uplink picks the slug
 uplink task ls|add|done|undo|mark <slug> …
+uplink task ls                            # every open `@you` task, by what it asks
 uplink defer <slug> [2d|monday|9am|RFC3339] -m <why>
 uplink surface <slug>
 uplink pin <slug> [--off]                 # stands, never closed: control, a weekly report

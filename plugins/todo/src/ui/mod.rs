@@ -1,7 +1,8 @@
 //! The Todo screen: every todo as a row, in the order they come. The list
 //! says when in words; the timeline draws the same rows on a time axis. Under
-//! both, the week's log.
+//! both, the week's log. The list also has the units' open `@you` tasks.
 
+mod tasks;
 mod timeline;
 
 use std::collections::HashMap;
@@ -17,8 +18,8 @@ use gpui::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, WindowExt};
-use uplink_api::Host;
 use uplink_api::core::{control, time};
+use uplink_api::{Ask, AskView, Host};
 use uplink_ui::appearance::{self, Surface};
 use uplink_ui::list::{List, Row, Section};
 use uplink_ui::{
@@ -44,9 +45,17 @@ actions!(
         ZoomIn,
         ZoomOut,
         OnlyMine,
-        ToggleLog
+        ToggleLog,
+        Yes,
+        No,
+        TakeBack
     ]
 );
+
+/// Answers the selected task with this way, from 0.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = todo, no_json)]
+struct Pick(usize);
 
 /// How often the groups and the now line catch up with the clock.
 const MINUTE: Duration = Duration::from_secs(60);
@@ -74,17 +83,20 @@ const LOG_ROW: f32 = 30.;
 const LOG_SHOWN: usize = 200;
 const ADD_PLACEHOLDER: &str = "Deploy billing after 5pm by 8pm !high";
 const ADD_HELP: &str = "Yours: review x by friday · an agent's: @unit check the canary at 5pm · the system's: backup every day 2am $ rsync …";
-const WHEN_HELP: &str = "after 5pm · by friday · every weekday 9:30 · clear";
+const WHEN_HELP: &str =
+    "after 5pm · by friday · every weekday 9:30 · every 3h until friday · clear";
 
 pub struct TodoUi;
 
 struct TodoScreen {
-    list: Entity<List<Item>>,
+    list: Entity<List<Line>>,
     log: Entity<List<Event>>,
     /// In the list's order.
     todos: Vec<Todo>,
-    /// The ids on show, in order.
-    shown: Vec<u32>,
+    /// The units' tasks for the person, by what they ask.
+    asks: Vec<AskView>,
+    /// What is on show, in order.
+    shown: Vec<Key>,
     /// The week's log, the latest first.
     entries: Vec<Entry>,
     /// Each repeating todo's times after its next.
@@ -100,6 +112,27 @@ struct TodoScreen {
     loading: Task<()>,
     _events: Task<()>,
     _clock: Task<()>,
+    _held: gpui::Subscription,
+}
+
+/// A row of the list.
+enum Line {
+    Todo(Box<Item>),
+    Task(AskView),
+}
+
+/// Which row: a todo by its id, a unit's task by its words, for its place in
+/// the README moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    Todo(u32),
+    Task(String, String),
+}
+
+impl Key {
+    fn of(task: &AskView) -> Self {
+        Key::Task(task.slug.clone(), task.what.clone())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +159,7 @@ struct Event(Entry);
 /// What the screen reads, off the main thread.
 struct Loaded {
     todos: Vec<Todo>,
+    asks: Vec<AskView>,
     entries: Vec<Entry>,
     later: HashMap<u32, Vec<i64>>,
 }
@@ -178,7 +212,11 @@ impl UiPlugin for TodoUi {
 
     fn bindings(&self) -> Vec<KeyBinding> {
         let keys = Some("Todo && !Input");
-        vec![
+        let picks = (1..=9).map(|n| KeyBinding::new(&n.to_string(), Pick(n - 1), keys));
+        let others = vec![
+            KeyBinding::new("y", Yes, keys),
+            KeyBinding::new("n", No, keys),
+            KeyBinding::new("cmd-z", TakeBack, keys),
             KeyBinding::new("space", Tick, keys),
             KeyBinding::new("a", Add, keys),
             KeyBinding::new("t", When, keys),
@@ -193,10 +231,12 @@ impl UiPlugin for TodoUi {
             KeyBinding::new("-", ZoomOut, keys),
             KeyBinding::new("m", OnlyMine, keys),
             KeyBinding::new("l", ToggleLog, keys),
-        ]
+        ];
+        picks.chain(others).collect()
     }
 
     fn install(&self, cx: &mut App) {
+        tasks::install(cx);
         watch_counts(cx);
     }
 }
@@ -206,10 +246,12 @@ impl TodoScreen {
         let list = cx.new(|cx| List::new(cx).plain());
         let log = cx.new(|cx| List::new(cx).plain());
         let events = ctx::subscribe(cx, |this, event, cx| {
-            if ctx::from_plugin(event, ID, cx) {
+            let units = matches!(event, uplink_api::Event::Units { .. });
+            if ctx::from_plugin(event, ID, cx) || (units && ctx::concerns(event, cx)) {
                 this.reload(cx);
             }
         });
+        let held = cx.observe_global::<tasks::Held>(|this, cx| this.reload(cx));
         let clock = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(MINUTE).await;
@@ -223,6 +265,7 @@ impl TodoScreen {
             list,
             log,
             todos: Vec::new(),
+            asks: Vec::new(),
             shown: Vec::new(),
             entries: Vec::new(),
             later: HashMap::new(),
@@ -235,6 +278,7 @@ impl TodoScreen {
             loading: Task::ready(()),
             _events: events,
             _clock: clock,
+            _held: held,
         };
         screen.reload(cx);
         screen
@@ -243,6 +287,7 @@ impl TodoScreen {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.loading = ctx::load(cx, load, |this, loaded, cx| {
             this.todos = loaded.todos;
+            this.asks = loaded.asks;
             this.entries = loaded.entries;
             this.later = loaded.later;
             this.show(cx);
@@ -254,14 +299,20 @@ impl TodoScreen {
         self.now = time::now_ms();
         let a = appearance::get(cx);
         let span = (self.view == View::Timeline).then(|| RANGES[self.range].span(self.now));
-        let mut sections: Vec<Section<Item>> = Vec::new();
-        self.shown.clear();
+        let mut sections: Vec<Section<Line>> = Vec::new();
+        // The timeline is for what has a time, which a unit's task has not.
+        let mut tasks = match span {
+            Some(_) => Vec::new(),
+            None => self.task_sections(cx),
+        };
         for todo in &self.todos {
             if self.mine && todo.owner() != Owner::You && !todo.failed {
                 continue;
             }
-            self.shown.push(todo.id);
             let group = todo.group(self.now);
+            if group > Group::Now {
+                sections.append(&mut tasks);
+            }
             // The timeline is one run of rows: its axis says what the groups do.
             let title = if span.is_some() { "" } else { group.title() };
             if sections.last().is_none_or(|s| s.title != title) {
@@ -284,16 +335,19 @@ impl TodoScreen {
                 .find(|e| e.todo.id == todo.id && e.what == What::Failed)
                 .filter(|_| todo.failed);
             if let Some(section) = sections.last_mut() {
-                section.rows.push(Item {
+                section.rows.push(Line::Todo(Box::new(Item {
                     todo: todo.clone(),
                     now: self.now,
                     span,
                     later: span.map_or(Later::Points(Vec::new()), |s| s.later(times)),
                     failed: failure.map(|e| (e.at, last_line(&e.output).to_string())),
                     screen: self.this.clone(),
-                });
+                })));
             }
         }
+        sections.append(&mut tasks);
+        let rows = sections.iter().flat_map(|s| &s.rows);
+        self.shown = rows.map(Row::id).collect();
         let shown = &self.shown;
         self.list.update(cx, |l, cx| {
             l.set_sections(sections, cx);
@@ -322,9 +376,38 @@ impl TodoScreen {
         cx.notify();
     }
 
+    /// The units' tasks, a section for each thing they ask.
+    fn task_sections(&self, cx: &App) -> Vec<Section<Line>> {
+        let mut out: Vec<Section<Line>> = Vec::new();
+        for task in self.asks.iter().filter(|t| !tasks::settled(t, cx)) {
+            let title = task.ask.title();
+            if out.last().is_none_or(|s| s.title != title) {
+                out.push(Section {
+                    title: title.into(),
+                    color: None,
+                    aside: None,
+                    foldable: task.ask == Ask::Later,
+                    rows: Vec::new(),
+                });
+            }
+            if let Some(section) = out.last_mut() {
+                section.rows.push(Line::Task(task.clone()));
+            }
+        }
+        out
+    }
+
     fn selected(&self, cx: &App) -> Option<Todo> {
-        let id = self.list.read(cx).selected()?;
-        self.todos.iter().find(|t| &t.id == id).cloned()
+        match self.list.read(cx).selected()? {
+            Key::Todo(id) => self.todos.iter().find(|t| t.id == *id).cloned(),
+            Key::Task(..) => None,
+        }
+    }
+
+    /// The unit's task that is selected, when it is not a todo.
+    fn task(&self, cx: &App) -> Option<AskView> {
+        let key = self.list.read(cx).selected()?;
+        self.asks.iter().find(|t| &Key::of(t) == key).cloned()
     }
 
     fn selected_entry(&self, cx: &App) -> Option<&Entry> {
@@ -344,15 +427,15 @@ impl TodoScreen {
 
     /// Moves the selection off a todo that is about to leave its place: to
     /// the next one, or the one before.
-    fn step_off(&mut self, id: u32, cx: &mut Context<Self>) {
-        let Some(at) = self.shown.iter().position(|i| *i == id) else {
+    fn step_off(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let Some(at) = self.shown.iter().position(|k| k == key) else {
             return;
         };
         let next = self
             .shown
             .get(at + 1)
             .or(at.checked_sub(1).map(|i| &self.shown[i]));
-        if let Some(next) = next.copied() {
+        if let Some(next) = next.cloned() {
             self.list.update(cx, |l, cx| l.select_id(next, cx));
         }
     }
@@ -366,7 +449,7 @@ impl TodoScreen {
             return;
         }
         if todo.repeat.is_none() {
-            self.step_off(todo.id, cx);
+            self.step_off(&Key::Todo(todo.id), cx);
         }
         let id = todo.id;
         change(Some(self.this.clone()), window, cx, move |host, ws| {
@@ -385,7 +468,7 @@ impl TodoScreen {
             return;
         }
         let (id, at) = (entry.todo.id, entry.at);
-        self.list.update(cx, |l, cx| l.select_id(id, cx));
+        self.list.update(cx, |l, cx| l.select_id(Key::Todo(id), cx));
         change(Some(self.this.clone()), window, cx, move |host, ws| {
             api::undo(host, ws, id, Some(at))
         });
@@ -408,8 +491,12 @@ impl TodoScreen {
         });
     }
 
-    /// Does the selected agent's or system's todo now.
+    /// Does the selected agent's or system's todo now, or answers a unit's
+    /// task in words.
     fn run_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(task) = self.task(cx) {
+            return self.own_words(task, window, cx);
+        }
         let Some(todo) = self.selected(cx).filter(|t| t.owner() != Owner::You) else {
             return;
         };
@@ -431,7 +518,7 @@ impl TodoScreen {
         let Some(todo) = self.selected(cx) else {
             return;
         };
-        self.step_off(todo.id, cx);
+        self.step_off(&Key::Todo(todo.id), cx);
         change(Some(self.this.clone()), window, cx, move |host, ws| {
             api::remove(host, ws, todo.id)
         });
@@ -440,7 +527,10 @@ impl TodoScreen {
     fn open_unit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unit = match self.in_log(window, cx) {
             true => self.selected_entry(cx).and_then(|e| e.todo.unit.clone()),
-            false => self.selected(cx).and_then(|t| t.unit),
+            false => {
+                let of_task = self.task(cx).map(|t| t.slug);
+                of_task.or_else(|| self.selected(cx).and_then(|t| t.unit))
+            }
         };
         if let Some(slug) = unit {
             navigate(unit_route(&slug), window, cx);
@@ -448,7 +538,8 @@ impl TodoScreen {
     }
 
     fn open_link(&mut self, cx: &mut Context<Self>) {
-        if let Some(link) = self.selected(cx).and_then(|t| t.link) {
+        let of_task = self.task(cx).and_then(|t| t.url);
+        if let Some(link) = of_task.or_else(|| self.selected(cx).and_then(|t| t.link)) {
             cx.open_url(&link);
         }
     }
@@ -502,7 +593,7 @@ impl TodoScreen {
         let shown: Vec<Todo> = self
             .todos
             .iter()
-            .filter(|t| self.shown.contains(&t.id))
+            .filter(|t| self.shown.contains(&Key::Todo(t.id)))
             .cloned()
             .collect();
         let (late, now) = count(&shown, self.now);
@@ -632,7 +723,7 @@ impl TodoScreen {
                 ("Yours".into(), body, &types.meta)
             }
         };
-        let repeat = todo.repeat.as_deref().map(|r| {
+        let repeat = todo.repeats(self.now).map(|r| {
             a.text(div(), &types.meta)
                 .flex_shrink_0()
                 .flex()
@@ -640,7 +731,7 @@ impl TodoScreen {
                 .gap(px(6.))
                 .text_color(quiet)
                 .child(repeat_icon(quiet, cx))
-                .child(api::repeats(r))
+                .child(r)
         });
         let text = a
             .text(div(), style)
@@ -829,7 +920,16 @@ impl Screen for TodoScreen {
     fn subtitle(&self, cx: &App) -> Vec<Span> {
         let a = appearance::get(cx);
         let (late, now, later) = self.counts();
+        // Not those that someone else's step comes before.
+        let ready = |t: &&AskView| t.ask != Ask::Later && self.shown.contains(&Key::of(t));
+        let tasks = self.asks.iter().filter(ready).count();
         let mut out = Vec::new();
+        if tasks > 0 {
+            out.push(Span::dot(
+                a.base.status.owed.color.0,
+                format!("{tasks} in units"),
+            ));
+        }
         if late + now + later == 0 {
             return out;
         }
@@ -934,7 +1034,9 @@ impl Screen for TodoScreen {
             Hint::new("A", "Add"),
             Hint::new("T", "When"),
             Hint::new("P", "Priority"),
-            Hint::new("R", "Run now"),
+            Hint::new("R", "Run now, answer"),
+            Hint::new("1–9 Y N", "Answer"),
+            Hint::new("⌘Z", "Undo an answer"),
             Hint::new("↵", "Unit"),
             Hint::new("O", "Link"),
             Hint::new("⌘⌫", "Delete"),
@@ -961,7 +1063,15 @@ impl Render for TodoScreen {
         let empty = self.shown.is_empty();
         let in_log = self.in_log(window, cx);
         let span = (self.view == View::Timeline && !empty).then(|| range.span(self.now));
-        let detail = self.selected(cx).filter(|t| self.shown.contains(&t.id));
+        let on_show = |key: Key| self.shown.contains(&key);
+        let detail = match self.task(cx).filter(|t| on_show(Key::of(t))) {
+            Some(task) => Some(self.render_task(&task, cx)),
+            None => {
+                let todo = self.selected(cx).filter(|t| on_show(Key::Todo(t.id)));
+                todo.map(|t| self.render_detail(&t, cx))
+            }
+        };
+        let held = self.render_held(cx);
         let todos = widgets::panel(Surface::Card, cx)
             .flex_1()
             .min_h_0()
@@ -978,7 +1088,8 @@ impl Render for TodoScreen {
                     .child(self.list.clone())
                     .when(empty, |el| el.child(self.render_empty(cx))),
             )
-            .children(detail.map(|t| self.render_detail(&t, cx)));
+            .children(held)
+            .children(detail);
         let log = self.render_log(in_log, cx);
         // In the log the keys that change a todo do nothing: its selection is
         // not the one in sight.
@@ -1000,12 +1111,16 @@ impl Render for TodoScreen {
             }
         });
         let link = on_todo(|this, _, cx| this.open_link(cx));
+        let yes = on_todo(|this, w, cx| this.yes_no(true, w, cx));
+        let no = on_todo(|this, w, cx| this.yes_no(false, w, cx));
         widgets::stack([todos, log], cx)
             .key_context("Todo")
             .size_full()
             .on_action(cx.listener(|this, _: &Tick, w, cx| {
                 if this.in_log(w, cx) {
                     this.put_back(w, cx)
+                } else if let Some(task) = this.task(cx) {
+                    this.finish(task, w, cx)
                 } else if let Some(todo) = this.selected(cx) {
                     this.tick(&todo, w, cx)
                 }
@@ -1017,6 +1132,14 @@ impl Render for TodoScreen {
             .on_action(cx.listener(|this, _: &OpenUnit, w, cx| this.open_unit(w, cx)))
             .on_action(cx.listener(move |this, _: &OpenLink, w, cx| link(this, w, cx)))
             .on_action(cx.listener(move |this, _: &Delete, w, cx| delete(this, w, cx)))
+            .on_action(cx.listener(|this, pick: &Pick, w, cx| {
+                if !this.in_log(w, cx) {
+                    this.pick(pick.0, w, cx)
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &Yes, w, cx| yes(this, w, cx)))
+            .on_action(cx.listener(move |this, _: &No, w, cx| no(this, w, cx)))
+            .on_action(cx.listener(|this, _: &TakeBack, _, cx| this.take_back(cx)))
             .on_action(cx.listener(|this, _: &Flip, _, cx| this.flip(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(-1, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(1, cx)))
@@ -1025,14 +1148,26 @@ impl Render for TodoScreen {
     }
 }
 
-impl Row for Item {
-    type Id = u32;
+impl Row for Line {
+    type Id = Key;
 
-    fn id(&self) -> u32 {
-        self.todo.id
+    fn id(&self) -> Key {
+        match self {
+            Line::Todo(item) => Key::Todo(item.todo.id),
+            Line::Task(task) => Key::of(task),
+        }
     }
 
     fn render(&self, _: bool, _: &mut Window, cx: &mut App) -> AnyElement {
+        match self {
+            Line::Todo(item) => item.render(cx),
+            Line::Task(task) => tasks::row(task, cx),
+        }
+    }
+}
+
+impl Item {
+    fn render(&self, cx: &App) -> AnyElement {
         let a = appearance::get(cx);
         let t = &self.todo;
         let you = t.owner() == Owner::You;
@@ -1111,7 +1246,7 @@ impl Row for Item {
             .into_iter()
             .chain(chip)
             .chain(link);
-        let repeat = t.repeat.as_deref().map(|r| {
+        let repeat = t.repeats(self.now).map(|r| {
             a.text(div(), &a.base.text_style.meta)
                 .flex_shrink_0()
                 .flex()
@@ -1119,7 +1254,7 @@ impl Row for Item {
                 .gap(px(5.))
                 .text_color(text.tertiary.0)
                 .child(repeat_icon(text.tertiary.0, cx))
-                .when(self.span.is_none(), |el| el.child(api::repeats(r)))
+                .when(self.span.is_none(), |el| el.child(r))
         });
         let why = self.failed.as_ref().map(|(_, why)| {
             a.text(div(), &a.base.text_style.meta)
@@ -1287,6 +1422,7 @@ fn load(host: &Host, ws: &str) -> Loaded {
         .collect();
     Loaded {
         entries: api::log(host, ws).unwrap_or_default(),
+        asks: host.units(ws).map(|u| u.asks()).unwrap_or_default(),
         todos,
         later,
     }
@@ -1298,6 +1434,7 @@ fn later(todo: &Todo, until: i64) -> Vec<i64> {
     let (Some(repeat), Some(mut at)) = (&todo.repeat, todo.after) else {
         return Vec::new();
     };
+    let until = todo.until.map_or(until, |at| until.min(at + 1));
     let mut out = Vec::new();
     while out.len() <= DENSE {
         match crate::line::next(repeat, None, at) {
@@ -1405,7 +1542,7 @@ fn add(screen: Option<WeakEntity<TodoScreen>>, window: &mut Window, cx: &mut App
                 move |id, _, cx| {
                     let Some(screen) = screen else { return };
                     let _ = screen.update(cx, |this, cx| {
-                        this.list.update(cx, |l, cx| l.select_id(id, cx));
+                        this.list.update(cx, |l, cx| l.select_id(Key::Todo(id), cx));
                         this.reload(cx);
                     });
                 },
@@ -1448,7 +1585,8 @@ fn when(todo: Todo, screen: WeakEntity<TodoScreen>, window: &mut Window, cx: &mu
                 let new = retimed(&todo, &line, time::now_ms())
                     .ok_or_else(|| anyhow::anyhow!("not a time: {line}"))?;
                 api::edit(host, ws, todo.id, |t| {
-                    (t.after, t.before, t.repeat) = (new.after, new.before, new.repeat);
+                    (t.after, t.before) = (new.after, new.before);
+                    (t.repeat, t.until) = (new.repeat, new.until);
                     Ok(())
                 })
             });
@@ -1483,6 +1621,7 @@ fn retimed(todo: &Todo, line: &str, now: i64) -> Option<Todo> {
         after: typed.after.filter(|_| !clear),
         before: typed.before.filter(|_| !clear),
         repeat: typed.repeat.filter(|_| !clear),
+        until: typed.until.filter(|_| !clear),
         ..todo.clone()
     })
 }
@@ -1527,8 +1666,8 @@ fn said(todo: &Todo, now: i64) -> String {
 /// `Any time`.
 fn timing(todo: &Todo, now: i64) -> String {
     let when = todo.when(now);
-    match &todo.repeat {
-        Some(r) => format!("{} · first {when}", api::repeats(r)),
+    match todo.repeats(now) {
+        Some(every) => format!("{every} · first {when}"),
         None if when.is_empty() => "Any time".into(),
         None => when,
     }

@@ -27,10 +27,17 @@ pub fn deadline(raw: &str, now: i64) -> Result<Option<i64>> {
     }
 }
 
+/// When something that repeats ends; a day alone is all of it.
+pub(crate) fn end(raw: &str, now: i64) -> Option<i64> {
+    let whole = when::parse(&format!("{} 11:59pm", raw.trim()), now);
+    whole.or_else(|_| when::parse(raw, now)).ok()?
+}
+
 /// A todo as typed on one line: `deploy mdp after 5pm before 8pm !high`.
 ///
 /// - `after`, `at` and `on` start it, `before` and `by` end it, and `every`
-///   repeats it, when a time follows; else they are words of the title.
+///   repeats it, `until` a time if that follows; else they are words of the
+///   title.
 ///   `today` and `tomorrow` start it by themselves.
 /// - A leading `@billing` makes the rest what that unit's agent is told.
 /// - What follows a `$` is a command to run, as it stands.
@@ -70,6 +77,10 @@ pub fn parse(line: &str, now: i64) -> Todo {
             }
             "every" => leading(rest, |s| cadence(s, None).map(|_| s.to_string()))
                 .map(|(n, raw)| (n, every = Some(raw))),
+            "until" => every.as_mut().and_then(|every: &mut String| {
+                let (n, end) = leading(rest, |s| end(s, now).map(|_| s.to_string()))?;
+                Some((n, every.push_str(&format!(" until {end}"))))
+            }),
             w => match w.strip_prefix('!').and_then(Priority::parse) {
                 Some(p) => Some((0, todo.priority = p)),
                 None => None,
@@ -93,7 +104,7 @@ pub fn parse(line: &str, now: i64) -> Todo {
         todo.title = run.to_string();
     }
     if let Some(raw) = every {
-        // `cadence` took it above, so all that can fail is a day that never comes.
+        // All that can fail is a day that never comes, or an end before it.
         todo.every(&raw, now).ok();
     }
     todo
@@ -243,6 +254,12 @@ mod tests {
         let t = parse("send the report every friday after 5pm by 8pm", now);
         assert_eq!(t.repeat.as_deref(), Some("0 17 * * 5"));
         assert_eq!(t.before.unwrap() - t.after.unwrap(), 3 * HOUR);
+
+        let t = parse("check the queue every 3h until tomorrow", now);
+        assert_eq!(t.title, "check the queue");
+        assert_eq!(t.until, Some(now + DAY + 12 * HOUR - 60_000));
+        let t = parse("wait until friday", now);
+        assert_eq!((t.title.as_str(), t.until), ("wait until friday", None));
 
         let t = parse("check every host", now);
         assert_eq!((t.title.as_str(), t.repeat), ("check every host", None));
