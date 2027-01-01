@@ -105,6 +105,8 @@ pub struct UnitView {
     pub live: bool,
     /// Whether a conversation exists to resume.
     pub resumable: bool,
+    /// Whether it ever had one.
+    pub begun: bool,
     /// When the unit was opened, ms.
     pub opened: Option<i64>,
     pub progress: (usize, usize),

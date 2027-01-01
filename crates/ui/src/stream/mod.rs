@@ -185,16 +185,29 @@ impl Stream {
         }
         let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
-        let sent = name.clone();
-        let composer = self.composer.clone();
+        let this = cx.entity().downgrade();
         self.jump();
         ctx::act(
             window,
             cx,
-            move |_, _| session::send_with(&name, &images, &text).map_err(anyhow::Error::msg),
-            move |_, window, cx| {
-                composer.update(cx, |c, cx| c.set_value("", window, cx));
-                keep(&sent, "");
+            move |_, _| Ok(session::send_with(&name, &images, &text).map_err(|e| (e, images))),
+            move |sent, window, cx| {
+                let failed = this.update(cx, |this, cx| match sent {
+                    Ok(()) => {
+                        this.composer
+                            .update(cx, |c, cx| c.set_value("", window, cx));
+                        keep(&this.session, "");
+                        None
+                    }
+                    Err((e, images)) => {
+                        this.attached.splice(..0, images);
+                        cx.notify();
+                        Some(e)
+                    }
+                });
+                if let Ok(Some(e)) = failed {
+                    crate::report(Err(anyhow::Error::msg(e)), window, cx);
+                }
             },
         );
         cx.notify();
@@ -283,7 +296,7 @@ impl Stream {
                 );
                 session::press(&name, &[key.to_string()]).map_err(anyhow::Error::msg)?;
                 std::thread::sleep(ANSWERED);
-                host.core(ws)?.settle_asking();
+                host.core(ws)?.settle();
                 Ok(())
             },
             |_, _, _| {},
@@ -1196,6 +1209,7 @@ fn poll(
                         })
                     });
                     let mut guard = t.lock().expect("transcript");
+                    let ran = guard.as_ref().is_some_and(|t| t.since.is_some());
                     let first = match fresh {
                         Some(next) => {
                             *guard = next;
@@ -1220,6 +1234,13 @@ fn poll(
                     let agents = (tick % AGENTS == 0)
                         .then(|| guard.as_ref().map(Transcript::agents).unwrap_or_default());
                     drop(guard);
+                    // No hook says that you stopped the turn.
+                    if ran
+                        && since.is_none()
+                        && let Ok(ws) = host.core(&ws)
+                    {
+                        ws.settle();
+                    }
                     let dialog = asking.then(|| session::dialog(&name)).flatten();
                     (first, count, tail, dialog, queued, since, agents)
                 })

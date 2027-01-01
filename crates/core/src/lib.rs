@@ -69,6 +69,9 @@ pub enum Error {
     #[error("{0} has no draft")]
     NoDraft(String),
 
+    #[error("{0} has a new draft: read that one first")]
+    NewDraft(String),
+
     #[error("draft: {0}")]
     BadDraft(String),
 

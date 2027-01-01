@@ -19,6 +19,8 @@ use crate::time;
 const MAX_OUTPUT: usize = 20_000;
 const ASK_TOOL: &str = "AskUserQuestion";
 const INTERRUPTED: &str = "Interrupted";
+/// What Claude Code writes as yours when you stop it.
+pub(crate) const STOPPED: &str = "[Request interrupted";
 /// A subagent quiet this long is taken as dead: a session killed mid-run
 /// never marks its agents finished.
 const STALE: Duration = Duration::from_secs(600);
@@ -408,7 +410,7 @@ fn said(text: &str, pictures: Vec<Picture>) -> Option<Entry> {
     let text = strip(text, "<system-reminder>", "</system-reminder>");
     let text = strip(&text, "[Image #", "]");
     let text = text.trim();
-    if text.starts_with("[Request interrupted") {
+    if text.starts_with(STOPPED) {
         return Some(Entry::Note(INTERRUPTED.into()));
     }
     if text.is_empty() && pictures.is_empty() {

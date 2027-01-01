@@ -810,9 +810,10 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             }
         }
         Some(ReviewCmd::Submit { pr, drop, .. }) => {
-            let key = api::find(host, ws, &pr)?.key;
-            api::drop_comments(host, ws, &key, &indexes(&drop))?;
-            let blocking = api::submit(host, ws, &key)?;
+            let p = api::find(host, ws, &pr)?;
+            let (key, at) = (p.key, p.draft.map(|d| d.at));
+            api::drop_comments(host, ws, &key, at.as_deref(), &indexes(&drop))?;
+            let blocking = api::submit(host, ws, &key, at.as_deref())?;
             let what = if blocking {
                 "changes requested"
             } else {
@@ -821,9 +822,10 @@ fn review(host: &Host, ws: &str, args: ReviewArgs) -> Result<()> {
             println!("{}: {what}", api::short(&key));
         }
         Some(ReviewCmd::Approve { pr, drop }) => {
-            let key = api::find(host, ws, &pr)?.key;
-            api::drop_comments(host, ws, &key, &indexes(&drop))?;
-            api::approve(host, ws, &key)?;
+            let p = api::find(host, ws, &pr)?;
+            let (key, at) = (p.key, p.draft.map(|d| d.at));
+            api::drop_comments(host, ws, &key, at.as_deref(), &indexes(&drop))?;
+            api::approve(host, ws, &key, at.as_deref())?;
             println!("{}: approved", api::short(&key));
         }
         Some(ReviewCmd::Again { pr, force }) => {

@@ -365,6 +365,9 @@ impl UnitScreen {
                         None if view.resumable => {
                             "The agent is not running. Its conversation can be resumed.".into()
                         }
+                        None if view.begun => {
+                            "Its last conversation is gone. A new one will start.".into()
+                        }
                         None => "No agent yet.".into(),
                     }),
             )

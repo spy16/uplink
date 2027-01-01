@@ -144,6 +144,12 @@ impl ReviewScreen {
             .collect()
     }
 
+    /// When the draft of `key` on show was handed over.
+    fn at_hand(&self, key: &str) -> Option<String> {
+        let pr = self.prs().iter().find(|p| p.key == key)?;
+        Some(pr.draft.as_ref()?.at.clone())
+    }
+
     fn comment(&self) -> Option<&Comment> {
         let (key, ix) = self.at.as_ref()?;
         let pr = self.prs().iter().find(|p| &p.key == key)?;
@@ -277,10 +283,11 @@ impl ReviewScreen {
             return;
         };
         c.dropped = !c.dropped;
+        let at = self.at_hand(&key);
         ctx::act(
             window,
             cx,
-            move |host, ws| api::toggle(host, ws, &key, ix),
+            move |host, ws| api::toggle(host, ws, &key, at.as_deref(), ix),
             |_, _, _| {},
         );
         cx.notify();
@@ -288,11 +295,12 @@ impl ReviewScreen {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
+        let at = self.at_hand(&key);
         self.run(
             Act::Submit,
             vec![key.clone()],
             move |host, ws| {
-                let blocking = api::submit(host, ws, &key)?;
+                let blocking = api::submit(host, ws, &key, at.as_deref())?;
                 Ok(format!("{} {}", said(blocking), api::short(&key)))
             },
             window,
@@ -302,11 +310,12 @@ impl ReviewScreen {
 
     fn approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.focus.clone();
+        let at = self.at_hand(&key);
         self.run(
             Act::Approve,
             vec![key.clone()],
             move |host, ws| {
-                api::approve(host, ws, &key)?;
+                api::approve(host, ws, &key, at.as_deref())?;
                 Ok(format!("Approved {}", api::short(&key)))
             },
             window,
@@ -472,18 +481,19 @@ impl ReviewScreen {
             return;
         }
         let this = cx.entity().downgrade();
+        let at = self.at_hand(&key);
         edit(
             title,
             text,
             move |text, window, cx| {
-                let key = key.clone();
+                let (key, at) = (key.clone(), at.clone());
                 let this = this.clone();
                 ctx::act(
                     window,
                     cx,
                     move |host, ws| match ix {
-                        Some(ix) => api::edit_comment(host, ws, &key, ix, &text),
-                        None => api::edit_summary(host, ws, &key, &text),
+                        Some(ix) => api::edit_comment(host, ws, &key, at.as_deref(), ix, &text),
+                        None => api::edit_summary(host, ws, &key, at.as_deref(), &text),
                     },
                     move |_, _, cx| {
                         let _ = this.update(cx, |this, cx| this.reload(cx));

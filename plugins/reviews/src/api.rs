@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use uplink_api::core::github::{self, LineComment, Mine};
 use uplink_api::core::review::{self, Draft, Next, Review};
-use uplink_api::core::{Workspace, spawn, time};
+use uplink_api::core::{Error, Workspace, spawn, time};
 use uplink_api::{Attach, Host, Kind, Lane, Locate, Mark, Plugin, Row, Target};
 
 pub const ID: &str = "reviews";
@@ -337,7 +337,7 @@ pub fn draft(host: &Host, ws: &str, id: &str, pr: &str, text: &str) -> Result<(S
     let Some(event) = event else {
         return Ok((key, Taken::Held));
     };
-    publish(host, ws, &key, event, true).context(
+    publish(host, ws, &key, None, event, true).context(
         "the draft is taken but did not post; it waits for the person, so do not hand it over again",
     )?;
     Ok((key, Taken::Posted(event)))
@@ -386,14 +386,14 @@ pub fn forget(host: &Host, ws: &str, key: &str) -> Result<()> {
 /// Publishes the draft with the kept comments: changes requested when the
 /// PR fails or a kept comment blocks, else a comment. Returns whether it
 /// requested changes.
-pub fn submit(host: &Host, ws: &str, key: &str) -> Result<bool> {
+pub fn submit(host: &Host, ws: &str, key: &str, at: Option<&str>) -> Result<bool> {
     let blocking = pr(host, ws, key)?.draft.is_some_and(|d| d.blocking());
     let event = if blocking {
         "REQUEST_CHANGES"
     } else {
         "COMMENT"
     };
-    publish(host, ws, key, event, true)?;
+    publish(host, ws, key, at, event, true)?;
     Ok(blocking)
 }
 
@@ -404,7 +404,8 @@ pub fn submit_all(host: &Host, ws: &str, id: &str) -> Result<Vec<(String, bool)>
     let mut done = Vec::new();
     for p in get(host, ws, id)?.prs {
         if p.section() == Section::Draft {
-            let blocking = submit(host, ws, &p.key)
+            let at = p.draft.as_ref().map(|d| d.at.as_str());
+            let blocking = submit(host, ws, &p.key, at)
                 .with_context(|| format!("after {} submitted", done.len()))?;
             done.push((p.key, blocking));
         }
@@ -412,15 +413,15 @@ pub fn submit_all(host: &Host, ws: &str, id: &str) -> Result<Vec<(String, bool)>
     Ok(done)
 }
 
-/// Approves with the kept comments; the summary is the draft's verdict, so
-/// it stays out.
-pub fn approve(host: &Host, ws: &str, key: &str) -> Result<()> {
-    publish(host, ws, key, "APPROVE", false)
+/// Approves with the kept comments, unless an earlier review posted them; the
+/// summary is the draft's verdict, so it stays out.
+pub fn approve(host: &Host, ws: &str, key: &str, at: Option<&str>) -> Result<()> {
+    publish(host, ws, key, at, "APPROVE", false)
 }
 
 /// Keeps or drops the draft's comment `ix`.
-pub fn toggle(host: &Host, ws: &str, key: &str, ix: usize) -> Result<()> {
-    host.core(ws)?.edit_draft(key, |d| {
+pub fn toggle(host: &Host, ws: &str, key: &str, at: Option<&str>, ix: usize) -> Result<()> {
+    host.core(ws)?.edit_draft(key, at, |d| {
         if let Some(c) = d.comments.get_mut(ix) {
             c.dropped = !c.dropped;
         }
@@ -429,8 +430,14 @@ pub fn toggle(host: &Host, ws: &str, key: &str, ix: usize) -> Result<()> {
 }
 
 /// Drops the draft's comments at `ixs`.
-pub fn drop_comments(host: &Host, ws: &str, key: &str, ixs: &[usize]) -> Result<()> {
-    host.core(ws)?.edit_draft(key, |d| {
+pub fn drop_comments(
+    host: &Host,
+    ws: &str,
+    key: &str,
+    at: Option<&str>,
+    ixs: &[usize],
+) -> Result<()> {
+    host.core(ws)?.edit_draft(key, at, |d| {
         for (ix, c) in d.comments.iter_mut().enumerate() {
             c.dropped |= ixs.contains(&ix);
         }
@@ -449,15 +456,22 @@ pub fn find(host: &Host, ws: &str, raw: &str) -> Result<PrView> {
 }
 
 /// Replaces the draft's summary, the review body it publishes.
-pub fn edit_summary(host: &Host, ws: &str, key: &str, text: &str) -> Result<()> {
+pub fn edit_summary(host: &Host, ws: &str, key: &str, at: Option<&str>, text: &str) -> Result<()> {
     host.core(ws)?
-        .edit_draft(key, |d| d.summary = text.to_string())?;
+        .edit_draft(key, at, |d| d.summary = text.to_string())?;
     Ok(())
 }
 
 /// Replaces the body of the draft's comment `ix`.
-pub fn edit_comment(host: &Host, ws: &str, key: &str, ix: usize, text: &str) -> Result<()> {
-    host.core(ws)?.edit_draft(key, |d| {
+pub fn edit_comment(
+    host: &Host,
+    ws: &str,
+    key: &str,
+    at: Option<&str>,
+    ix: usize,
+    text: &str,
+) -> Result<()> {
+    host.core(ws)?.edit_draft(key, at, |d| {
         if let Some(c) = d.comments.get_mut(ix) {
             c.body = text.to_string();
         }
@@ -482,7 +496,7 @@ pub fn short(key: &str) -> &str {
 fn ask(host: &Host, ws: &str, p: &PrView, text: &str) -> Result<()> {
     tell(host, ws, &p.review, text)?;
     if p.draft.is_some() {
-        host.core(ws)?.edit_draft(&p.key, |d| {
+        host.core(ws)?.edit_draft(&p.key, None, |d| {
             d.redraft = Some(time::to_rfc3339(time::now_ms()))
         })?;
     }
@@ -490,13 +504,24 @@ fn ask(host: &Host, ws: &str, p: &PrView, text: &str) -> Result<()> {
 }
 
 /// Posts `key`'s draft as `event` with the kept comments, and its summary as
-/// the body when `summary`.
-fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Result<()> {
+/// the body when `summary`. `at` is when the draft you saw was handed over;
+/// one that replaced it is not posted.
+fn publish(
+    host: &Host,
+    ws: &str,
+    key: &str,
+    at: Option<&str>,
+    event: &str,
+    summary: bool,
+) -> Result<()> {
     let w = host.core(ws)?;
     let p = pr(host, ws, key)?;
     let Some(draft) = &p.draft else {
         anyhow::bail!("{} has no draft yet", short(key));
     };
+    if at.is_some_and(|at| at != draft.at) {
+        return Err(Error::NewDraft(short(key).to_string()).into());
+    }
     // An approval may follow a review GitHub shows as not one; nothing else
     // posts twice from one draft.
     let approvable = p
@@ -513,6 +538,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
     let body = if summary { draft.summary.as_str() } else { "" };
     let lines: Vec<LineComment> = draft
         .kept()
+        .filter(|_| draft.submitted.is_none())
         .map(|c| LineComment {
             path: c.path.clone(),
             line: c.line,
@@ -523,7 +549,7 @@ fn publish(host: &Host, ws: &str, key: &str, event: &str, summary: bool) -> Resu
     let resolved = w.prs().prs.get(key).map(|pr| pr.resolved);
     w.edit_pr_review(key, |p| {
         p.resolved = resolved;
-        if let Some(d) = &mut p.draft {
+        if let Some(d) = p.draft.as_mut().filter(|d| d.at == draft.at) {
             d.redraft = None;
             d.submitted = Some(time::to_rfc3339(time::now_ms()));
         }

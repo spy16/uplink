@@ -107,8 +107,9 @@ toolbar until GitHub answers; the other buttons wait. A failure stays over
 the buttons until the next action. A submit whose answer is lost (a timeout,
 a 5xx) is looked for on the PR before it is sent again, and sent again only
 when it is not there. The draft records when it was submitted, and is not
-posted twice: only an approval may follow a review GitHub shows as not one.
-A new draft clears the record. M, R and a re-review mark the draft
+posted twice: only an approval may follow a review GitHub shows as not one,
+without the comments that review already posted. A new draft clears the record,
+and what you did to the draft it replaced is refused, not applied to it. M, R and a re-review mark the draft
 (`redraft`, the time it was asked): the PR reads **Redrafting** until the
 session hands over a new draft or you submit the old one. The app cannot see
 the session think; a redraft that never lands stays, with how long ago it
