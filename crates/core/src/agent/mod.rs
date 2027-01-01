@@ -69,6 +69,11 @@ pub trait Agent: Send + Sync {
         self.transcript(space, dir, id).is_some_and(|p| p.is_file())
     }
 
+    /// Whether a transcript ends in a turn that was stopped.
+    fn interrupted(&self, _transcript: &Path) -> bool {
+        false
+    }
+
     /// What a transcript published as claude.ai artifacts: `(title, url)`,
     /// first publish first, each url once.
     fn artifacts(&self, _transcript: &Path) -> Vec<(String, String)> {

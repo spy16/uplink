@@ -115,7 +115,7 @@ impl Runtime {
 /// while the app was shut comes back on launch.
 pub fn tick(host: &Host) {
     for (name, ws) in host.each() {
-        ws.settle_asking();
+        ws.settle();
         let due = ws.surface_due();
         if !due.is_empty() {
             host.publish(Event::Units {

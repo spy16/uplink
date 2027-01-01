@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{Agent, Hooks, cli_path, clip, first_line, tail};
 use crate::session::{Launch, Space};
-use crate::{Result, store};
+use crate::{Result, store, transcript};
 
 // ===== constants =====
 
@@ -133,6 +133,10 @@ impl Agent for Claude {
         })
     }
 
+    fn interrupted(&self, transcript: &Path) -> bool {
+        tail(transcript).is_ok_and(|raw| stopped(&raw))
+    }
+
     fn artifacts(&self, transcript: &Path) -> Vec<(String, String)> {
         let Ok(raw) = std::fs::read_to_string(transcript) else {
             return Vec::new();
@@ -229,6 +233,23 @@ fn hooks(root: &Path, slug: &str) -> Value {
     }})
 }
 
+/// Whether the last message in `raw` says that the person stopped the turn.
+fn stopped(raw: &str) -> bool {
+    raw.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|v| matches!(v["type"].as_str(), Some("user" | "assistant")) && v["isMeta"] != true)
+        .is_some_and(|v| {
+            let blocks = v["message"]["content"].as_array();
+            v["type"] == "user"
+                && blocks.into_iter().flatten().any(|b| {
+                    b["text"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with(transcript::STOPPED))
+                })
+        })
+}
+
 /// The artifact an Artifact tool call published or read, from its
 /// transcript entry.
 fn artifact(line: &str) -> Option<(String, String)> {
@@ -305,6 +326,21 @@ mod tests {
                 ("Chart".to_string(), url("C"))
             ]
         );
+    }
+
+    #[test]
+    fn a_stopped_turn_is_one_nothing_was_said_after() {
+        let entry = |kind: &str, content: Value| {
+            serde_json::json!({"type": kind, "message": {"content": content}}).to_string()
+        };
+        let text = |t: &str| serde_json::json!([{"type": "text", "text": t}]);
+        let stop = entry("user", text("[Request interrupted by user for tool use]"));
+        let end = r#"{"type":"system","subtype":"turn_duration"}"#.to_string();
+        let asked = entry("user", "go on".into());
+        let says = entry("assistant", text("[Request interrupted by user]"));
+        assert!(stopped(&[asked.clone(), stop.clone(), end].join("\n")));
+        assert!(!stopped(&[stop.clone(), asked].join("\n")));
+        assert!(!stopped(&[stop, says].join("\n")));
     }
 
     #[test]

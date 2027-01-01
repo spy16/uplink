@@ -64,6 +64,8 @@ const GITIGNORE: &str = ".gitignore";
 const FEEDBACK_SKILL: &str = "uplink-pr-feedback";
 const SLACK_SKILL: &str = "uplink-slack";
 const FEEDBACK_LOCK: &str = "feedback.lock";
+/// Held while a review is read, changed and written.
+const REVIEWS_LOCK: &str = "reviews.lock";
 /// When each unit's agent last ticked a task naming a PR, by `slug owner/repo#n`.
 const TICKED: &str = "ticked.state.json";
 /// What in the workspace is rebuildable, machine-specific, or not ours: logs
@@ -499,9 +501,16 @@ impl Workspace {
             });
         };
         if let Some(r) = keys.iter().find_map(|k| self.review_of(k)) {
-            return self.join_review(r, &keys);
+            return self.join_review(&r.id, &keys);
         }
         let internal = self.root.join(INTERNAL);
+        let lock = store::lock(&self.internal(REVIEWS_LOCK))?;
+        if let Some((key, r)) = keys
+            .iter()
+            .find_map(|k| self.review_of(k).map(|r| (k.clone(), r)))
+        {
+            return Err(Error::InReview { key, id: r.id });
+        }
         let review = review::Review {
             id: review::new_id(&internal, first),
             note: note.trim().to_string(),
@@ -518,6 +527,7 @@ impl Workspace {
             paused: false,
         };
         review::write(&internal, &review)?;
+        drop(lock);
         self.refresh_prs_soon()?;
         review::start(&self.root, &self.space, &*self.agent, &review, None)?;
         Ok((review, true))
@@ -623,6 +633,7 @@ impl Workspace {
     /// Stops watching `key`. A review left with no PR goes, and its session
     /// with it.
     pub fn forget_review(&self, key: &str) -> Result<()> {
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let Some(mut r) = self.review_of(key) else {
             return Ok(());
         };
@@ -633,6 +644,7 @@ impl Workspace {
     /// Pauses or resumes the re-reviews of the review `key` is in; returns
     /// its id and whether it is now paused.
     pub fn pause_review(&self, key: &str) -> Result<(String, bool)> {
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let mut r = self
             .review_of(key)
             .ok_or_else(|| Error::NoSuchReview(key.to_string()))?;
@@ -647,6 +659,7 @@ impl Workspace {
         let draft = review::parse(text)?;
         let key = self.review_key(pr)?;
         let internal = self.root.join(INTERNAL);
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let mut r =
             review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
         let auto = r.auto;
@@ -660,9 +673,16 @@ impl Workspace {
         Ok(key)
     }
 
-    /// Applies your edit to `key`'s draft.
-    pub fn edit_draft(&self, key: &str, edit: impl FnOnce(&mut review::Draft)) -> Result<()> {
+    /// Applies your edit to `key`'s draft. `at` is when the draft you saw was
+    /// handed over: one that replaced it meanwhile is left alone.
+    pub fn edit_draft(
+        &self,
+        key: &str,
+        at: Option<&str>,
+        edit: impl FnOnce(&mut review::Draft),
+    ) -> Result<()> {
         self.edit_pr_review(key, |p| match p.draft.as_mut() {
+            Some(d) if at.is_some_and(|at| at != d.at) => Err(Error::NewDraft(key.to_string())),
             Some(d) => {
                 edit(d);
                 Ok(())
@@ -678,6 +698,7 @@ impl Workspace {
         key: &str,
         edit: impl FnOnce(&mut review::PrReview) -> Result<()>,
     ) -> Result<()> {
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let mut r = self
             .review_of(key)
             .ok_or_else(|| Error::NoDraft(key.to_string()))?;
@@ -690,6 +711,7 @@ impl Workspace {
 
     /// Records review `id`'s conversation, which `/clear` replaces.
     pub fn keep_review_session(&self, id: &str, session: &str) -> Result<()> {
+        let _lock = store::lock(&self.internal(REVIEWS_LOCK))?;
         let internal = self.root.join(INTERNAL);
         let mut r =
             review::read(&internal, id).ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
@@ -719,8 +741,13 @@ impl Workspace {
     pub fn review_rounds(&self) -> bool {
         let cache = self.prs();
         let now = time::now_ms();
+        let internal = self.root.join(INTERNAL);
         let mut changed = false;
-        for mut r in self.reviews() {
+        for id in self.reviews().into_iter().map(|r| r.id) {
+            let lock = store::lock(&self.internal(REVIEWS_LOCK));
+            let Some(mut r) = review::read(&internal, &id) else {
+                continue;
+            };
             let before = r.prs.len();
             r.prs.retain(|p| {
                 !cache
@@ -749,7 +776,9 @@ impl Workspace {
                 continue;
             }
             changed = true;
-            if self.keep_review(&r).is_ok() && !asks.is_empty() {
+            let kept = self.keep_review(&r).is_ok();
+            drop(lock);
+            if kept && !asks.is_empty() {
                 let _ = review::tell(&self.root, &self.space, &*self.agent, &r, &asks.join("\n"));
             }
         }
@@ -1131,12 +1160,18 @@ impl Workspace {
         })
     }
 
-    /// Moves on each unit marked as asking whose dialog is gone: no hook
-    /// reports the answer, only the end of the tool it let run.
-    pub fn settle_asking(&self) {
-        for u in self.units().iter().filter(|u| u.asking()) {
+    /// Moves on each unit whose phase ended without a hook: a dialog that was
+    /// answered, which only the end of the tool it let run reports, and a turn
+    /// that was stopped, which nothing does.
+    pub fn settle(&self) {
+        for u in self.units() {
             let name = session::name(&self.space, &u.slug);
-            if !session::alive_at(&name) || session::dialog(&name).is_some() {
+            let over = match (u.asking(), u.claims_working()) {
+                (true, _) => session::alive_at(&name) && session::dialog(&name).is_none(),
+                (_, true) => self.stopped(&u) && session::alive_at(&name),
+                _ => false,
+            };
+            if !over {
                 continue;
             }
             let phase = match session::busy(&name) {
@@ -1419,9 +1454,7 @@ impl Workspace {
             .is_some_and(|i| *i != control::State::read(&self.root).instructions);
         // Without a conversation to resume, start a new one under a new id:
         // reusing the old one fails if a transcript exists after all.
-        let resume = !renewed
-            && u.session()
-                .is_some_and(|s| !s.is_empty() && self.agent.exists(&self.space, u.workdir(), s));
+        let resume = !renewed && self.resumable(&u);
         if let Some(i) = instructions.as_ref().filter(|_| renewed) {
             control::State {
                 session: String::new(),
@@ -1458,6 +1491,13 @@ impl Workspace {
     /// the one verb a timer or a routed message needs.
     pub fn prompt(&self, slug: &str, text: &str) -> Result<()> {
         self.start(slug, Some(text)).map(|_| ())
+    }
+
+    /// Whether the unit's conversation is still there to go on with. Claude
+    /// Code deletes one that nobody used for 30 days.
+    pub fn resumable(&self, unit: &Unit) -> bool {
+        unit.session()
+            .is_some_and(|s| !s.is_empty() && self.agent.exists(&self.space, unit.workdir(), s))
     }
 
     /// Whether this unit's agent is actually running — what
@@ -1554,11 +1594,10 @@ impl Workspace {
 
     /// Adds to `r` the `keys` it lacks, and tells its session; true when it
     /// added any.
-    fn join_review(
-        &self,
-        mut r: review::Review,
-        keys: &[github::Key],
-    ) -> Result<(review::Review, bool)> {
+    fn join_review(&self, id: &str, keys: &[github::Key]) -> Result<(review::Review, bool)> {
+        let lock = store::lock(&self.internal(REVIEWS_LOCK))?;
+        let mut r = review::read(&self.root.join(INTERNAL), id)
+            .ok_or_else(|| Error::NoSuchReview(id.to_string()))?;
         let new: Vec<github::Key> = keys.iter().filter(|k| r.pr(k).is_none()).cloned().collect();
         if new.is_empty() {
             return Ok((r, false));
@@ -1575,6 +1614,7 @@ impl Workspace {
             ..review::PrReview::default()
         }));
         self.keep_review(&r)?;
+        drop(lock);
         self.refresh_prs_soon()?;
         let text = format!(
             "{} joined this review: stacked with its PRs. Hand over a draft for each.",
@@ -1582,6 +1622,13 @@ impl Workspace {
         );
         review::tell(&self.root, &self.space, &*self.agent, &r, &text)?;
         Ok((r, true))
+    }
+
+    /// Whether the last thing in the unit's conversation is you stopping it.
+    fn stopped(&self, unit: &Unit) -> bool {
+        unit.session()
+            .and_then(|id| self.agent.transcript(&self.space, unit.workdir(), id))
+            .is_some_and(|t| self.agent.interrupted(&t))
     }
 
     /// Writes `r`, or, with no PR left, drops it and stops its session.
