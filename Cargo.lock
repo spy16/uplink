@@ -7842,10 +7842,13 @@ name = "uplink-slack"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gpui-pre",
+ "serde",
  "serde_json",
  "slack-morphism",
  "tokio",
  "uplink-api",
+ "uplink-ui",
 ]
 
 [[package]]

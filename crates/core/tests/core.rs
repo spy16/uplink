@@ -369,6 +369,8 @@ fn a_slack_message_goes_to_the_open_unit_watching_its_thread_else_the_fallback()
             watched: false,
             link: None,
             earlier: Vec::new(),
+            later: Vec::new(),
+            missed: None,
         })
     };
     let to = |thread: &str| ws.route(&message(thread), Some("slack")).unwrap();

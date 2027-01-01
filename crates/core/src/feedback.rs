@@ -56,6 +56,12 @@ pub struct Reply {
     /// The thread before it, as (who, text), for a unit that does not watch it.
     #[serde(default)]
     pub earlier: Vec<(String, String)>,
+    /// What followed in the thread, for one that waited.
+    #[serde(default)]
+    pub later: Vec<(String, String)>,
+    /// When it was sent, when uplink was off then.
+    #[serde(default)]
+    pub missed: Option<i64>,
 }
 
 // ===== public API =====
@@ -167,13 +173,22 @@ fn slack(r: &Reply) -> String {
             r.text.replace('\n', "\n> ")
         ),
     };
-    if !r.earlier.is_empty() {
-        out.push_str("\n\nEarlier in the thread:");
-        for (who, text) in &r.earlier {
+    for (when, lines) in [("Earlier", &r.earlier), ("Later", &r.later)] {
+        if lines.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("\n\n{when} in the thread:"));
+        for (who, text) in lines {
             out.push_str(&format!("\n- {who}: {}", text.replace('\n', "\n  ")));
         }
     }
     out.push('\n');
+    if let Some(at) = r.missed {
+        let (y, mo, d, h, m) = time::civil_local(at);
+        out.push_str(&format!(
+            "\nSent: {y}-{mo:02}-{d:02} {h:02}:{m:02}, while uplink was off"
+        ));
+    }
     if let Some(link) = &r.link {
         out.push_str(&format!("\nLink: {link}"));
     }
@@ -265,6 +280,8 @@ mod tests {
             watched: false,
             link: Some("https://x.slack.com/archives/C1/p172".into()),
             earlier: vec![("@sam".into(), "one\ntwo".into())],
+            later: Vec::new(),
+            missed: None,
         };
         assert_eq!(
             slack(&r),
@@ -273,12 +290,18 @@ mod tests {
              Link: https://x.slack.com/archives/C1/p172\n\
              Thread: C1 17.1\n"
         );
+        r.earlier.clear();
+        r.later = vec![("@you (the person)".into(), "done".into())];
+        r.missed = Some(time::day_start_local(time::now_ms()) + 9 * 3_600_000);
+        assert!(slack(&r).contains("Later in the thread:\n- @you (the person): done\n\nSent: 20"));
+        assert!(slack(&r).contains(" 09:00, while uplink was off\nLink: "));
         r = Reply {
             thread: String::new(),
             place: "DM".into(),
             yours: true,
             link: None,
-            earlier: Vec::new(),
+            later: Vec::new(),
+            missed: None,
             text: "ship it".into(),
             ..r
         };

@@ -8,10 +8,18 @@ repository.workspace = true
 
 [dependencies]
 anyhow = "1"
+gpui = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slack-morphism = { version = "2", features = ["hyper"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 uplink-api = { path = "../../crates/api" }
+uplink-ui = { path = "../../crates/ui", optional = true }
+
+[features]
+default = ["ui"]
+# The status bar slot; without it the crate is its backend alone, for the CLI.
+ui = ["dep:gpui", "dep:uplink-ui"]
 
 [lints]
 workspace = true

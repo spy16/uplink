@@ -28,7 +28,7 @@ hint_bar_height = 56
 sidebar = "float"
 sidebar_side = "bottom"
 sidebar_panel = false
-status_bar = { panel = false, items = ["workspace", "reviews.stats", "spacer", "palette"] }
+status_bar = { panel = false, items = ["workspace", "reviews.stats", "plugin:slack", "plugin:sync", "spacer", "palette"] }
 
 [radius]
 panel = 12

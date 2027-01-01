@@ -17,7 +17,7 @@ serde_json = "1"
 uplink-api = { path = "../../crates/api" }
 uplink-notes = { path = "../../plugins/notes", default-features = false }
 uplink-reviews = { path = "../../plugins/reviews", default-features = false }
-uplink-slack = { path = "../../plugins/slack" }
+uplink-slack = { path = "../../plugins/slack", default-features = false }
 uplink-todo = { path = "../../plugins/todo", default-features = false }
 
 [lints]
