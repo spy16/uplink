@@ -157,7 +157,8 @@ pub fn spinner(id: impl Into<ElementId>, color: Hsla, size: f32, cx: &App) -> An
     .into_any_element()
 }
 
-/// A labelled button with its key; the primary one in the accent.
+/// A labelled button with its key, if it has one; the primary one in the
+/// accent.
 pub fn button(
     id: impl Into<ElementId>,
     label: &str,
@@ -187,12 +188,14 @@ pub fn button(
                     .hover(|el| el.bg(a.base.fill.hover.0))
             }
         })
-        .child(if primary {
-            cap.bg(a.accent.ink.alpha(0.12))
-                .border_color(a.accent.ink.alpha(0.2))
-                .text_color(a.accent.ink)
-        } else {
-            cap
+        .when(!key.is_empty(), |el| {
+            el.child(if primary {
+                cap.bg(a.accent.ink.alpha(0.12))
+                    .border_color(a.accent.ink.alpha(0.2))
+                    .text_color(a.accent.ink)
+            } else {
+                cap
+            })
         })
 }
 

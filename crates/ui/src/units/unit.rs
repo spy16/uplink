@@ -1,5 +1,8 @@
 //! One unit: a strip of where it stands, then its agent's session and a
-//! shell in its folder, a tab each. Its brief shows in the side pane.
+//! shell in its folder, a tab each. Its brief shows in the side pane. The
+//! shell keeps it while you are elsewhere.
+
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, Hsla, SharedString,
@@ -11,7 +14,7 @@ use uplink_api::{Turn, UnitPr, UnitView};
 
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
-use crate::stream::AgentPane;
+use crate::stream::{AgentPane, Dialog, Tell};
 use crate::terminal::Terminal;
 use crate::{Hint, Screen, ctx, fmt, widgets};
 
@@ -29,6 +32,8 @@ pub struct UnitScreen {
     agent: Option<Entity<AgentPane>>,
     shell: Option<Entity<Terminal>>,
     tab: Tab,
+    /// On show; out of sight it takes no events.
+    on: bool,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
     loading: Task<()>,
@@ -38,25 +43,22 @@ pub struct UnitScreen {
 impl UnitScreen {
     pub fn new(slug: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let events = ctx::subscribe_in(window, cx, |this, event, window, cx| {
-            if ctx::concerns(event, cx) && event.touches(&this.slug) {
+            if this.on && ctx::concerns(event, cx) && event.touches(&this.slug) {
                 this.reload(window, cx);
             }
         });
-        let mut screen = Self {
+        Self {
             slug,
             view: None,
             agent: None,
             shell: None,
             tab: Tab::Agent,
+            on: false,
             error: None,
             focus_handle: cx.focus_handle(),
             loading: Task::ready(()),
             _events: events,
-        };
-        screen.reload(window, cx);
-        screen.mark_seen(cx);
-        cx.on_release(|this, cx| this.mark_seen(cx)).detach();
-        screen
+        }
     }
 
     /// What changed while you were here is not new when you leave.
@@ -71,7 +73,6 @@ impl UnitScreen {
             .detach();
     }
 
-    /// A newly attached agent takes the keyboard while the screen still holds it.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slug = self.slug.clone();
         self.loading = ctx::load_in(
@@ -81,15 +82,13 @@ impl UnitScreen {
             |this, view, window, cx| {
                 match view {
                     Ok(view) => {
-                        if view.live && this.agent.is_none() {
-                            this.attach(window, cx);
-                            if this.tab == Tab::Agent && this.focus_handle.is_focused(window) {
-                                this.set_tab(Tab::Agent, window, cx);
-                            }
-                        }
+                        this.attach(&view, window, cx);
                         if let Some(agent) = &this.agent {
-                            let asking = view.turn == Turn::Asking;
-                            agent.update(cx, |p, cx| p.set_asking(asking, cx));
+                            let dialog = match view.turn == Turn::Asking {
+                                true => Some(Dialog::Permission),
+                                false => view.starting.then_some(Dialog::Start),
+                            };
+                            agent.update(cx, |p, cx| p.set_dialog(dialog, cx));
                         }
                         this.view = Some(view);
                     }
@@ -100,18 +99,50 @@ impl UnitScreen {
         );
     }
 
-    fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Brings the agent's pane in line with the agent: attached while it
+    /// runs, its conversation alone while it does not.
+    fn attach(&mut self, view: &UnitView, window: &mut Window, cx: &mut Context<Self>) {
+        let attached = self.agent.as_ref().is_some_and(|p| p.read(cx).live(cx));
+        if attached == view.live && (view.live || self.agent.is_some() || !view.resumable) {
+            return;
+        }
         let host = ctx::host(cx);
         let Ok(units) = host.units(&ctx::workspace(cx)) else {
             return;
         };
         let attach = units.attach(&self.slug);
-        match AgentPane::spawn(&self.slug, attach, window, cx) {
-            Ok(t) => {
+        let slug = self.slug.clone();
+        let tell: Tell = Arc::new(move |host, ws, text| {
+            let units = host.units(ws)?;
+            match text.is_empty() {
+                true => units.start(&slug).map(|_| ()),
+                false => units.send(&slug, text),
+            }
+        });
+        let made = match (&self.agent, view.live) {
+            (Some(p), true) => {
+                let p = p.clone();
+                p.update(cx, |p, cx| p.connect(&self.slug, &attach, cx))
+                    .map(|_| None)
+            }
+            (Some(p), false) => {
+                p.clone().update(cx, |p, cx| p.rest(tell, window, cx));
+                Ok(None)
+            }
+            (None, true) => AgentPane::spawn(&self.slug, attach, window, cx).map(Some),
+            (None, false) => Ok(AgentPane::stopped(&attach, tell, window, cx)),
+        };
+        match made {
+            Ok(Some(t)) => {
                 cx.observe(&t, |_, _, cx| cx.notify()).detach();
                 self.agent = Some(t);
                 self.error = None;
+                // It takes the keyboard while the screen still holds it.
+                if self.tab == Tab::Agent && self.focus_handle.is_focused(window) {
+                    self.set_tab(Tab::Agent, window, cx);
+                }
             }
+            Ok(None) => self.error = None,
             Err(e) => self.error = Some(format!("attach: {e}").into()),
         }
     }
@@ -125,7 +156,6 @@ impl UnitScreen {
             move |host, ws| host.units(ws)?.start(&slug),
             move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.agent = None;
                     this.reload(window, cx);
                     this.set_tab(Tab::Agent, window, cx);
                 });
@@ -405,6 +435,21 @@ impl Screen for UnitScreen {
 
     fn unit(&self, _: &App) -> Option<String> {
         Some(self.slug.clone())
+    }
+
+    fn shown(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.on = on;
+        self.mark_seen(cx);
+        if let Some(agent) = &self.agent {
+            agent.update(cx, |p, cx| p.shown(on, cx));
+        }
+        if on {
+            self.reload(window, cx);
+        }
+    }
+
+    fn busy(&self, cx: &App) -> bool {
+        self.shell.as_ref().is_some_and(|t| t.read(cx).busy())
     }
 
     /// The unit's actions, then its PRs: `pr:` narrows to them.

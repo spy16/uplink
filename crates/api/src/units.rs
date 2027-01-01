@@ -75,6 +75,7 @@ impl<'a> Units<'a> {
             title: u.title().to_string(),
             dir: u.path.clone(),
             live,
+            starting: live && u.starting(),
             resumable: self.ws.resumable(&u),
             begun: u.session().is_some_and(|s| !s.is_empty()),
             opened: u.opened(),
@@ -311,6 +312,7 @@ impl<'a> Units<'a> {
     /// Records that you looked, which moves it down its lane.
     pub fn seen(&self, slug: &str) -> Result<()> {
         self.ws.mark_seen(slug)?;
+        self.changed(slug);
         Ok(())
     }
 

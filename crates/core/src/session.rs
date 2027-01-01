@@ -281,6 +281,51 @@ pub fn dialog(session: &str) -> Option<String> {
     dialog_in(&screen(session)?)
 }
 
+/// One answer a dialog lists, and the keys that give it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    pub keys: Vec<String>,
+}
+
+/// The answers a [`dialog`] lists: the lines around the one marked `❯` whose
+/// words start in the same column.
+pub fn choices(dialog: &str) -> Vec<Choice> {
+    let column = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '❯').count();
+    let lines: Vec<&str> = dialog.lines().collect();
+    let Some(marked) = lines.iter().position(|l| l.trim_start().starts_with("❯ ")) else {
+        return Vec::new();
+    };
+    let at = column(lines[marked]);
+    let within = |l: &&&str| column(l) >= at;
+    let above = lines[..marked].iter().rev().take_while(within).count();
+    let below = lines[marked..].iter().take_while(within).count();
+    let listed: Vec<usize> = (marked - above..marked + below)
+        .filter(|i| column(lines[*i]) == at)
+        .collect();
+    let from = listed.iter().position(|i| *i == marked).unwrap_or(0);
+    let choice = |(n, i): (usize, &usize)| {
+        let text = lines[*i].trim_start_matches([' ', '❯']).trim_end();
+        let number = text
+            .split_once(". ")
+            .filter(|(d, _)| d.parse::<u8>().is_ok());
+        let (label, keys) = match number {
+            Some((d, label)) => (label, vec![d.to_string()]),
+            None => {
+                let step = if n < from { "Up" } else { "Down" };
+                let mut keys = vec![step.to_string(); n.abs_diff(from)];
+                keys.push("Enter".into());
+                (text, keys)
+            }
+        };
+        Choice {
+            label: label.to_string(),
+            keys,
+        }
+    };
+    listed.iter().enumerate().map(choice).collect()
+}
+
 /// Whether a session's agent is mid-turn, by the key that would stop it.
 pub fn busy(session: &str) -> bool {
     screen(session).is_some_and(|s| s.to_lowercase().contains("esc to interrupt"))
@@ -518,6 +563,35 @@ mod tests {
                       ⏵⏵ auto mode on · esc to interrupt\n";
         assert_eq!(dialog_in(prompt), None);
         assert_eq!(dialog_in(""), None);
+    }
+
+    #[test]
+    fn a_dialog_gives_its_choices_and_their_keys() {
+        let trust = " Trust this folder?\n /w/units/x\n Files here can run code. Learn more\n \
+                     ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel";
+        let got = |d: &str| -> Vec<(String, String)> {
+            let each = choices(d).into_iter();
+            each.map(|c| (c.label, c.keys.join(" "))).collect()
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            got(trust),
+            [
+                pair("No, exit", "Enter"),
+                pair("Yes, I trust this folder", "Down Enter")
+            ]
+        );
+        let resume = " This session is old.\n   1. Resume from summary\n      Faster\n \
+                      ❯ 2. Resume it whole\n   3. Don't ask again\n enter to confirm";
+        assert_eq!(
+            got(resume),
+            [
+                pair("Resume from summary", "1"),
+                pair("Resume it whole", "2"),
+                pair("Don't ask again", "3")
+            ]
+        );
+        assert!(got("Nothing to pick").is_empty());
     }
 
     #[test]

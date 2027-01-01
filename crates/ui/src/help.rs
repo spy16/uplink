@@ -8,12 +8,16 @@ use crate::{Hint, widgets};
 // ===== constants =====
 
 const WIDTH: f32 = 520.;
-const EVERYWHERE: [(&str, &str); 10] = [
+const EVERYWHERE: [(&str, &str); 14] = [
     ("⌘K", "Commands"),
     ("⌘N", "New here"),
     ("⌃Tab", "On you"),
     ("⌘1…⌘6", "Pages"),
-    ("⌘[", "Back"),
+    ("⌘[ ⌘]", "Back, forward"),
+    ("⌘⇧[ ⌘⇧]", "Tab before, after"),
+    ("⌘⌥1…⌘⌥8", "Tabs"),
+    ("⌘W", "Close tab"),
+    ("⌘⇧T", "Reopen tab"),
     ("⌘B", "Sidebar"),
     ("⌘⇧W", "Next workspace"),
     ("⌘⇧B", "Browser"),

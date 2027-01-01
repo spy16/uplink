@@ -30,7 +30,7 @@ use uplink_api::core::transcript::{
     self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
 };
 use uplink_api::core::{config, session, time};
-use uplink_api::{Attach, Locate};
+use uplink_api::{Attach, Host, Locate};
 
 use crate::appearance::{self, Appearance};
 use crate::{ctx, widgets};
@@ -91,11 +91,16 @@ pub struct Stream {
     picks: Option<(String, Vec<Vec<usize>>)>,
     /// The open question's id, and which of its questions is shown.
     shown: Option<(String, usize)>,
-    /// On a permission dialog, by the unit's hooks.
-    asking: bool,
+    /// The dialog Claude may be on, by what the unit says.
+    asking: Option<Dialog>,
     /// That dialog as the pane has it: gone once it is answered, which the
     /// hooks tell only later.
     dialog: Option<String>,
+    /// Starts the agent with what you write, while it is stopped.
+    tell: Option<Tell>,
+    /// Told of once it is in sight again: nothing is read till then.
+    wake: async_channel::Sender<()>,
+    on: bool,
     /// Images to send with the next message.
     attached: Vec<PathBuf>,
     /// Messages Claude has queued, and when its turn started: the
@@ -113,15 +118,30 @@ pub struct Stream {
 /// Asks for the terminal: for what the stream does not answer.
 pub struct Flip;
 
+/// A dialog Claude puts up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    /// For leave to use a tool.
+    Permission,
+    /// Before it begins: whether to trust the folder, how to resume.
+    Start,
+}
+
+/// Starts a stopped agent in a workspace with a message, or with none when
+/// that is empty.
+pub type Tell = Arc<dyn Fn(&Host, &str, &str) -> anyhow::Result<()> + Send + Sync>;
+
 // ===== public API =====
 
 impl Stream {
     pub fn new(
         attach: &Attach,
         locate: Locate,
+        tell: Option<Tell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (wake, woken) = async_channel::bounded(1);
         let composer = cx.new(|cx| {
             let mut c = TextareaState::new(window, cx)
                 .placeholder("Message Claude…")
@@ -150,7 +170,13 @@ impl Stream {
         let transcript = Arc::new(Mutex::new(None));
         Self {
             session: attach.session.clone(),
-            _poll: poll(locate, transcript.clone(), attach.session.clone(), cx),
+            _poll: poll(
+                locate,
+                transcript.clone(),
+                attach.session.clone(),
+                woken,
+                cx,
+            ),
             transcript,
             list,
             open: HashSet::new(),
@@ -159,8 +185,11 @@ impl Stream {
             composer,
             picks: None,
             shown: None,
-            asking: false,
+            asking: None,
             dialog: None,
+            tell,
+            wake,
+            on: true,
             attached: Vec::new(),
             queued: Vec::new(),
             since: None,
@@ -170,11 +199,30 @@ impl Stream {
         }
     }
 
-    pub fn set_asking(&mut self, asking: bool, cx: &mut Context<Self>) {
+    pub fn set_dialog(&mut self, asking: Option<Dialog>, cx: &mut Context<Self>) {
         if self.asking != asking {
             self.asking = asking;
             self.dialog = None;
             cx.notify();
+        }
+    }
+
+    pub fn set_tell(&mut self, tell: Option<Tell>, cx: &mut Context<Self>) {
+        self.tell = tell;
+        cx.notify();
+    }
+
+    pub fn shown(&mut self, on: bool) {
+        self.on = on;
+        if on {
+            let _ = self.wake.try_send(());
+        }
+    }
+
+    /// Starts the stopped agent, with nothing said.
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tell) = self.tell.clone() {
+            ctx::act(window, cx, move |host, ws| tell(host, ws, ""), |_, _, _| {});
         }
     }
 
@@ -183,6 +231,7 @@ impl Stream {
         if text.is_empty() && self.attached.is_empty() {
             return;
         }
+        let tell = self.tell.clone();
         let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
         let this = cx.entity().downgrade();
@@ -190,7 +239,17 @@ impl Stream {
         ctx::act(
             window,
             cx,
-            move |_, _| Ok(session::send_with(&name, &images, &text).map_err(|e| (e, images))),
+            move |host, ws| {
+                let sent = match tell {
+                    Some(tell) => {
+                        let paths = images.iter().map(|p| p.display().to_string());
+                        let text = paths.chain([text]).collect::<Vec<_>>().join("\n");
+                        tell(host, ws, text.trim()).map_err(|e| e.to_string())
+                    }
+                    None => session::send_with(&name, &images, &text),
+                };
+                Ok(sent.map_err(|e| (e, images)))
+            },
             move |sent, window, cx| {
                 let failed = this.update(cx, |this, cx| match sent {
                     Ok(()) => {
@@ -278,11 +337,31 @@ impl Stream {
         self.dialog.as_ref().filter(|_| self.question().is_none())
     }
 
-    /// Answers the permission prompt on show, once.
-    fn reply(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.permission().is_none() {
-            return cx.propagate();
+    /// ⌘↵ and ⌘.: yes or no to the dialog on show. ⌘↵ starts a stopped agent
+    /// too, while there is nothing to send.
+    fn verdict(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let nothing = self.attached.is_empty() && self.composer.read(cx).value().trim().is_empty();
+        if yes && nothing && self.tell.is_some() {
+            return self.resume(window, cx);
         }
+        let Some(dialog) = self.permission() else {
+            return cx.propagate();
+        };
+        let keys = match self.asking {
+            Some(Dialog::Start) => {
+                let listed = session::choices(dialog);
+                let (ok, no) = verdicts(&listed);
+                let pick = if yes { ok } else { no };
+                pick.map(|i| listed[i].keys.clone())
+            }
+            _ => None,
+        };
+        let plain = if yes { ALLOW } else { DENY };
+        self.reply(keys.unwrap_or(vec![plain.into()]), window, cx);
+    }
+
+    /// Answers the dialog on show, once.
+    fn reply(&mut self, keys: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.dialog.take();
         let name = self.session.clone();
         ctx::act(
@@ -294,7 +373,7 @@ impl Stream {
                     session::dialog(&name) == shown,
                     "Claude's prompt has changed: read it again"
                 );
-                session::press(&name, &[key.to_string()]).map_err(anyhow::Error::msg)?;
+                session::press(&name, &keys).map_err(anyhow::Error::msg)?;
                 std::thread::sleep(ANSWERED);
                 host.core(ws)?.settle();
                 Ok(())
@@ -305,6 +384,9 @@ impl Stream {
     }
 
     fn question(&self) -> Option<Tool> {
+        if self.tell.is_some() {
+            return None;
+        }
         self.transcript.lock().ok()?.as_ref()?.question().cloned()
     }
 
@@ -768,12 +850,37 @@ impl Stream {
     /// A permission prompt, shown as the pane has it.
     fn render_permission(&self, dialog: &str, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let allow = widgets::button("allow", "Allow", "⌘↵", true, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.reply(ALLOW, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.verdict(true, window, cx)));
         let deny = widgets::button("deny", "Deny", "⌘.", false, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.reply(DENY, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.verdict(false, window, cx)));
+        let listed = session::choices(dialog);
+        let (title, answers) = match self.asking {
+            Some(Dialog::Start) if !listed.is_empty() => {
+                let (yes, no) = verdicts(&listed);
+                let answers: Vec<_> = listed
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let key = match Some(i) {
+                            i if i == yes => "⌘↵",
+                            i if i == no => "⌘.",
+                            _ => "",
+                        };
+                        let id = SharedString::from(format!("choice-{i}"));
+                        widgets::button(id, &c.label, key, Some(i) == yes, cx).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.reply(c.keys.clone(), window, cx)
+                            }),
+                        )
+                    })
+                    .collect();
+                ("Claude asks before it starts", answers)
+            }
+            _ => ("Claude asks for permission", vec![allow, deny]),
+        };
         dock(
             IconName::TriangleAlert,
-            "Claude asks for permission",
+            title,
             a.base.status.warn.color.0,
             a,
         )
@@ -785,7 +892,7 @@ impl Stream {
                 .child(code("permission-prompt", dialog, None, a).0),
         )
         .child(actions(
-            div().flex().gap(px(8.)).child(allow).child(deny),
+            div().flex().flex_wrap().gap(px(8.)).children(answers),
             cx,
         ))
     }
@@ -942,8 +1049,12 @@ impl Stream {
             .child(field)
     }
 
-    /// The turn under way, its subagents and what waits for it, as one bar.
-    fn render_activity(&self, a: &Appearance, cx: &App) -> Option<Div> {
+    /// The turn under way, its subagents and what waits for it, as one bar;
+    /// or that the agent is stopped.
+    fn render_activity(&self, a: &Appearance, cx: &mut Context<Self>) -> Option<Div> {
+        if self.tell.is_some() {
+            return Some(self.render_stopped(a, cx));
+        }
         // Left over from a turn that ended oddly, a message is not waiting.
         let queued = self.queued.iter().filter(|_| self.since.is_some());
         let line = || {
@@ -1061,6 +1172,28 @@ impl Stream {
     }
 }
 
+impl Stream {
+    fn render_stopped(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
+        a.text(div(), &a.base.text_style.meta)
+            .w_full()
+            .max_w(px(a.base.stream.measure))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .text_color(a.base.text.secondary.0)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("The agent is not running. A message starts it again."),
+            )
+            .child(
+                widgets::button("resume", "Resume agent", "⌘↵", false, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
+            )
+    }
+}
+
 impl EventEmitter<Flip> for Stream {}
 
 impl Focusable for Stream {
@@ -1127,8 +1260,8 @@ impl Render for Stream {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
             })
             .capture_key_down(cx.listener(Self::keys))
-            .on_action(cx.listener(|this, _: &Allow, w, cx| this.reply(ALLOW, w, cx)))
-            .on_action(cx.listener(|this, _: &Deny, w, cx| this.reply(DENY, w, cx)))
+            .on_action(cx.listener(|this, _: &Allow, w, cx| this.verdict(true, w, cx)))
+            .on_action(cx.listener(|this, _: &Deny, w, cx| this.verdict(false, w, cx)))
             .child(div().relative().flex_1().min_h_0().pt(px(16.)).map(|el| {
                 if empty {
                     el.flex()
@@ -1175,15 +1308,24 @@ fn poll(
     locate: Locate,
     transcript: Arc<Mutex<Option<Transcript>>>,
     name: String,
+    woken: async_channel::Receiver<()>,
     cx: &mut Context<Stream>,
 ) -> Task<()> {
     let host = ctx::host(cx);
     let ws = ctx::workspace(cx).to_string();
     cx.spawn(async move |this, cx| {
-        for tick in 0u32.. {
-            let Ok(asking) = this.read_with(cx, |s, _| s.asking) else {
+        let mut tick = 0u32;
+        loop {
+            let Ok((asking, on)) = this.read_with(cx, |s, _| (s.asking.is_some(), s.on)) else {
                 return;
             };
+            if !on {
+                if woken.recv().await.is_err() {
+                    return;
+                }
+                tick = 0;
+                continue;
+            }
             let (host, ws, locate, t, name) = (
                 host.clone(),
                 ws.clone(),
@@ -1194,7 +1336,7 @@ fn poll(
             let (first, count, tail, dialog, queued, since, agents) = cx
                 .background_executor()
                 .spawn(async move {
-                    let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
+                    let path = tick.is_multiple_of(RELOCATE).then(|| locate(&host, &ws));
                     let held = t
                         .lock()
                         .ok()
@@ -1231,7 +1373,8 @@ fn poll(
                         .as_ref()
                         .map(|t| (t.queued.clone(), t.since))
                         .unwrap_or_default();
-                    let agents = (tick % AGENTS == 0)
+                    let agents = tick
+                        .is_multiple_of(AGENTS)
                         .then(|| guard.as_ref().map(Transcript::agents).unwrap_or_default());
                     drop(guard);
                     // No hook says that you stopped the turn.
@@ -1245,7 +1388,12 @@ fn poll(
                     (first, count, tail, dialog, queued, since, agents)
                 })
                 .await;
+            tick += 1;
             let applied = this.update(cx, |s, cx| {
+                // What a stopped agent was doing, it is not doing now.
+                let stopped = s.tell.is_some();
+                let since = since.filter(|_| !stopped);
+                let agents = agents.map(|a| if stopped { Vec::new() } else { a });
                 let shown = s.list.item_count();
                 if let Some(first) = first {
                     let first = first.min(shown);
@@ -1387,6 +1535,15 @@ fn frame(body: AnyElement, gap: f32, a: &Appearance) -> AnyElement {
         .pb(px(gap))
         .child(div().w_full().max_w(px(a.base.stream.measure)).child(body))
         .into_any_element()
+}
+
+/// Which of a dialog's choices say yes, for ⌘↵, and no, for ⌘.
+fn verdicts(listed: &[session::Choice]) -> (Option<usize>, Option<usize>) {
+    let no = |c: &session::Choice| c.label.starts_with("No");
+    (
+        listed.iter().position(|c| !no(c)),
+        listed.iter().position(no),
+    )
 }
 
 /// Thoughts and tool calls: what an agent does between what it says.

@@ -103,6 +103,8 @@ pub struct UnitView {
     pub dir: PathBuf,
     pub turn: Turn,
     pub live: bool,
+    /// Its agent is not at its prompt yet.
+    pub starting: bool,
     /// Whether a conversation exists to resume.
     pub resumable: bool,
     /// Whether it ever had one.

@@ -55,6 +55,7 @@ const WORKING_KEYS: [&str; 3] = [unit::WORKING, unit::ASKING, unit::STARTING];
 /// Per-machine queue ordering.
 const SEEN: &str = "seen.json";
 /// The units pinned for this week, with when each was pinned.
+const SEEN_LOCK: &str = "seen.lock";
 const WEEK: &str = "week.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
@@ -1228,6 +1229,8 @@ impl Workspace {
 
     /// Stamps a unit as looked at, which is what sinks it in the ring.
     pub fn mark_seen(&self, slug: &str) -> Result<()> {
+        // Going from one unit to another marks both, at once.
+        let _lock = store::lock(&self.internal(SEEN_LOCK))?;
         let path = self.internal(SEEN);
         let mut map = store::read_map(&path);
         map.insert(slug.to_string(), time::now_ms());

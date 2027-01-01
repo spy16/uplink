@@ -1,7 +1,9 @@
 //! A screen is what fills the content area: a GPUI view the shell can ask
 //! for its title, its keys and its palette entries.
 
-use gpui::{AnyElement, AnyView, App, Entity, Focusable, Hsla, Render, SharedString, Window};
+use gpui::{
+    AnyElement, AnyView, App, Context, Entity, Focusable, Hsla, Render, SharedString, Window,
+};
 
 use crate::{Command, Hint};
 
@@ -39,6 +41,14 @@ pub trait Screen: Render + Focusable {
     /// The unit this screen is about, whose links the palette's `@` lists.
     fn unit(&self, _cx: &App) -> Option<String> {
         None
+    }
+
+    /// It came on show, or left it: a unit's page is kept while it is hidden.
+    fn shown(&mut self, _on: bool, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Something runs in it that would end with it.
+    fn busy(&self, _cx: &App) -> bool {
+        false
     }
 }
 
@@ -86,6 +96,8 @@ pub trait AnyScreen {
     fn hints(&self, cx: &App) -> Vec<Hint>;
     fn commands(&self, cx: &App) -> Vec<Command>;
     fn unit(&self, cx: &App) -> Option<String>;
+    fn shown(&self, on: bool, window: &mut Window, cx: &mut App);
+    fn busy(&self, cx: &App) -> bool;
     fn focus(&self, window: &mut Window, cx: &mut App);
 }
 
@@ -124,6 +136,14 @@ impl<T: Screen> AnyScreen for Entity<T> {
 
     fn unit(&self, cx: &App) -> Option<String> {
         self.read(cx).unit(cx)
+    }
+
+    fn shown(&self, on: bool, window: &mut Window, cx: &mut App) {
+        self.update(cx, |s, cx| s.shown(on, window, cx));
+    }
+
+    fn busy(&self, cx: &App) -> bool {
+        self.read(cx).busy(cx)
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
