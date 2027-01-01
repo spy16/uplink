@@ -48,6 +48,10 @@ pub(crate) struct Memory {
     #[serde(skip)]
     path: PathBuf,
     heard: i64,
+    /// When this memory began. What came before it was handed over, or not,
+    /// by a build that kept none.
+    #[serde(default)]
+    born: i64,
     seen: VecDeque<String>,
 }
 
@@ -56,8 +60,10 @@ impl Memory {
     pub(crate) fn read(path: PathBuf) -> Self {
         let kept = store::read(&path).ok();
         let kept = kept.and_then(|raw| serde_json::from_str::<Self>(&raw).ok());
+        let now = time::now_ms();
         let mut memory = kept.unwrap_or_else(|| Self {
-            heard: time::now_ms(),
+            heard: now,
+            born: now,
             ..Self::default()
         });
         memory.path = path;
@@ -112,8 +118,12 @@ pub(crate) async fn keep(state: &State, client: &SlackHyperClient) {
             state.link(Link::Connecting);
             continue;
         }
-        let heard = state.memory().heard;
+        let (heard, born) = {
+            let memory = state.memory();
+            (memory.heard, memory.born)
+        };
         if let Some(since) = since(heard, now, hello.is_ok()) {
+            let since = since.max(born);
             state.link(Link::Reading);
             if let Err(e) = read(state, client, &bot, since).await {
                 eprintln!("uplink: slack: reading what was missed: {e}");
