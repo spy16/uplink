@@ -1,6 +1,6 @@
 //! GitHub issues and PRs in a message: a bare `repo#12` or `owner/repo#12`
 //! becomes a link, and a link that says no more than `repo#12` or its own URL
-//! draws as a pill.
+//! draws as a pill. A path to a file that is there becomes a link too.
 
 use std::borrow::Cow;
 
@@ -12,6 +12,7 @@ use gpui_kit::component::text::{
     markdown_ast::Node,
 };
 
+use super::paths::{self, Paths};
 use crate::appearance;
 
 // ===== constants =====
@@ -24,9 +25,10 @@ const GITHUB: &str = "https://github.com/";
 pub struct Pill;
 
 /// `text` with every bare `[owner/]repo#n` outside code and links written as
-/// a link. A bare `repo#n` needs `org` to say whose it is.
-pub fn link<'a>(text: &'a str, org: Option<&str>) -> Cow<'a, str> {
-    if !text.contains('#') {
+/// a link. A bare `repo#n` needs `org` to say whose it is. So does every one
+/// of `paths`, in a code span or not.
+pub fn link<'a>(text: &'a str, org: Option<&str>, paths: &Paths) -> Cow<'a, str> {
+    if !text.contains('#') && paths.is_empty() {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len() + 64);
@@ -39,7 +41,7 @@ pub fn link<'a>(text: &'a str, org: Option<&str>) -> Cow<'a, str> {
             (None, Some(m)) => fence = Some(m),
             (Some(f), Some(m)) if f == m => fence = None,
             (None, None) => {
-                prose(line, org, &mut out);
+                prose(line, org, paths, &mut out);
                 continue;
             }
             _ => {}
@@ -105,12 +107,21 @@ impl MarkdownPlugin for Pill {
 
 // ===== private =====
 
-/// One line of prose: code spans, links, autolinks and URLs pass as written.
-fn prose(line: &str, org: Option<&str>, out: &mut String) {
+/// One line of prose: links, autolinks and URLs pass as written, and so does
+/// a code span that is not a path.
+fn prose(line: &str, org: Option<&str>, paths: &Paths, out: &mut String) {
     let b = line.as_bytes();
     let (mut copied, mut i) = (0, 0);
     while i < b.len() {
         let rest = &line[i..];
+        let begins = i == 0 || b[i - 1].is_ascii_whitespace() || b"(\"'*".contains(&b[i - 1]);
+        if begins && let Some((written, file)) = path(rest, paths) {
+            out.push_str(&line[copied..i]);
+            out.push_str(&format!("[{written}](<file://{file}>)"));
+            i += written.len();
+            copied = i;
+            continue;
+        }
         let next = match b[i] {
             b'`' => {
                 let ticks = &rest[..rest.bytes().take_while(|&c| c == b'`').count()];
@@ -141,6 +152,27 @@ fn prose(line: &str, org: Option<&str>, out: &mut String) {
         i += next;
     }
     out.push_str(&line[copied..]);
+}
+
+/// The path `rest` starts with, as it is written, a code span whole, and the
+/// file it names.
+fn path<'a>(rest: &'a str, paths: &Paths) -> Option<(&'a str, String)> {
+    if paths.is_empty() {
+        return None;
+    }
+    let (written, word) = match rest.strip_prefix('`') {
+        Some(span) => {
+            let end = span.find('`')?;
+            (&rest[..end + 2], span[..end].trim())
+        }
+        None => {
+            let word = rest.split(char::is_whitespace).next()?;
+            let word = paths::trim(word);
+            (word, word)
+        }
+    };
+    let file = paths.get(word)?.display().to_string();
+    rest.starts_with(written).then_some((written, file))
 }
 
 /// The `[owner/]repo#n` around the `#` at `hash`, as its span and URL.
@@ -198,7 +230,22 @@ mod tests {
     use super::*;
 
     fn linked(text: &str) -> String {
-        link(text, Some("acme")).into_owned()
+        link(text, Some("acme"), &Paths::new()).into_owned()
+    }
+
+    #[test]
+    fn paths_become_links_in_code_and_out() {
+        let paths = Paths::from([
+            ("src/a.rs:4".to_string(), "/w/src/a.rs".into()),
+            ("notes.md".to_string(), "/w/my notes.md".into()),
+        ]);
+        let linked = |text: &str| link(text, None, &paths).into_owned();
+        assert_eq!(
+            linked("In `src/a.rs:4`, and (notes.md). Not `b.rs`, [notes.md](x) or xnotes.md"),
+            "In [`src/a.rs:4`](<file:///w/src/a.rs>), and ([notes.md](<file:///w/my notes.md>)). \
+             Not `b.rs`, [notes.md](x) or xnotes.md"
+        );
+        assert_eq!(linked("```\nnotes.md\n```"), "```\nnotes.md\n```");
     }
 
     #[test]
@@ -244,9 +291,10 @@ mod tests {
 
     #[test]
     fn bare_repo_needs_an_org() {
-        assert_eq!(link("web#12", None), "web#12");
+        let none = Paths::new();
+        assert_eq!(link("web#12", None, &none), "web#12");
         assert_eq!(
-            link("o/web#12", None),
+            link("o/web#12", None, &none),
             "[o/web#12](https://github.com/o/web/pull/12)"
         );
     }

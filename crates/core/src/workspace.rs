@@ -874,6 +874,22 @@ impl Workspace {
         skills::instruct(&self.root, self.agent.instructions())
     }
 
+    /// Finds the folders a path may start from in what a unit's agent says:
+    /// the unit's, its checkouts, the workspace's.
+    pub fn dirs(&self, slug: &str) -> Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync> {
+        let unit = self.root.join(UNITS).join(slug);
+        let checkouts = checkout::dir(&self.root.join(INTERNAL), slug);
+        let root = self.root.clone();
+        Arc::new(move || {
+            let made = std::fs::read_dir(&checkouts).into_iter().flatten();
+            let mut made: Vec<PathBuf> = made.flatten().map(|e| e.path()).collect();
+            made.sort();
+            made.insert(0, unit.clone());
+            made.push(root.clone());
+            made
+        })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

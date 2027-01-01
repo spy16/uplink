@@ -9,6 +9,7 @@ use gpui::{
     IntoElement, PathBuilder, SharedString, Stateful, Transformation, canvas, div, percentage,
     point, prelude::*, pulsating_between, px,
 };
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::{Icon, IconName};
 
 use uplink_api::Mark;
@@ -197,6 +198,16 @@ pub fn button(
                 cap
             })
         })
+}
+
+/// A button that copies `text`, and shows a tick once it has.
+pub fn copy(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let id = id.into();
+    div()
+        .id(SharedString::from(format!("{id}-around")))
+        .flex_shrink_0()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(Clipboard::new(id).value(text))
 }
 
 /// A [`button`] whose action is under way: a [`spinner`] where its key was,

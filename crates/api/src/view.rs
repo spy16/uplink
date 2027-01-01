@@ -180,7 +180,12 @@ pub struct Attach {
     /// Where its conversation is written, when the agent's transcript reads
     /// as a stream.
     pub transcript: Option<Locate>,
+    /// The folders a path its agent names may start from, its own first.
+    pub dirs: Dirs,
 }
+
+/// Asked again now and then: a checkout may be new.
+pub type Dirs = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 
 /// Finds a session's transcript in a workspace, asked again as `/clear`
 /// moves the session to a new conversation.

@@ -365,6 +365,7 @@ pub fn attach(host: &Host, ws: &str, id: &str) -> Result<Attach> {
         env: spawn::environment(&space.env).into_iter().collect(),
         session: review::session(space, id),
         transcript: w.agent().streams().then_some(locate),
+        dirs: w.dirs(id),
     })
 }
 

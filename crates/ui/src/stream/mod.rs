@@ -4,6 +4,7 @@
 
 mod fences;
 mod pane;
+mod paths;
 mod refs;
 
 use std::collections::{HashMap, HashSet};
@@ -30,13 +31,14 @@ use uplink_api::core::transcript::{
     self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
 };
 use uplink_api::core::{config, session, time};
-use uplink_api::{Attach, Host, Locate};
+use uplink_api::{Attach, Dirs, Host, Locate};
 
 use crate::appearance::{self, Appearance};
-use crate::{ctx, widgets};
+use crate::{ctx, measure, widgets};
 
 pub use pane::{AgentPane, bindings};
 use pane::{Allow, Deny};
+use paths::Paths;
 
 // ===== constants =====
 
@@ -109,10 +111,24 @@ pub struct Stream {
     since: Option<i64>,
     /// Subagents at work.
     agents: Vec<Agent>,
+    /// What its messages name: whose repos, and which files.
+    names: Names,
+    /// The width of its column as last laid out.
+    width: f32,
     /// The images in your messages, decoded once, by their bytes' address.
     pictures: HashMap<usize, Arc<Image>>,
     _poll: Task<()>,
     _composer: Subscription,
+}
+
+/// What a name in a message stands for.
+#[derive(Clone)]
+pub(crate) struct Names {
+    /// Who owns a bare `repo#n`.
+    org: Option<String>,
+    /// The paths that exist.
+    paths: Arc<Paths>,
+    dirs: Dirs,
 }
 
 /// Asks for the terminal: for what the stream does not answer.
@@ -170,13 +186,16 @@ impl Stream {
         let transcript = Arc::new(Mutex::new(None));
         Self {
             session: attach.session.clone(),
-            _poll: poll(
-                locate,
-                transcript.clone(),
-                attach.session.clone(),
-                woken,
-                cx,
-            ),
+            _poll: poll(locate, transcript.clone(), attach, woken, cx),
+            names: Names {
+                org: ctx::host(cx)
+                    .core(&ctx::workspace(cx))
+                    .ok()
+                    .and_then(|w| w.org().map(str::to_string)),
+                paths: Arc::default(),
+                dirs: attach.dirs.clone(),
+            },
+            width: 0.,
             transcript,
             list,
             open: HashSet::new(),
@@ -469,7 +488,7 @@ impl Stream {
                 } else {
                     a.base.stream.block_gap
                 };
-                return frame(head.expect("the run's first entry"), gap, &a);
+                return frame(head.expect("the run's first entry"), gap, self.width, &a);
             }
         }
         let gap = match (entry.as_ref().is_some_and(step), close) {
@@ -488,10 +507,7 @@ impl Stream {
                 .child(fences::markdown(
                     SharedString::from(format!("says-{ix}")),
                     &text,
-                    ctx::host(cx)
-                        .core(&ctx::workspace(cx))
-                        .ok()
-                        .and_then(|w| w.org()),
+                    &self.names,
                 ))
                 .into_any_element(),
             Some(Entry::Thinking(text)) => self.thinking(ix, text, &a, cx),
@@ -511,6 +527,7 @@ impl Stream {
                 None => body,
             },
             gap,
+            self.width,
             &a,
         )
     }
@@ -664,7 +681,14 @@ impl Stream {
                 .child(div().text_color(s.ok.color.0).child(format!("+{added}")))
                 .child(div().text_color(s.danger.color.0).child(format!("−{gone}")))
         });
-        let header = row(SharedString::from(format!("tool-{ix}")), a)
+        let group = SharedString::from(format!("tool-{ix}"));
+        let copy = subject(&tool).map(|text| {
+            widgets::copy(format!("copy-{ix}"), text)
+                .invisible()
+                .group_hover(group.clone(), |el| el.visible())
+        });
+        let header = row(group.clone(), a)
+            .group(group)
             .child(gutter(glyph.into_any_element(), a))
             .child(
                 div()
@@ -684,12 +708,13 @@ impl Stream {
                     .truncate()
                     .child(arg),
             )
+            .children(copy)
             .children(counts)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(ix, cx)));
         let todos = (tool.name == "TodoWrite").then(|| todos(&tool.input, a));
         let full = self.full.contains(&ix);
         let (blocks, hidden) = match open {
-            true => detail(ix, &tool, full, a),
+            true => detail(ix, &tool, full, &self.names, a),
             false => (Vec::new(), 0),
         };
         let more = (open && (hidden > 0 || full)).then(|| {
@@ -986,7 +1011,7 @@ impl Stream {
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let field = div()
             .w_full()
-            .max_w(px(a.base.stream.measure))
+            .max_w(px(self.width))
             .pl(px(14.))
             .pr(px(8.))
             .py(px(8.))
@@ -1164,7 +1189,7 @@ impl Stream {
         (!lines.is_empty()).then(|| {
             a.text(div(), &a.base.text_style.meta)
                 .w_full()
-                .max_w(px(a.base.stream.measure))
+                .max_w(px(self.width))
                 .flex()
                 .flex_col()
                 .children(lines)
@@ -1176,7 +1201,7 @@ impl Stream {
     fn render_stopped(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
         a.text(div(), &a.base.text_style.meta)
             .w_full()
-            .max_w(px(a.base.stream.measure))
+            .max_w(px(self.width))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -1205,6 +1230,11 @@ impl Focusable for Stream {
 impl Render for Stream {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
+        let width = measure::of(a.base.stream.measure, cx);
+        if self.width != width {
+            self.width = width;
+            self.list.remeasure();
+        }
         let empty = self.list.item_count() == 0;
         let read = self.transcript.lock().is_ok_and(|t| t.is_some());
         let ask = match self.question() {
@@ -1249,7 +1279,7 @@ impl Render for Stream {
                     cx.notify();
                 }))
         });
-        let column = |el: Div| el.w_full().max_w(px(a.base.stream.measure));
+        let column = |el: Div| el.w_full().max_w(px(width));
         div()
             .size_full()
             .flex()
@@ -1280,6 +1310,11 @@ impl Render for Stream {
                         )
                         .size_full(),
                     )
+                    .child(measure::edges(
+                        a.base.stream.measure,
+                        a.base.stream.pad_x,
+                        cx,
+                    ))
                     .child(Scrollbar::vertical(&self.list))
                     .children(latest)
                 }
@@ -1307,16 +1342,19 @@ impl Render for Stream {
 fn poll(
     locate: Locate,
     transcript: Arc<Mutex<Option<Transcript>>>,
-    name: String,
+    attach: &Attach,
     woken: async_channel::Receiver<()>,
     cx: &mut Context<Stream>,
 ) -> Task<()> {
     let host = ctx::host(cx);
     let ws = ctx::workspace(cx).to_string();
+    let (name, dirs) = (attach.session.clone(), attach.dirs.clone());
     cx.spawn(async move |this, cx| {
         let mut tick = 0u32;
         loop {
-            let Ok((asking, on)) = this.read_with(cx, |s, _| (s.asking.is_some(), s.on)) else {
+            let state =
+                this.read_with(cx, |s, _| (s.asking.is_some(), s.on, s.names.paths.clone()));
+            let Ok((asking, on, known)) = state else {
                 return;
             };
             if !on {
@@ -1326,6 +1364,7 @@ fn poll(
                 tick = 0;
                 continue;
             }
+            let dirs = dirs.clone();
             let (host, ws, locate, t, name) = (
                 host.clone(),
                 ws.clone(),
@@ -1333,7 +1372,7 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, tail, dialog, queued, since, agents) = cx
+            let (first, count, tail, dialog, queued, since, agents, paths) = cx
                 .background_executor()
                 .spawn(async move {
                     let path = tick.is_multiple_of(RELOCATE).then(|| locate(&host, &ws));
@@ -1361,6 +1400,15 @@ fn poll(
                     };
                     let entries = guard.as_ref().map_or(&[][..], |t| &t.entries[..]);
                     let count = entries.len();
+                    let paths = first.map(|f| {
+                        let (mut paths, dirs) = ((*known).clone(), dirs());
+                        for entry in entries.iter().skip(f) {
+                            if let Entry::Says(text) = entry {
+                                paths::find(text, &dirs, &mut paths);
+                            }
+                        }
+                        Arc::new(paths)
+                    });
                     // A run of steps that grows or ends folds anew, from its start.
                     let first = first.map(|f| match f.checked_sub(1) {
                         Some(last) => run(entries, last).start.min(f),
@@ -1385,7 +1433,7 @@ fn poll(
                         ws.settle();
                     }
                     let dialog = asking.then(|| session::dialog(&name)).flatten();
-                    (first, count, tail, dialog, queued, since, agents)
+                    (first, count, tail, dialog, queued, since, agents, paths)
                 })
                 .await;
             tick += 1;
@@ -1394,6 +1442,9 @@ fn poll(
                 let stopped = s.tell.is_some();
                 let since = since.filter(|_| !stopped);
                 let agents = agents.map(|a| if stopped { Vec::new() } else { a });
+                if let Some(paths) = paths {
+                    s.names.paths = paths;
+                }
                 let shown = s.list.item_count();
                 if let Some(first) = first {
                     let first = first.min(shown);
@@ -1526,14 +1577,14 @@ fn gutter(glyph: AnyElement, a: &Appearance) -> Div {
 }
 
 /// An entry in the stream's column, `gap` above the next.
-fn frame(body: AnyElement, gap: f32, a: &Appearance) -> AnyElement {
+fn frame(body: AnyElement, gap: f32, width: f32, a: &Appearance) -> AnyElement {
     div()
         .w_full()
         .flex()
         .justify_center()
         .px(px(a.base.stream.pad_x))
         .pb(px(gap))
-        .child(div().w_full().max_w(px(a.base.stream.measure)).child(body))
+        .child(div().w_full().max_w(px(width)).child(body))
         .into_any_element()
 }
 
@@ -1600,7 +1651,20 @@ fn summary(tool: &Tool) -> (IconName, String) {
 
 /// What a tool was given and what it returned, for its open card, and how
 /// many lines of it the clamp hides.
-fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement>, usize) {
+/// The command a step ran or the file it was on, to copy.
+fn subject(tool: &Tool) -> Option<String> {
+    let keys = ["command", "file_path", "notebook_path", "url", "path"];
+    let text = keys.iter().find_map(|k| tool.input.get(*k)?.as_str())?;
+    (!text.trim().is_empty()).then(|| text.to_string())
+}
+
+fn detail(
+    ix: usize,
+    tool: &Tool,
+    full: bool,
+    names: &Names,
+    a: &Appearance,
+) -> (Vec<AnyElement>, usize) {
     let input = &tool.input;
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
     let clamp = (!full).then_some(a.base.stream.clamp_lines);
@@ -1648,7 +1712,7 @@ fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement
             fences::markdown(
                 SharedString::from(format!("prompt-{ix}")),
                 text("prompt"),
-                None,
+                names,
             )
             .into_any_element(),
         ),
@@ -1732,6 +1796,8 @@ fn todos(input: &Value, a: &Appearance) -> Div {
 
 /// `text` in a well, its first `clamp` lines when given, and how many lines
 /// that hides.
+/// Text in a well, its first lines, with a button to copy all of it; and how
+/// many lines are left out.
 fn code(
     id: impl Into<SharedString>,
     text: &str,
@@ -1744,15 +1810,26 @@ fn code(
         true => text.lines().take(keep).collect::<Vec<_>>().join("\n"),
         false => text.to_string(),
     };
+    let id = id.into();
+    let whole = text.strip_prefix("$ ").unwrap_or(text).to_string();
+    let copy = widgets::copy(format!("{id}-copy"), whole)
+        .absolute()
+        .top(px(5.))
+        .right(px(5.))
+        .invisible()
+        .group_hover(id.clone(), |el| el.visible());
     let el = a
         .text(div(), &a.base.text_style.code)
-        .id(id.into())
+        .id(id.clone())
+        .group(id)
+        .relative()
         .px(px(12.))
         .py(px(8.))
         .rounded(px(a.frame.radius.control))
         .bg(a.base.surface.well.0)
         .text_color(a.base.text.secondary.0)
         .child(shown)
+        .child(copy)
         .into_any_element();
     (el, total - keep)
 }

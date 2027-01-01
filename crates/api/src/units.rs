@@ -293,6 +293,7 @@ impl<'a> Units<'a> {
             env: spawn::environment(&space.env).into_iter().collect(),
             session: session::name(space, slug),
             transcript: self.ws.agent().streams().then_some(locate),
+            dirs: self.ws.dirs(slug),
         }
     }
 
