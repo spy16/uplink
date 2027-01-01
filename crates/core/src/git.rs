@@ -1,5 +1,5 @@
-//! The workspace kept in its git remote: what the `.gitignore` lets through
-//! is committed, rebased on the upstream and pushed.
+//! The workspace kept in git: what the `.gitignore` lets through is
+//! committed and, when there is a remote, rebased on the upstream and pushed.
 
 use std::path::Path;
 
@@ -8,10 +8,10 @@ use crate::{Error, Result, time};
 
 // ===== public API =====
 
-/// One pass; how many files it committed. A rebase that conflicts is undone,
-/// leaving the local commit for you to reconcile.
+/// One pass; how many files it committed. Without a remote the commit is all
+/// of it. A rebase that conflicts is undone, leaving the local commit for you
+/// to reconcile.
 pub fn sync(root: &Path, env: &Env) -> Result<usize> {
-    git(env, root, &["rev-parse", "--abbrev-ref", "@{u}"])?;
     let changed = git(env, root, &["status", "--porcelain"])?.lines().count();
     if changed > 0 {
         let (y, mo, d, h, mi) = time::civil_local(time::now_ms());
@@ -19,6 +19,10 @@ pub fn sync(root: &Path, env: &Env) -> Result<usize> {
         git(env, root, &["add", "-A"])?;
         git(env, root, &["commit", "-q", "-m", &message])?;
     }
+    if git(env, root, &["remote"])?.trim().is_empty() {
+        return Ok(changed);
+    }
+    git(env, root, &["rev-parse", "--abbrev-ref", "@{u}"])?;
     if let Err(e) = git(env, root, &["pull", "-q", "--rebase", "--autostash"]) {
         let _ = git(env, root, &["rebase", "--abort"]);
         return Err(e);
@@ -27,6 +31,30 @@ pub fn sync(root: &Path, env: &Env) -> Result<usize> {
         git(env, root, &["push", "-q"])?;
     }
     Ok(changed)
+}
+
+/// How many files of the repository at `root` wait to be committed, and since
+/// when, in ms: since the oldest of them was written, or the last commit when
+/// that is later. None when nothing waits, or it is no repository.
+pub fn uncommitted(root: &Path, env: &Env) -> Option<(usize, i64)> {
+    let listed = git(env, root, &["status", "--porcelain", "-z", "-uall"]).ok()?;
+    let mut written = Vec::new();
+    let mut fields = listed.split('\0').filter(|f| !f.is_empty());
+    while let Some(entry) = fields.next() {
+        // A rename also says where it was.
+        if entry.starts_with('R') || entry.starts_with('C') {
+            fields.next();
+        }
+        let file = root.join(entry.get(3..).unwrap_or_default());
+        let at = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        let at = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        written.push(at.map_or(i64::MAX, |d| d.as_millis() as i64));
+    }
+    let oldest = *written.iter().min()?;
+    let last = git(env, root, &["log", "-1", "--format=%ct"]).ok();
+    let last = last.and_then(|s| s.trim().parse::<i64>().ok());
+    let since = oldest.max(last.unwrap_or(0) * 1000).min(time::now_ms());
+    Some((written.len(), since))
 }
 
 // ===== private =====
@@ -111,6 +139,33 @@ mod tests {
         sync(&a, &env()).unwrap();
         let log = git(&env(), &remote, &["log", "--oneline"]).unwrap();
         assert_eq!(log.lines().count(), 3);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn without_a_remote_it_commits_and_changes_wait_since_the_last_commit() {
+        let tmp = std::env::temp_dir().join(format!("uplink-local-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(uncommitted(&tmp, &env()), None, "no repository");
+        git(&env(), &tmp, &["init", "-q"]).unwrap();
+        std::fs::write(tmp.join("a b.md"), "one\n").unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(9 * 86_400);
+        let file = std::fs::File::options()
+            .write(true)
+            .open(tmp.join("a b.md"))
+            .unwrap();
+        file.set_modified(long_ago).unwrap();
+        let days = |since: i64| (time::now_ms() - since) / 86_400_000;
+        let (files, since) = uncommitted(&tmp, &env()).unwrap();
+        assert_eq!((files, days(since)), (1, 9));
+
+        assert_eq!(sync(&tmp, &env()).unwrap(), 1);
+        assert_eq!(uncommitted(&tmp, &env()), None);
+        std::fs::write(tmp.join("a b.md"), "changed\n").unwrap();
+        file.set_modified(long_ago).unwrap();
+        let (_, since) = uncommitted(&tmp, &env()).unwrap();
+        assert_eq!(days(since), 0, "it cannot wait longer than the last commit");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

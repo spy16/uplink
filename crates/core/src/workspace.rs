@@ -191,10 +191,15 @@ impl Workspace {
         schedule::duration(self.git.sync.as_deref()?.trim())
     }
 
-    /// Commits what changed, rebases on the upstream and pushes; how many
-    /// files it committed.
+    /// Commits what changed, and when the repository has a remote rebases on
+    /// the upstream and pushes; how many files it committed.
     pub fn sync(&self) -> Result<usize> {
         crate::git::sync(&self.root, &self.space.env)
+    }
+
+    /// How many files wait to be committed, and since when, in ms.
+    pub fn uncommitted(&self) -> Option<(usize, i64)> {
+        crate::git::uncommitted(&self.root, &self.space.env)
     }
 
     pub fn auto(&self) -> Option<&Auto> {
@@ -300,6 +305,11 @@ impl Workspace {
     /// What GitHub last said about each PR, keyed `owner/repo#n`.
     pub fn prs(&self) -> Cache {
         Cache::read(&self.internal(PRS))
+    }
+
+    /// Takes `cache` for what GitHub last said.
+    pub fn keep_prs(&self, cache: &Cache) -> Result<()> {
+        cache.write(&self.internal(PRS))
     }
 
     /// `owner/repo#n` for a ref as a unit wrote it, or nothing for a bare

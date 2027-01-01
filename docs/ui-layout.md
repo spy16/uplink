@@ -70,8 +70,18 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
 - Right: **search field** `F.layout.search_width × search_height`, radius `F.radius.button`,
   fill `#05060B` @ .70, border white .09, search icon, placeholder "Search or run…", keycap ⌘K. Focused: see `B.focus.field`.
 
+### Tabs
+The units opened lately, in a strip 32 high between the toolbar and the content; no strip while there is none. A tab:
+the unit's creature (20), its title, then a dot when something is new there, or on hover a ×. The one on show is filled
+`fill.raised`. A tab appears when a unit is opened and goes when it is closed (⌘W, the ×, a middle click), when its
+unit closes, or after 24 hours unused with no work under way; at most 8. ⌘⇧T opens the last one closed again. Control
+and pinned units have no tab: they stand in the sidebar. A unit in a tab is kept as it was left: its scroll, its draft
+and its shell.
+
 ### Status bar (panel, surface `hint_bar`, height `F.layout.hint_bar_height`), on every screen
 Left-aligned groups `[keycap(s)] Label` with 20px between groups; spacer; each plugin's `UiPlugin::status` (a spinner for work under way, else a dot; a click opens its route); `⌘K Commands` right-aligned.
+Slack says how its connection is: `Slack` (ok), `connecting` and `reading what it missed` (a spinner), or why it is
+down (danger). Git sync says when it last ran, or in warn that changes have waited for 3 days.
 Hints are listed per screen below. When `separator = "hairline"` it gets a top hairline instead of a gap.
 
 ---
@@ -255,7 +265,9 @@ Content: the **tabbed pane**. No right sidebar.
   - `"segment"`: full-height cells divided by hairlines; active = terminal-coloured fill + 2px accent line on top.
   - Right side meta (mono 12, tertiary): Agent → "agent stopped · 120×38"; Shell → folder icon (accent) + cwd + grid size.
 - **Agent**: the session as a **stream** or its **terminal** (see §11). When the agent is not running:
-  centred message + accent **Resume agent ⌘↵** button (38 high, accent glow + 4px accent.soft ring).
+  its conversation stays readable, with "The agent is not running. A message starts it again." and **Resume agent ⌘↵**
+  over the composer. With no conversation: a centred message + accent **Start agent ⌘↵** (38 high, accent glow + 4px
+  accent.soft ring).
 - **Shell**: a terminal grid that **starts with cwd = the unit's folder**. Prompt `ws-cli/<unit> ❯` (dir in accent, ❯ ok green),
   block caret in accent. The cwd is also shown in the tab bar meta.
 - Tab shortcuts are **Control+1/2** (no ⌘[ ] combos on this page).
@@ -294,18 +306,22 @@ The grid is `base.toml [stream]`: column `measure` 720 with `pad_x` 24 each side
 glyphs, `turn_gap` 20 between messages, `block_gap` 12 after a run of steps, step rows `row` 24 high with 2
 between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
 
+The width is the person's to change, here and in notes alike: ⌘⇧. and ⌘⇧, step it by 80 between 360 and 1600, and
+either edge of the column drags (a 2px accent line under the pointer); a double click on it goes back to the usual.
+
 - Surface `reading`, pinned to the bottom while it grows. A vertical scrollbar; scrolled up, a **Latest ⌘↓**
   pill floats over the bottom edge.
 - **You**: right-aligned bubble, max 85%, `fill.raised`, no border, radius `F.radius.panel`.
 - **Claude**: GitHub-flavoured Markdown in the palette's colours: links `accent`, code in `surface.well` with the
-  palette's `[syntax]`, inline code on `fill.raised`, headings H1 `heading` size, H2 between, H3+ body size, all
+  palette's `[syntax]`, its language and a copy button at its top right, inline code on `fill.raised`, a path to a
+  file that exists as a link (a page or a picture of the workspace opens in the side pane, the rest in its app), headings H1 `heading` size, H2 between, H3+ body size, all
   600. Fenced `callout`, `status`, `tasks` and `mermaid` blocks are drawn as widgets (the `uplink-markdown`
   skill teaches agents them): one card style, `fill.inset_card`, no border, no row rules; a callout is tinted
   by its tone, `info` neutral.
 - **Steps** (thinking and tool calls) are rows: glyph in the gutter, then tertiary `meta` text, primary on hover.
   - Thinking: brain glyph, "Thinking"; opens to the text in secondary `body`.
   - Tool: its icon (a danger × when it failed), name, its most telling argument in mono, and `+n −m` for an
-    edit. No mark on success. Open, under the gutter: Bash's command, an edit as a line diff with 3 lines of
+    edit. On hover a copy button for the command or the path. No mark on success. Open, under the gutter: Bash's command, an edit as a line diff with 3 lines of
     context (− danger, + ok on 10% tints, `⋯` between hunks), and the output in a well. Output past
     `clamp_lines` (diffs past twice that) folds behind **Show all · n more lines**. A todo list shows its items
     always.
@@ -324,7 +340,9 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
   - a permission prompt (a unit whose hooks say it is asking, while the pane has the dialog): the dialog as the
     pane has it, scrolling past 280px, **Allow ⌘↵** (presses 1) and **Deny ⌘.** (Esc). A prompt that changed since
     it was drawn is not answered.
-  - Both have **Answer in terminal ⌘T** at the right.
+  - a question Claude asks before it starts, such as whether to trust a new folder: the dialog, with a button for
+    each of its answers; ⌘↵ and ⌘. press the one that goes on and the one that does not.
+  - All have **Answer in terminal ⌘T** at the right.
 - **Composer**: a field on the column, `surface.well`, hairline border, radius `F.radius.panel`; focused, an
   `accent.line` border and a 4px `accent.soft` ring. It grows to 10 lines; an image button and a
   round send button (accent when there is something to send) sit at its right. Images pasted (⌘V), dropped or
@@ -341,7 +359,8 @@ between them. Type is `stream` (14 / 22) in the system font; code is SF Mono.
 
 Everything with a time: the person's todos, what an agent is to be told, what the system is to run.
 
-Toolbar: "Todo", subtitle `● 2 overdue  ● 4 now  ● 11 later` (danger, accent, tertiary; overdue counts what failed).
+Toolbar: "Todo", subtitle `● 5 in units  ● 2 overdue  ● 4 now  ● 11 later` (owed, danger, accent, tertiary; overdue
+counts what failed).
 At the right: in the timeline its range with `− +` keycaps, the segmented **All | Mine** with an `M` keycap, the
 segmented **List | Timeline** with `V` (3px padding, 24 high segments). Mine keeps the person's, and what failed.
 The view, range and filter last used are the ones the screen opens on. Sidebar: Todo, badge = the person's overdue
@@ -358,7 +377,15 @@ the selection stays on its todo across the toggle.
 | the system's | a terminal icon | `text.secondary` |
 
 **List.** Labelled groups: **Overdue** (danger dot; also a one-off that failed) and **Now** (accent dot) in
-`section`, then Later today · Tomorrow · This week · Later as quiet labels.
+`section`, then the units' tasks, then Later today · Tomorrow · This week · Later as quiet labels.
+
+**The units' tasks.** Every open `@you` task of every open unit, under quiet labels by what it asks: To decide · To
+merge · To review · To ship · Other tasks, and folded, After someone else's step. A row: the unit's creature, the task
+in `row_title`, its mark's pill, an external-link icon for a PR it names, and at the right the unit's slug as a mono
+chip. The detail has the unit's title, `Then the agent: …` when the next step is its own, the task in full, and its
+answers as buttons: each way the task names (`1`–`9`), Yes `Y` and No `N`, **Answer…** `R`, **Done** `Space`. What was
+answered leaves the list; for 5 seconds a line over the detail (`accent.soft`) says `Telling billing  SQLite` with
+**Undo ⌘Z**, and only then the agent hears it. Not in the timeline: a task has no time.
 
 Row 40 high, padding 10, gap 12: `18 whose | 1fr title and what it is about | when (mono, right)`.
 
@@ -415,7 +442,9 @@ output at the right 40%, on `surface.well`.
 | `A` | add | add |
 | `T` | when, and how often | |
 | `P` | priority | |
-| `R` | do an agent's or the system's now | |
+| `R` | do an agent's or the system's now; on a unit's task, answer in words | |
+| `1`–`9` `Y` `N` | answer a unit's task | |
+| `⌘Z` | take back an answer no agent has heard yet | take it back |
 | `↵` | its unit | its unit |
 | `O` | its link | |
 | `⌘⌫` | delete | |

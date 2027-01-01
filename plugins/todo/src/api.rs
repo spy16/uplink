@@ -364,8 +364,12 @@ pub fn log(host: &Host, ws: &str) -> Result<Vec<Entry>> {
 }
 
 /// Adds `todo` under an id of its own, which it returns.
-pub fn add(host: &Host, ws: &str, mut todo: Todo) -> Result<u32> {
-    let w = host.core(ws)?;
+pub fn add(host: &Host, ws: &str, todo: Todo) -> Result<u32> {
+    put(host.core(ws)?, todo)
+}
+
+/// [`add`], for a workspace no host knows yet.
+pub fn put(w: &Workspace, mut todo: Todo) -> Result<u32> {
     open_unit(w, &todo)?;
     todo.tidy()?;
     let _lock = lock(w)?;

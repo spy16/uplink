@@ -21,6 +21,7 @@ pub mod auto;
 pub mod checkout;
 pub mod config;
 pub mod control;
+pub mod doctor;
 pub mod feedback;
 pub mod git;
 pub mod github;
