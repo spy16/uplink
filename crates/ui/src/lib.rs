@@ -19,7 +19,6 @@ mod screen;
 mod shell;
 pub mod stream;
 mod switcher;
-mod tabs;
 pub mod terminal;
 mod units;
 pub mod widgets;

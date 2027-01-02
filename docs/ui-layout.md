@@ -70,15 +70,6 @@ Padding `F.layout.sidebar_padding`. Top to bottom:
 - Right: **search field** `F.layout.search_width × search_height`, radius `F.radius.button`,
   fill `#05060B` @ .70, border white .09, search icon, placeholder "Search or run…", keycap ⌘K. Focused: see `B.focus.field`.
 
-### Tabs
-The units opened lately, in a strip between the toolbar and the content; no strip while there is none. A tab is 28
-high, 40 to 200 wide: the unit's creature (16), its title, and at the end how it stands: a warn dot when it asks, a
-spinner while it works, an accent dot when something is new; on hover a × over that. The one on show is filled
-`fill.raised`. A tab appears when a unit is opened and goes when it is closed (⌘W, the ×, a middle click), when its
-unit is closed or deferred, or after 24 hours unused with no work under way, no question and no shell open; at most 8.
-⌘⇧T opens the last one closed again. Control and pinned units have no tab: they stand in the sidebar. A unit in a tab is
-kept as it was left: its scroll, its draft and its shell.
-
 ### Status bar (panel, surface `hint_bar`, height `F.layout.hint_bar_height`), on every screen
 Left-aligned groups `[keycap(s)] Label` with 20px between groups; spacer; each plugin's `UiPlugin::status` (a spinner for work under way, else a dot; a click opens its route); `⌘K Commands` right-aligned.
 Slack says how its connection is: `Slack` (ok), `connecting` and `reading what it missed` (a spinner), or why it is

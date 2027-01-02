@@ -240,13 +240,6 @@ pub fn unit_route(slug: &str) -> Route {
     Route::new(ID, format!("unit/{slug}"))
 }
 
-/// The unit a route is the page of.
-pub fn slug_of(route: &Route) -> Option<&str> {
-    (route.plugin == ID)
-        .then(|| route.path.strip_prefix("unit/"))
-        .flatten()
-}
-
 /// The row [`next_on_you`] last opened.
 struct Jumped(Option<String>);
 

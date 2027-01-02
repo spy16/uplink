@@ -100,9 +100,6 @@ pub struct Stream {
     dialog: Option<String>,
     /// Starts the agent with what you write, while it is stopped.
     tell: Option<Tell>,
-    /// Told of once it is in sight again: nothing is read till then.
-    wake: async_channel::Sender<()>,
-    on: bool,
     /// Images to send with the next message.
     attached: Vec<PathBuf>,
     /// Messages Claude has queued, and when its turn started: the
@@ -157,7 +154,6 @@ impl Stream {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (wake, woken) = async_channel::bounded(1);
         let composer = cx.new(|cx| {
             let mut c = TextareaState::new(window, cx)
                 .placeholder("Message Claude…")
@@ -186,7 +182,7 @@ impl Stream {
         let transcript = Arc::new(Mutex::new(None));
         Self {
             session: attach.session.clone(),
-            _poll: poll(locate, transcript.clone(), attach, woken, cx),
+            _poll: poll(locate, transcript.clone(), attach, cx),
             names: Names {
                 org: ctx::host(cx)
                     .core(&ctx::workspace(cx))
@@ -207,8 +203,6 @@ impl Stream {
             asking: None,
             dialog: None,
             tell,
-            wake,
-            on: true,
             attached: Vec::new(),
             queued: Vec::new(),
             since: None,
@@ -229,13 +223,6 @@ impl Stream {
     pub fn set_tell(&mut self, tell: Option<Tell>, cx: &mut Context<Self>) {
         self.tell = tell;
         cx.notify();
-    }
-
-    pub fn shown(&mut self, on: bool) {
-        self.on = on;
-        if on {
-            let _ = self.wake.try_send(());
-        }
     }
 
     /// Starts the stopped agent, with nothing said.
@@ -1365,7 +1352,6 @@ fn poll(
     locate: Locate,
     transcript: Arc<Mutex<Option<Transcript>>>,
     attach: &Attach,
-    woken: async_channel::Receiver<()>,
     cx: &mut Context<Stream>,
 ) -> Task<()> {
     let host = ctx::host(cx);
@@ -1374,18 +1360,10 @@ fn poll(
     cx.spawn(async move |this, cx| {
         let mut tick = 0u32;
         loop {
-            let state =
-                this.read_with(cx, |s, _| (s.asking.is_some(), s.on, s.names.paths.clone()));
-            let Ok((asking, on, known)) = state else {
+            let state = this.read_with(cx, |s, _| (s.asking.is_some(), s.names.paths.clone()));
+            let Ok((asking, known)) = state else {
                 return;
             };
-            if !on {
-                if woken.recv().await.is_err() {
-                    return;
-                }
-                tick = 0;
-                continue;
-            }
             let dirs = dirs.clone();
             let (host, ws, locate, t, name) = (
                 host.clone(),

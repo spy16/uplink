@@ -136,13 +136,6 @@ impl AgentPane {
         cx.notify();
     }
 
-    /// Nothing is read while it is out of sight.
-    pub fn shown(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Some(s) = &self.stream {
-            s.update(cx, |s, _| s.shown(on));
-        }
-    }
-
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (&self.view, &self.stream, &self.terminal) {
             (View::Terminal, _, Some(t)) | (_, None, Some(t)) => t.read(cx).focus_handle(),

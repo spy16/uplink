@@ -89,8 +89,6 @@ own terminal. To look around first, `uplink init --sample ~/uplink-sample` makes
 | `⌘T` | stream ↔ terminal |
 | `⌘↵` | start the unit's agent; allow what it asks permission for (`⌘.` denies) |
 | `⌘[` `⌘]` | back, forward |
-| `⌘⇧[` `⌘⇧]` · `⌘⌥1`–`8` | the units open in tabs: the one before or after, or by its place |
-| `⌘W` `⌘⇧T` | close the tab, open it again |
 | `⌘⇧.` `⌘⇧,` | wider or narrower text; or drag its edge |
 | `d` `t` `x` `p` | defer, add a task, close, add to Focus |
 

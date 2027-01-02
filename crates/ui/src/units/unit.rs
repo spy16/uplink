@@ -1,6 +1,5 @@
 //! One unit: a strip of where it stands, then its agent's session and a
-//! shell in its folder, a tab each. Its brief shows in the side pane. The
-//! shell keeps it while you are elsewhere.
+//! shell in its folder, a tab each. Its brief shows in the side pane.
 
 use std::sync::Arc;
 
@@ -32,8 +31,6 @@ pub struct UnitScreen {
     agent: Option<Entity<AgentPane>>,
     shell: Option<Entity<Terminal>>,
     tab: Tab,
-    /// On show; out of sight it takes no events.
-    on: bool,
     error: Option<SharedString>,
     focus_handle: FocusHandle,
     loading: Task<()>,
@@ -43,27 +40,33 @@ pub struct UnitScreen {
 impl UnitScreen {
     pub fn new(slug: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let events = ctx::subscribe_in(window, cx, |this, event, window, cx| {
-            if this.on && ctx::concerns(event, cx) && event.touches(&this.slug) {
+            if ctx::concerns(event, cx) && event.touches(&this.slug) {
                 this.reload(window, cx);
             }
         });
-        Self {
+        let mut screen = Self {
             slug,
             view: None,
             agent: None,
             shell: None,
             tab: Tab::Agent,
-            on: false,
             error: None,
             focus_handle: cx.focus_handle(),
             loading: Task::ready(()),
             _events: events,
-        }
+        };
+        screen.reload(window, cx);
+        // By the time it goes, another workspace may be on show.
+        let ws = ctx::workspace(cx);
+        screen.mark_seen(&ws, cx);
+        cx.on_release(move |this, cx| this.mark_seen(&ws, cx))
+            .detach();
+        screen
     }
 
     /// What changed while you were here is not new when you leave.
-    fn mark_seen(&self, cx: &App) {
-        let (host, ws, slug) = (ctx::host(cx), ctx::workspace(cx), self.slug.clone());
+    fn mark_seen(&self, ws: &SharedString, cx: &App) {
+        let (host, ws, slug) = (ctx::host(cx), ws.clone(), self.slug.clone());
         cx.background_executor()
             .spawn(async move {
                 if let Ok(units) = host.units(&ws) {
@@ -435,21 +438,6 @@ impl Screen for UnitScreen {
 
     fn unit(&self, _: &App) -> Option<String> {
         Some(self.slug.clone())
-    }
-
-    fn shown(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.on = on;
-        self.mark_seen(cx);
-        if let Some(agent) = &self.agent {
-            agent.update(cx, |p, cx| p.shown(on, cx));
-        }
-        if on {
-            self.reload(window, cx);
-        }
-    }
-
-    fn busy(&self, cx: &App) -> bool {
-        self.shell.as_ref().is_some_and(|t| t.read(cx).busy())
     }
 
     /// The unit's actions, then its PRs: `pr:` narrows to them.

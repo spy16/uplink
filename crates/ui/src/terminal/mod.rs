@@ -143,13 +143,6 @@ impl Terminal {
         self.exited
     }
 
-    /// Something its command started is in front: a build or an editor in a
-    /// shell.
-    pub fn busy(&self) -> bool {
-        let front = self.master.process_group_leader();
-        !self.exited && front.is_some_and(|p| Some(p as u32) != self.child.process_id())
-    }
-
     /// Called by the element each frame with the grid its bounds fit.
     pub(crate) fn set_grid(
         &mut self,

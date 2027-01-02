@@ -3,26 +3,23 @@
 //! [`UiPlugin`].
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    Global, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    Pixels, SharedString, Stateful, Subscription, Task, WeakEntity, Window, actions, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Global,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
+    SharedString, Stateful, Subscription, WeakEntity, Window, actions, div, img, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative,
 };
 use gpui_kit::component::{Icon, IconName};
-use uplink_api::core::{control, store, time, workspace};
-use uplink_api::{Lane, Row};
+use uplink_api::core::control;
 
 use crate::appearance::{
     self, Band, Mode, NavActive, Position, Side, SidebarStyle, Surface, TitleLayout, ToolbarMode,
 };
 use crate::browser::Browser;
 use crate::help::Help;
-use crate::tabs::{Standing, Tabs};
-use crate::{AnyScreen, Page, Route, Status, UiPlugin, boards, ctx, unit_route, units, widgets};
+use crate::{AnyScreen, Page, Route, Status, UiPlugin, ctx, unit_route, widgets};
 
 actions!(
     shell,
@@ -31,10 +28,6 @@ actions!(
         ToggleSidebar,
         Back,
         Forward,
-        NextTab,
-        PrevTab,
-        CloseTab,
-        ReopenTab,
         NextWorkspace,
         Dismiss,
         ToggleBrowser,
@@ -47,11 +40,6 @@ actions!(
         Page6
     ]
 );
-
-/// Shows the tab at this place, from 0.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = shell, no_json)]
-struct ShowTab(usize);
 
 /// The traffic lights' row at the top of the sidebar.
 const TRAFFIC_LIGHTS_ROW: f32 = 26.;
@@ -68,26 +56,16 @@ const BROWSER_MAX: f32 = 0.8;
 const BROWSER_MIN: f32 = 320.;
 /// The width of the grip on the browser pane's left edge.
 const GRIP: f32 = 8.;
-/// The open units, in the workspace's folder of machine state.
-const TABS: &str = "tabs.state.json";
-/// A tab, the widest it gets, and the least: its sign alone.
-const TAB_HEIGHT: f32 = 28.;
-const TAB_WIDTH: f32 = 200.;
-const TAB_LEAST: f32 = 40.;
 
 pub struct Shell {
     plugins: Rc<Vec<Rc<dyn UiPlugin>>>,
     /// The sidebar's entries, asked of the plugins when something changes.
     pages: Vec<Page>,
-    screen: Option<Rc<dyn AnyScreen>>,
+    screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
     /// Where ⌘[ came back from, for ⌘].
     ahead: Vec<Route>,
-    /// Each workspace's open units, by its name.
-    tabs: HashMap<String, Tabs<Rc<dyn AnyScreen>>>,
-    /// The tabs being written, one write after another.
-    keeping: Option<Task<()>>,
     /// Where you left each workspace, by name.
     left: HashMap<String, Route>,
     sidebar: bool,
@@ -146,8 +124,6 @@ impl Shell {
             route: None,
             history: Vec::new(),
             ahead: Vec::new(),
-            tabs: HashMap::new(),
-            keeping: None,
             left: HashMap::new(),
             sidebar: true,
             overlay: None,
@@ -172,10 +148,6 @@ impl Shell {
             KeyBinding::new("cmd-b", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-]", Forward, None),
-            KeyBinding::new("cmd-{", PrevTab, None),
-            KeyBinding::new("cmd-}", NextTab, None),
-            KeyBinding::new("cmd-w", CloseTab, None),
-            KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
             KeyBinding::new("cmd-shift-l", ToggleMode, None),
@@ -188,9 +160,6 @@ impl Shell {
             KeyBinding::new("cmd-5", Page5, None),
             KeyBinding::new("cmd-6", Page6, None),
         ]
-        .into_iter()
-        .chain((0..8).map(|i| KeyBinding::new(&format!("cmd-alt-{}", i + 1), ShowTab(i), None)))
-        .collect()
     }
 
     fn refresh_pages(&mut self, cx: &mut Context<Self>) {
@@ -203,162 +172,23 @@ impl Shell {
         // Control leads the pinned ones.
         let control = unit_route(control::NAME);
         self.pages.sort_by_key(|p| p.pinned && p.route != control);
-        self.sweep(cx);
         cx.notify();
     }
 
     fn open(&mut self, route: Route, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(screen) = self.page(&route, window, cx) else {
+        let plugin = self.plugins.iter().find(|p| p.id() == route.plugin);
+        let Some(screen) = plugin.cloned().and_then(|p| p.open(&route, window, cx)) else {
             return;
         };
-        self.leave(window, cx);
         if let Some(previous) = self.route.take().filter(|r| remember && *r != route) {
             self.history.push(previous);
             self.ahead.clear();
         }
-        screen.shown(true, window, cx);
         screen.focus(window, cx);
-        self.screen = Some(screen.clone());
-        if let Some(slug) = units::slug_of(&route) {
-            self.tabs(cx).show(slug, screen, time::now_ms());
-        }
+        self.screen = Some(screen);
         self.route = Some(route);
         self.loose = None;
-        self.sweep(cx);
-        self.keep_tabs(cx);
         self.follow(window, cx);
-        cx.notify();
-    }
-
-    /// The screen of `route`: a unit's as you left it, if it has a tab.
-    fn page(
-        &mut self,
-        route: &Route,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Rc<dyn AnyScreen>> {
-        if let Some(slug) = units::slug_of(route)
-            && let Some(page) = self.tabs(cx).page(slug)
-        {
-            return Some(page.clone());
-        }
-        let plugin = self.plugins.iter().find(|p| p.id() == route.plugin)?;
-        plugin.clone().open(route, window, cx).map(Rc::from)
-    }
-
-    /// The screen on show goes out of sight.
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(screen) = self.screen.take() {
-            screen.shown(false, window, cx);
-            if let Some(slug) = self.route.as_ref().and_then(units::slug_of) {
-                let slug = slug.to_string();
-                self.tabs(cx).show(&slug, screen, time::now_ms());
-            }
-        }
-    }
-
-    /// The tabs of the workspace on show.
-    fn tabs(&mut self, cx: &App) -> &mut Tabs<Rc<dyn AnyScreen>> {
-        let path = tabs_path(cx);
-        self.tabs
-            .entry(ctx::workspace(cx).to_string())
-            .or_insert_with(|| path.map_or_else(Tabs::default, |p| Tabs::load(&p)))
-    }
-
-    fn keep_tabs(&mut self, cx: &mut Context<Self>) {
-        let (Some(path), body) = (tabs_path(cx), self.tabs(cx).json()) else {
-            return;
-        };
-        let before = self.keeping.take();
-        self.keeping = Some(cx.background_executor().spawn(async move {
-            if let Some(before) = before {
-                before.await;
-            }
-            if let Err(e) = store::write(&path, &body) {
-                eprintln!("uplink: {e}");
-            }
-        }));
-    }
-
-    /// Lets go of the tabs that are over.
-    fn sweep(&mut self, cx: &mut Context<Self>) {
-        let board = boards::get(cx);
-        if board.sections.is_empty() {
-            return;
-        }
-        let here = self.route.as_ref().and_then(units::slug_of);
-        let here = here.map(str::to_string);
-        let swept = self.tabs(cx).sweep(time::now_ms(), |t| {
-            if here.as_ref() == Some(&t.slug) {
-                return Standing::Busy;
-            }
-            let row = row_of(&board, &t.slug);
-            match row {
-                _ if t.slug == control::NAME => Standing::Pinned,
-                None => Standing::Gone,
-                Some(r) if r.pinned => Standing::Pinned,
-                Some(r) if r.lane == Lane::Deferred => Standing::Gone,
-                Some(r) if r.working || r.asking => Standing::Busy,
-                Some(_) if t.page.as_ref().is_some_and(|p| p.busy(cx)) => Standing::Busy,
-                Some(_) => Standing::Idle,
-            }
-        });
-        if swept {
-            self.keep_tabs(cx);
-        }
-    }
-
-    /// The units in the strip, left to right: a pinned one has its place in
-    /// the sidebar.
-    fn strip(&self, cx: &App) -> Vec<String> {
-        let board = boards::get(cx);
-        let pinned =
-            |slug: &str| slug == control::NAME || row_of(&board, slug).is_some_and(|r| r.pinned);
-        self.tabs
-            .get(&*ctx::workspace(cx))
-            .into_iter()
-            .flat_map(|t| t.iter())
-            .filter(|t| !pinned(&t.slug))
-            .map(|t| t.slug.clone())
-            .collect()
-    }
-
-    fn show_tab(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(slug) = self.strip(cx).get(n) {
-            self.open(unit_route(slug), true, window, cx);
-        }
-    }
-
-    /// The tab beside the one on show, around the ends.
-    fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let strip = self.strip(cx);
-        let here = self.route.as_ref().and_then(units::slug_of);
-        let at = here.and_then(|h| strip.iter().position(|s| s == h));
-        let n = strip.len() as isize;
-        if n > 0 {
-            let from = at.map_or(if by > 0 { -1 } else { n }, |i| i as isize);
-            self.show_tab((from + by).rem_euclid(n) as usize, window, cx);
-        }
-    }
-
-    /// Closes a unit's tab. Its agent goes on; what ran in its shell ends.
-    fn close_tab(&mut self, slug: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let strip = self.strip(cx);
-        let Some(at) = strip.iter().position(|s| s == slug) else {
-            return;
-        };
-        if self.route.as_ref().and_then(units::slug_of) == Some(slug) {
-            let beside = strip.get(at + 1).or(at.checked_sub(1).map(|i| &strip[i]));
-            let next = match beside {
-                Some(slug) => Some(unit_route(slug)),
-                None => self.pages.first().map(|p| p.route.clone()),
-            };
-            if let Some(next) = next {
-                self.open(next, false, window, cx);
-            }
-        }
-        self.tabs(cx).close(slug);
-        self.keep_tabs(cx);
         cx.notify();
     }
 
@@ -457,7 +287,6 @@ impl Shell {
     /// Shows workspace `name` on the screen you last left it on; else the
     /// page on show, if it has one; else its first page.
     fn switch_to(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave(window, cx);
         let was = self.route.take();
         if let Some(route) = was.clone() {
             self.left.insert(ctx::workspace(cx).to_string(), route);
@@ -730,7 +559,6 @@ impl Shell {
                         ),
                 )
         });
-        let tabs = self.render_tabs(cx);
         let column = |el: Div| el.flex().flex_col().gap(px(l.panel_gap));
         let screen = div().flex_1().min_h_0().children(content);
         let frame = div().absolute().inset_0().p(px(l.window_inset));
@@ -747,7 +575,6 @@ impl Shell {
                         .child(
                             column(div().flex_1().min_w_0())
                                 .children(status_top)
-                                .children(tabs)
                                 .child(screen),
                         )
                         .children(browser)
@@ -763,136 +590,12 @@ impl Shell {
                     column(div().flex_1().min_w_0())
                         .children(toolbar)
                         .children(status_top)
-                        .children(tabs)
                         .child(screen)
                         .children(status_bottom),
                 )
                 .children(browser)
                 .children(side_right)
         }
-    }
-
-    /// The units that are open, a tab each.
-    fn render_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let a = appearance::get(cx);
-        let l = &a.frame.layout;
-        let board = boards::get(cx);
-        let here = self.route.as_ref().and_then(units::slug_of);
-        let tabs: Vec<_> = self
-            .strip(cx)
-            .into_iter()
-            .map(|slug| {
-                let on = here == Some(&slug);
-                self.render_tab(slug.clone(), row_of(&board, &slug), on, cx)
-            })
-            .collect();
-        if tabs.is_empty() {
-            return None;
-        }
-        let strip = match l.toolbar_mode == ToolbarMode::Panel {
-            true => widgets::panel(Surface::Toolbar, cx).p(px(4.)),
-            false => div(),
-        };
-        Some(
-            strip
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .overflow_hidden()
-                .when(a.hairline(), |el| {
-                    el.border_b_1().border_color(a.frame.panel.hairline.0)
-                })
-                .children(tabs),
-        )
-    }
-
-    /// A unit's tab: its sign, its title, and at the end how it stands, with
-    /// the cross over that while the pointer is there.
-    fn render_tab(
-        &self,
-        slug: String,
-        row: Option<&Row>,
-        on: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let a = appearance::get(cx);
-        let s = &a.base.status;
-        let id = |what: &str| SharedString::from(format!("{what}-{slug}"));
-        let title = row.map_or(slug.clone(), |r| r.title.clone());
-        let title = widgets::split_emoji(&title).map_or(title.clone(), |(_, t)| t.to_string());
-        let (working, asking, fresh) =
-            row.map_or((false, false, false), |r| (r.working, r.asking, r.fresh));
-        let dot = |color| {
-            div()
-                .size(px(7.))
-                .rounded_full()
-                .bg(color)
-                .into_any_element()
-        };
-        let state = match (asking, working, fresh && !on) {
-            (true, ..) => Some(dot(s.warn.color.0)),
-            (_, true, _) => Some(widgets::spinner(id("tab-spin"), s.working.color.0, 12., cx)),
-            (.., true) => Some(dot(a.accent.accent)),
-            _ => None,
-        };
-        let fill = match on {
-            true => a.base.fill.raised.0,
-            false => a.base.fill.hover.0,
-        };
-        let (open, close, middle) = (slug.clone(), slug.clone(), slug.clone());
-        a.text(div(), &a.base.text_style.meta)
-            .id(id("tab"))
-            .group(id("tab"))
-            .relative()
-            .h(px(TAB_HEIGHT))
-            .flex_1()
-            .min_w(px(TAB_LEAST))
-            .max_w(px(TAB_WIDTH))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .overflow_hidden()
-            .rounded(px(a.frame.radius.button))
-            .cursor_pointer()
-            .text_color(match on || asking || fresh {
-                true => a.base.text.primary.0,
-                false => a.base.text.secondary.0,
-            })
-            .when(on, |el| el.bg(fill))
-            .hover(|el| el.bg(fill))
-            .child(units::blip(&slug, 16., cx))
-            .child(div().flex_1().min_w_0().truncate().child(title))
-            .children(state.map(|s| div().flex_shrink_0().child(s)))
-            .child(
-                div()
-                    .id(id("tab-close"))
-                    .absolute()
-                    .right(px(5.))
-                    .size(px(18.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(a.frame.radius.chip))
-                    .bg(a.surface(Surface::Card))
-                    .text_color(a.base.text.secondary.0)
-                    .invisible()
-                    .group_hover(id("tab"), |el| el.visible())
-                    .hover(|el| el.text_color(a.base.text.primary.0))
-                    .child(Icon::new(gpui_kit::assets::IconName::X).size(px(12.)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.close_tab(&close, window, cx);
-                    })),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| this.close_tab(&middle, window, cx)),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open(unit_route(&open), true, window, cx)
-            }))
     }
 
     /// A bar from its slots, or None when the layout hides it.
@@ -1279,17 +982,6 @@ impl Shell {
     }
 }
 
-fn tabs_path(cx: &App) -> Option<PathBuf> {
-    let host = ctx::host(cx);
-    let ws = host.core(&ctx::workspace(cx)).ok()?;
-    Some(ws.root().join(workspace::INTERNAL).join(TABS))
-}
-
-fn row_of<'a>(board: &'a uplink_api::Board, slug: &str) -> Option<&'a Row> {
-    let mut rows = board.sections.iter().flat_map(|s| &s.rows);
-    rows.find(|r| r.id.strip_prefix("unit:") == Some(slug))
-}
-
 /// Which bar a slot is in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Which {
@@ -1353,7 +1045,7 @@ fn mode_button(id: impl Into<SharedString>, a: &appearance::Appearance) -> State
 }
 
 /// Opens `route`, remembering where you were for ⌘[. Not before the caller is
-/// done: it may be the screen on show, which is told that it goes.
+/// done: it may be the screen on show, which this replaces.
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     window.defer(cx, |window, cx| {
         if let Some(shell) = cx.global::<Nav>().0.upgrade() {
@@ -1490,19 +1182,6 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, _: &Forward, window, cx| this.forward(window, cx)))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.step_tab(-1, window, cx)))
-            .on_action(cx.listener(|this, n: &ShowTab, window, cx| this.show_tab(n.0, window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(slug) = this.route.clone().as_ref().and_then(units::slug_of) {
-                    this.close_tab(slug, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ReopenTab, window, cx| {
-                if let Some(slug) = this.tabs(cx).reopen() {
-                    this.open(unit_route(&slug), true, window, cx);
-                }
-            }))
             .on_action(
                 cx.listener(|this, _: &NextWorkspace, window, cx| this.next_workspace(window, cx)),
             )
