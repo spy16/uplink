@@ -1352,11 +1352,14 @@ fn mode_button(id: impl Into<SharedString>, a: &appearance::Appearance) -> State
         .on_click(|_, _, cx| appearance::toggle_mode(cx))
 }
 
-/// Opens `route`, remembering where you were for ⌘[.
+/// Opens `route`, remembering where you were for ⌘[. Not before the caller is
+/// done: it may be the screen on show, which is told that it goes.
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
-    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.open(route, true, window, cx));
-    }
+    window.defer(cx, |window, cx| {
+        if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+            shell.update(cx, |shell, cx| shell.open(route, true, window, cx));
+        }
+    });
 }
 
 /// Shows `url` in the browser pane, opening the pane.
@@ -1405,11 +1408,14 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shows another workspace, reopening the current screen in it.
+/// Shows another workspace, reopening the current screen in it; as
+/// [`navigate`], once the caller is done.
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
-    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
-    }
+    window.defer(cx, |window, cx| {
+        if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+            shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
+        }
+    });
 }
 
 /// The unit the screen on show is about, for the palette's `@`.
