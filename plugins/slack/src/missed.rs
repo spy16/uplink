@@ -99,7 +99,7 @@ pub(crate) async fn keep(state: &State, client: &SlackHyperClient) {
     // Whether Slack ever said hello: until then nothing is heard.
     let mut met = false;
     loop {
-        let wait = if crate::link() == Link::Up {
+        let wait = if crate::link(&state.workspace) == Link::Up {
             BEAT
         } else {
             SOON

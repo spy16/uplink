@@ -5,7 +5,7 @@ in the thread as the bot. With a Slack unit, that unit also hears every tag of
 you.
 
 The plugin keeps one Socket Mode connection while the app runs. Messages go
-to the default workspace. The status bar says how the connection is: a green
+to the default workspace. Its status bar says how the connection is: a green
 **Slack** is up, red says why it is not. A click opens the unit that hears it.
 
 ## While uplink was off

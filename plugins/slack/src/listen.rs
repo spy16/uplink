@@ -85,9 +85,9 @@ pub fn start(host: Arc<Host>) {
 fn set(host: &Host, workspace: &str, link: Link) {
     let was = std::mem::replace(
         &mut *LINK.lock().unwrap_or_else(|e| e.into_inner()),
-        link.clone(),
+        (workspace.to_string(), link.clone()),
     );
-    if was != link {
+    if was.1 != link {
         host.publish(Event::Plugin {
             workspace: workspace.to_string(),
             plugin: ID,
@@ -98,7 +98,7 @@ fn set(host: &Host, workspace: &str, link: Link) {
 #[derive(Clone)]
 pub(crate) struct State {
     host: Arc<Host>,
-    workspace: String,
+    pub(crate) workspace: String,
     /// `[slack] unit`.
     unit: Option<String>,
     pub(crate) keys: Keys,

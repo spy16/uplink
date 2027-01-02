@@ -22,8 +22,8 @@ const SKILLS: &[(&str, &str)] = &[(
     include_str!("../assets/uplink-slack/SKILL.md"),
 )];
 
-/// How the one connection is.
-static LINK: Mutex<Link> = Mutex::new(Link::Off);
+/// How the one connection is, and the workspace it feeds.
+static LINK: Mutex<(String, Link)> = Mutex::new((String::new(), Link::Off));
 
 // ===== public types =====
 
@@ -31,7 +31,7 @@ pub struct Slack;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
-    /// The plugin is off.
+    /// The plugin is off, or feeds another workspace.
     Off,
     Connecting,
     /// Handing over what was written while it was away.
@@ -46,8 +46,13 @@ pub use ui::SlackUi;
 
 // ===== public API =====
 
-pub fn link() -> Link {
-    LINK.lock().unwrap_or_else(|e| e.into_inner()).clone()
+/// How Slack's connection to `workspace` is.
+pub fn link(workspace: &str) -> Link {
+    let (fed, link) = &*LINK.lock().unwrap_or_else(|e| e.into_inner());
+    match fed == workspace {
+        true => link.clone(),
+        false => Link::Off,
+    }
 }
 
 /// Posts `text` to `channel`, in `thread` if given. With `blocks` (a JSON

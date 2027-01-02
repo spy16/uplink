@@ -14,7 +14,9 @@ impl UiPlugin for SlackUi {
     /// Whether Slack is heard.
     fn status(&self, cx: &App) -> Vec<Status> {
         let status = &appearance::get(cx).base.status;
-        let (text, color) = match crate::link() {
+        let link = crate::link(&ctx::workspace(cx));
+        let working = matches!(link, Link::Connecting | Link::Reading);
+        let (text, color) = match link {
             Link::Off => return Vec::new(),
             Link::Connecting => ("Slack: connecting".to_string(), status.working.color.0),
             Link::Reading => (
@@ -27,7 +29,7 @@ impl UiPlugin for SlackUi {
         vec![Status {
             text: text.into(),
             color,
-            working: matches!(crate::link(), Link::Connecting | Link::Reading),
+            working,
             route: Route::new(ID, "unit"),
         }]
     }

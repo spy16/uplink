@@ -37,13 +37,19 @@ impl UiPlugin for SyncUi {
             }];
         }
         let (text, color) = match (&s.error, s.synced) {
-            _ if s.running => ("Syncing".to_string(), a.base.status.working.color.0),
-            (Some(e), _) => (format!("Sync failed: {e}"), a.base.status.danger.color.0),
+            _ if s.running => ("Syncing git".to_string(), a.base.status.working.color.0),
+            (Some(e), _) => (
+                format!("Git sync failed: {e}"),
+                a.base.status.danger.color.0,
+            ),
             (None, Some(at)) => {
                 let (_, _, _, h, m) = time::civil_local(at);
-                (format!("Synced {h:02}:{m:02}"), a.base.status.ok.color.0)
+                (
+                    format!("Git synced {h:02}:{m:02}"),
+                    a.base.status.ok.color.0,
+                )
             }
-            (None, None) => ("Not synced".to_string(), a.base.text.tertiary.0),
+            (None, None) => ("Git not synced".to_string(), a.base.text.tertiary.0),
         };
         vec![Status {
             text: text.into(),
