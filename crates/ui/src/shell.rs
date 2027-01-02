@@ -27,6 +27,7 @@ actions!(
         OpenPalette,
         ToggleSidebar,
         Back,
+        Forward,
         NextWorkspace,
         Dismiss,
         ToggleBrowser,
@@ -63,6 +64,8 @@ pub struct Shell {
     screen: Option<Box<dyn AnyScreen>>,
     route: Option<Route>,
     history: Vec<Route>,
+    /// Where ⌘[ came back from, for ⌘].
+    ahead: Vec<Route>,
     /// Where you left each workspace, by name.
     left: HashMap<String, Route>,
     sidebar: bool,
@@ -120,6 +123,7 @@ impl Shell {
             screen: None,
             route: None,
             history: Vec::new(),
+            ahead: Vec::new(),
             left: HashMap::new(),
             sidebar: true,
             overlay: None,
@@ -143,6 +147,7 @@ impl Shell {
             KeyBinding::new("cmd-k", OpenPalette, None),
             KeyBinding::new("cmd-b", ToggleSidebar, None),
             KeyBinding::new("cmd-[", Back, None),
+            KeyBinding::new("cmd-]", Forward, None),
             KeyBinding::new("cmd-shift-w", NextWorkspace, None),
             KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
             KeyBinding::new("cmd-shift-l", ToggleMode, None),
@@ -171,19 +176,13 @@ impl Shell {
     }
 
     fn open(&mut self, route: Route, remember: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(plugin) = self
-            .plugins
-            .iter()
-            .find(|p| p.id() == route.plugin)
-            .cloned()
-        else {
+        let plugin = self.plugins.iter().find(|p| p.id() == route.plugin);
+        let Some(screen) = plugin.cloned().and_then(|p| p.open(&route, window, cx)) else {
             return;
         };
-        let Some(screen) = plugin.open(&route, window, cx) else {
-            return;
-        };
-        if remember && let Some(previous) = self.route.take() {
+        if let Some(previous) = self.route.take().filter(|r| remember && *r != route) {
             self.history.push(previous);
+            self.ahead.clear();
         }
         screen.focus(window, cx);
         self.screen = Some(screen);
@@ -233,6 +232,14 @@ impl Shell {
 
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(route) = self.history.pop() {
+            self.ahead.extend(self.route.clone());
+            self.open(route, false, window, cx);
+        }
+    }
+
+    fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(route) = self.ahead.pop() {
+            self.history.extend(self.route.clone());
             self.open(route, false, window, cx);
         }
     }
@@ -268,8 +275,6 @@ impl Shell {
         }
     }
 
-    /// Shows workspace `name` on the screen you last left it on; else the
-    /// page on show, if it has one; else its first page.
     /// The workspace's browser pane, made on first use.
     fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Browser> {
         let workspace = ctx::workspace(cx);
@@ -279,19 +284,23 @@ impl Shell {
             .clone()
     }
 
+    /// Shows workspace `name` on the screen you last left it on; else the
+    /// page on show, if it has one; else its first page.
     fn switch_to(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(route) = self.route.clone() {
+        let was = self.route.take();
+        if let Some(route) = was.clone() {
             self.left.insert(ctx::workspace(cx).to_string(), route);
         }
         ctx::set_workspace(name.clone(), cx);
         self.refresh_pages(cx);
         self.history.clear();
+        self.ahead.clear();
         let page = |r: &Route| self.pages.iter().any(|p| p.route == *r);
         let route = self
             .left
             .get(&*name)
             .cloned()
-            .or_else(|| self.route.clone().filter(page))
+            .or_else(|| was.filter(page))
             .or_else(|| self.pages.first().map(|p| p.route.clone()));
         if let Some(route) = route {
             self.open(route, false, window, cx);
@@ -1035,11 +1044,14 @@ fn mode_button(id: impl Into<SharedString>, a: &appearance::Appearance) -> State
         .on_click(|_, _, cx| appearance::toggle_mode(cx))
 }
 
-/// Opens `route`, remembering where you were for ⌘[.
+/// Opens `route`, remembering where you were for ⌘[. Not before the caller is
+/// done: it may be the screen on show, which this replaces.
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
-    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.open(route, true, window, cx));
-    }
+    window.defer(cx, |window, cx| {
+        if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+            shell.update(cx, |shell, cx| shell.open(route, true, window, cx));
+        }
+    });
 }
 
 /// Shows `url` in the browser pane, opening the pane.
@@ -1088,11 +1100,14 @@ pub fn dismiss(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shows another workspace, reopening the current screen in it.
+/// Shows another workspace, reopening the current screen in it; as
+/// [`navigate`], once the caller is done.
 pub fn switch_workspace(name: SharedString, window: &mut Window, cx: &mut App) {
-    if let Some(shell) = cx.global::<Nav>().0.upgrade() {
-        shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
-    }
+    window.defer(cx, |window, cx| {
+        if let Some(shell) = cx.global::<Nav>().0.upgrade() {
+            shell.update(cx, |shell, cx| shell.switch_to(name, window, cx));
+        }
+    });
 }
 
 /// The unit the screen on show is about, for the palette's `@`.
@@ -1166,6 +1181,7 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
+            .on_action(cx.listener(|this, _: &Forward, window, cx| this.forward(window, cx)))
             .on_action(
                 cx.listener(|this, _: &NextWorkspace, window, cx| this.next_workspace(window, cx)),
             )

@@ -4,6 +4,7 @@
 
 mod fences;
 mod pane;
+mod paths;
 mod refs;
 
 use std::collections::{HashMap, HashSet};
@@ -30,13 +31,14 @@ use uplink_api::core::transcript::{
     self, Agent, Entry, Outcome, Picture, Question, Tool, Transcript,
 };
 use uplink_api::core::{config, session, time};
-use uplink_api::{Attach, Locate};
+use uplink_api::{Attach, Dirs, Host, Locate};
 
 use crate::appearance::{self, Appearance};
-use crate::{ctx, widgets};
+use crate::{ctx, measure, widgets};
 
 pub use pane::{AgentPane, bindings};
-use pane::{Allow, Deny};
+use pane::{Allow, Deny, Latest, PageDown, PageUp};
+use paths::Paths;
 
 // ===== constants =====
 
@@ -91,11 +93,13 @@ pub struct Stream {
     picks: Option<(String, Vec<Vec<usize>>)>,
     /// The open question's id, and which of its questions is shown.
     shown: Option<(String, usize)>,
-    /// On a permission dialog, by the unit's hooks.
-    asking: bool,
+    /// The dialog Claude may be on, by what the unit says.
+    asking: Option<Dialog>,
     /// That dialog as the pane has it: gone once it is answered, which the
     /// hooks tell only later.
     dialog: Option<String>,
+    /// Starts the agent with what you write, while it is stopped.
+    tell: Option<Tell>,
     /// Images to send with the next message.
     attached: Vec<PathBuf>,
     /// Messages Claude has queued, and when its turn started: the
@@ -104,14 +108,41 @@ pub struct Stream {
     since: Option<i64>,
     /// Subagents at work.
     agents: Vec<Agent>,
+    /// What its messages name: whose repos, and which files.
+    names: Names,
+    /// The width of its column as last laid out.
+    width: f32,
     /// The images in your messages, decoded once, by their bytes' address.
     pictures: HashMap<usize, Arc<Image>>,
     _poll: Task<()>,
     _composer: Subscription,
 }
 
+/// What a name in a message stands for.
+#[derive(Clone)]
+pub(crate) struct Names {
+    /// Who owns a bare `repo#n`.
+    org: Option<String>,
+    /// The paths that exist.
+    paths: Arc<Paths>,
+    dirs: Dirs,
+}
+
 /// Asks for the terminal: for what the stream does not answer.
 pub struct Flip;
+
+/// A dialog Claude puts up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    /// For leave to use a tool.
+    Permission,
+    /// Before it begins: whether to trust the folder, how to resume.
+    Start,
+}
+
+/// Starts a stopped agent in a workspace with a message, or with none when
+/// that is empty.
+pub type Tell = Arc<dyn Fn(&Host, &str, &str) -> anyhow::Result<()> + Send + Sync>;
 
 // ===== public API =====
 
@@ -119,6 +150,7 @@ impl Stream {
     pub fn new(
         attach: &Attach,
         locate: Locate,
+        tell: Option<Tell>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -150,7 +182,16 @@ impl Stream {
         let transcript = Arc::new(Mutex::new(None));
         Self {
             session: attach.session.clone(),
-            _poll: poll(locate, transcript.clone(), attach.session.clone(), cx),
+            _poll: poll(locate, transcript.clone(), attach, cx),
+            names: Names {
+                org: ctx::host(cx)
+                    .core(&ctx::workspace(cx))
+                    .ok()
+                    .and_then(|w| w.org().map(str::to_string)),
+                paths: Arc::default(),
+                dirs: attach.dirs.clone(),
+            },
+            width: 0.,
             transcript,
             list,
             open: HashSet::new(),
@@ -159,8 +200,9 @@ impl Stream {
             composer,
             picks: None,
             shown: None,
-            asking: false,
+            asking: None,
             dialog: None,
+            tell,
             attached: Vec::new(),
             queued: Vec::new(),
             since: None,
@@ -170,11 +212,23 @@ impl Stream {
         }
     }
 
-    pub fn set_asking(&mut self, asking: bool, cx: &mut Context<Self>) {
+    pub fn set_dialog(&mut self, asking: Option<Dialog>, cx: &mut Context<Self>) {
         if self.asking != asking {
             self.asking = asking;
             self.dialog = None;
             cx.notify();
+        }
+    }
+
+    pub fn set_tell(&mut self, tell: Option<Tell>, cx: &mut Context<Self>) {
+        self.tell = tell;
+        cx.notify();
+    }
+
+    /// Starts the stopped agent, with nothing said.
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tell) = self.tell.clone() {
+            ctx::act(window, cx, move |host, ws| tell(host, ws, ""), |_, _, _| {});
         }
     }
 
@@ -183,6 +237,7 @@ impl Stream {
         if text.is_empty() && self.attached.is_empty() {
             return;
         }
+        let tell = self.tell.clone();
         let images = std::mem::take(&mut self.attached);
         let name = self.session.clone();
         let this = cx.entity().downgrade();
@@ -190,7 +245,17 @@ impl Stream {
         ctx::act(
             window,
             cx,
-            move |_, _| Ok(session::send_with(&name, &images, &text).map_err(|e| (e, images))),
+            move |host, ws| {
+                let sent = match tell {
+                    Some(tell) => {
+                        let paths = images.iter().map(|p| p.display().to_string());
+                        let text = paths.chain([text]).collect::<Vec<_>>().join("\n");
+                        tell(host, ws, text.trim()).map_err(|e| e.to_string())
+                    }
+                    None => session::send_with(&name, &images, &text),
+                };
+                Ok(sent.map_err(|e| (e, images)))
+            },
             move |sent, window, cx| {
                 let failed = this.update(cx, |this, cx| match sent {
                     Ok(()) => {
@@ -278,11 +343,31 @@ impl Stream {
         self.dialog.as_ref().filter(|_| self.question().is_none())
     }
 
-    /// Answers the permission prompt on show, once.
-    fn reply(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.permission().is_none() {
-            return cx.propagate();
+    /// ⌘↵ and ⌘.: yes or no to the dialog on show. ⌘↵ starts a stopped agent
+    /// too, while there is nothing to send.
+    fn verdict(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let nothing = self.attached.is_empty() && self.composer.read(cx).value().trim().is_empty();
+        if yes && nothing && self.tell.is_some() {
+            return self.resume(window, cx);
         }
+        let Some(dialog) = self.permission() else {
+            return cx.propagate();
+        };
+        let keys = match self.asking {
+            Some(Dialog::Start) => {
+                let listed = session::choices(dialog);
+                let (ok, no) = verdicts(&listed);
+                let pick = if yes { ok } else { no };
+                pick.map(|i| listed[i].keys.clone())
+            }
+            _ => None,
+        };
+        let plain = if yes { ALLOW } else { DENY };
+        self.reply(keys.unwrap_or(vec![plain.into()]), window, cx);
+    }
+
+    /// Answers the dialog on show, once.
+    fn reply(&mut self, keys: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.dialog.take();
         let name = self.session.clone();
         ctx::act(
@@ -294,7 +379,7 @@ impl Stream {
                     session::dialog(&name) == shown,
                     "Claude's prompt has changed: read it again"
                 );
-                session::press(&name, &[key.to_string()]).map_err(anyhow::Error::msg)?;
+                session::press(&name, &keys).map_err(anyhow::Error::msg)?;
                 std::thread::sleep(ANSWERED);
                 host.core(ws)?.settle();
                 Ok(())
@@ -305,6 +390,9 @@ impl Stream {
     }
 
     fn question(&self) -> Option<Tool> {
+        if self.tell.is_some() {
+            return None;
+        }
         self.transcript.lock().ok()?.as_ref()?.question().cloned()
     }
 
@@ -387,7 +475,7 @@ impl Stream {
                 } else {
                     a.base.stream.block_gap
                 };
-                return frame(head.expect("the run's first entry"), gap, &a);
+                return frame(head.expect("the run's first entry"), gap, self.width, &a);
             }
         }
         let gap = match (entry.as_ref().is_some_and(step), close) {
@@ -406,13 +494,13 @@ impl Stream {
                 .child(fences::markdown(
                     SharedString::from(format!("says-{ix}")),
                     &text,
-                    ctx::host(cx)
-                        .core(&ctx::workspace(cx))
-                        .ok()
-                        .and_then(|w| w.org()),
+                    &self.names,
                 ))
                 .into_any_element(),
             Some(Entry::Thinking(text)) => self.thinking(ix, text, &a, cx),
+            Some(Entry::Tool(tool)) if self.question().is_some_and(|q| q.id == tool.id) => {
+                self.render_question(&tool, &a, cx).into_any_element()
+            }
             Some(Entry::Tool(tool)) => self.tool(ix, tool, &a, cx),
             Some(Entry::Note(text)) => note(text, &a),
             None => div().into_any_element(),
@@ -429,6 +517,7 @@ impl Stream {
                 None => body,
             },
             gap,
+            self.width,
             &a,
         )
     }
@@ -582,7 +671,14 @@ impl Stream {
                 .child(div().text_color(s.ok.color.0).child(format!("+{added}")))
                 .child(div().text_color(s.danger.color.0).child(format!("−{gone}")))
         });
-        let header = row(SharedString::from(format!("tool-{ix}")), a)
+        let group = SharedString::from(format!("tool-{ix}"));
+        let copy = subject(&tool).map(|text| {
+            widgets::copy(format!("copy-{ix}"), text)
+                .invisible()
+                .group_hover(group.clone(), |el| el.visible())
+        });
+        let header = row(group.clone(), a)
+            .group(group)
             .child(gutter(glyph.into_any_element(), a))
             .child(
                 div()
@@ -602,12 +698,13 @@ impl Stream {
                     .truncate()
                     .child(arg),
             )
+            .children(copy)
             .children(counts)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(ix, cx)));
         let todos = (tool.name == "TodoWrite").then(|| todos(&tool.input, a));
         let full = self.full.contains(&ix);
         let (blocks, hidden) = match open {
-            true => detail(ix, &tool, full, a),
+            true => detail(ix, &tool, full, &self.names, a),
             false => (Vec::new(), 0),
         };
         let more = (open && (hidden > 0 || full)).then(|| {
@@ -653,6 +750,19 @@ impl Stream {
         self.list.set_follow_mode(FollowMode::Tail);
     }
 
+    /// Scrolls most of a view, down or up (-1).
+    fn page(&self, way: f32, cx: &mut Context<Self>) {
+        let view = self.list.viewport_bounds().size.height;
+        // At the end the list counts from below its last entry, not from the
+        // top of what is in view.
+        let past = match self.list.logical_scroll_top().item_ix >= self.list.item_count() {
+            true => view,
+            false => px(0.),
+        };
+        self.list.scroll_by(view * 0.85 * way - past);
+        cx.notify();
+    }
+
     /// Scrolls to the message of yours before (`back`) or after the top
     /// entry in view.
     fn turn(&self, back: bool) {
@@ -675,13 +785,12 @@ impl Stream {
         });
     }
 
-    /// Page keys, turn jumps and ⌃C, ahead of the composer. ⌃C stops the
+    /// Turn jumps and ⌃C, ahead of the composer. ⌃C stops the
     /// turn under way, or clears the composer, as it does in Claude Code;
     /// otherwise it is left alone, since a second one there quits.
     fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
-        let page = self.list.viewport_bounds().size.height * 0.85;
         let empty = self.composer.read(cx).value().is_empty();
         let ctrl = m.control && !m.platform && !m.alt && !m.shift;
         match k.key.as_str() {
@@ -689,18 +798,16 @@ impl Stream {
             "c" if ctrl && !empty => self
                 .composer
                 .update(cx, |c, cx| c.set_value("", window, cx)),
-            "pageup" if !m.modified() => self.list.scroll_by(-page),
-            "pagedown" if !m.modified() => self.list.scroll_by(page),
             "up" if m.alt && !m.platform => self.turn(true),
             "down" if m.alt && !m.platform => self.turn(false),
-            "down" if m.platform && empty => self.jump(),
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    /// The open question, as choices to pick and send.
+    /// The open question, as choices to pick and send. It stands where Claude
+    /// asked it, so what led to it can be read before answering.
     fn render_question(&self, tool: &Tool, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let questions = transcript::questions(&tool.input);
         let picks = self
@@ -768,12 +875,37 @@ impl Stream {
     /// A permission prompt, shown as the pane has it.
     fn render_permission(&self, dialog: &str, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let allow = widgets::button("allow", "Allow", "⌘↵", true, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.reply(ALLOW, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.verdict(true, window, cx)));
         let deny = widgets::button("deny", "Deny", "⌘.", false, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.reply(DENY, window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.verdict(false, window, cx)));
+        let listed = session::choices(dialog);
+        let (title, answers) = match self.asking {
+            Some(Dialog::Start) if !listed.is_empty() => {
+                let (yes, no) = verdicts(&listed);
+                let answers: Vec<_> = listed
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let key = match Some(i) {
+                            i if i == yes => "⌘↵",
+                            i if i == no => "⌘.",
+                            _ => "",
+                        };
+                        let id = SharedString::from(format!("choice-{i}"));
+                        widgets::button(id, &c.label, key, Some(i) == yes, cx).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.reply(c.keys.clone(), window, cx)
+                            }),
+                        )
+                    })
+                    .collect();
+                ("Claude asks before it starts", answers)
+            }
+            _ => ("Claude asks for permission", vec![allow, deny]),
+        };
         dock(
             IconName::TriangleAlert,
-            "Claude asks for permission",
+            title,
             a.base.status.warn.color.0,
             a,
         )
@@ -785,13 +917,16 @@ impl Stream {
                 .child(code("permission-prompt", dialog, None, a).0),
         )
         .child(actions(
-            div().flex().gap(px(8.)).child(allow).child(deny),
+            div().flex().flex_wrap().gap(px(8.)).children(answers),
             cx,
         ))
     }
 
     /// What the turn under way is doing: the tool it waits on, or thinking.
     fn activity(&self) -> String {
+        if self.question().is_some() {
+            return "Waiting for your answer".into();
+        }
         let last = self
             .transcript
             .lock()
@@ -879,7 +1014,7 @@ impl Stream {
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
         let field = div()
             .w_full()
-            .max_w(px(a.base.stream.measure))
+            .max_w(px(self.width))
             .pl(px(14.))
             .pr(px(8.))
             .py(px(8.))
@@ -942,8 +1077,12 @@ impl Stream {
             .child(field)
     }
 
-    /// The turn under way, its subagents and what waits for it, as one bar.
-    fn render_activity(&self, a: &Appearance, cx: &App) -> Option<Div> {
+    /// The turn under way, its subagents and what waits for it, as one bar;
+    /// or that the agent is stopped.
+    fn render_activity(&self, a: &Appearance, cx: &mut Context<Self>) -> Option<Div> {
+        if self.tell.is_some() {
+            return Some(self.render_stopped(a, cx));
+        }
         // Left over from a turn that ended oddly, a message is not waiting.
         let queued = self.queued.iter().filter(|_| self.since.is_some());
         let line = || {
@@ -1053,11 +1192,33 @@ impl Stream {
         (!lines.is_empty()).then(|| {
             a.text(div(), &a.base.text_style.meta)
                 .w_full()
-                .max_w(px(a.base.stream.measure))
+                .max_w(px(self.width))
                 .flex()
                 .flex_col()
                 .children(lines)
         })
+    }
+}
+
+impl Stream {
+    fn render_stopped(&self, a: &Appearance, cx: &mut Context<Self>) -> Div {
+        a.text(div(), &a.base.text_style.meta)
+            .w_full()
+            .max_w(px(self.width))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .text_color(a.base.text.secondary.0)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("The agent is not running. A message starts it again."),
+            )
+            .child(
+                widgets::button("resume", "Resume agent", "⌘↵", false, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
+            )
     }
 }
 
@@ -1072,15 +1233,16 @@ impl Focusable for Stream {
 impl Render for Stream {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = appearance::get(cx);
+        let width = measure::of(a.base.stream.measure, cx);
+        if self.width != width {
+            self.width = width;
+            self.list.remeasure();
+        }
         let empty = self.list.item_count() == 0;
         let read = self.transcript.lock().is_ok_and(|t| t.is_some());
-        let ask = match self.question() {
-            Some(tool) => Some(self.render_question(&tool, &a, cx)),
-            None => self
-                .dialog
-                .clone()
-                .map(|d| self.render_permission(&d, &a, cx)),
-        };
+        let asks = self.question().is_some();
+        let permission = self.permission().cloned();
+        let permission = permission.map(|d| self.render_permission(&d, &a, cx));
         let activity = self.render_activity(&a, cx);
         let composer = self.render_composer(window, &a, cx);
         let behind = self.list.is_scrolled_to_end() == Some(false);
@@ -1108,7 +1270,7 @@ impl Render for Stream {
                         .text_color(a.base.text.secondary.0)
                         .hover(|el| el.text_color(a.base.text.primary.0))
                         .child(Icon::new(IconName::ArrowDown).size(px(13.)))
-                        .child("Latest")
+                        .child(if asks { "Claude asks" } else { "Latest" })
                         .child(widgets::keycap("⌘↓", cx)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1116,7 +1278,7 @@ impl Render for Stream {
                     cx.notify();
                 }))
         });
-        let column = |el: Div| el.w_full().max_w(px(a.base.stream.measure));
+        let column = |el: Div| el.w_full().max_w(px(width));
         div()
             .size_full()
             .flex()
@@ -1127,8 +1289,18 @@ impl Render for Stream {
                 el.rounded_b(px(a.frame.radius.panel - a.frame.panel.border_width))
             })
             .capture_key_down(cx.listener(Self::keys))
-            .on_action(cx.listener(|this, _: &Allow, w, cx| this.reply(ALLOW, w, cx)))
-            .on_action(cx.listener(|this, _: &Deny, w, cx| this.reply(DENY, w, cx)))
+            .on_action(cx.listener(|this, _: &Allow, w, cx| this.verdict(true, w, cx)))
+            .on_action(cx.listener(|this, _: &Deny, w, cx| this.verdict(false, w, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.page(-1., cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page(1., cx)))
+            .on_action(cx.listener(|this, _: &Latest, _, cx| {
+                // With a draft the key moves in it.
+                if !this.composer.read(cx).value().is_empty() {
+                    return cx.propagate();
+                }
+                this.jump();
+                cx.notify();
+            }))
             .child(div().relative().flex_1().min_h_0().pt(px(16.)).map(|el| {
                 if empty {
                     el.flex()
@@ -1147,6 +1319,11 @@ impl Render for Stream {
                         )
                         .size_full(),
                     )
+                    .child(measure::edges(
+                        a.base.stream.measure,
+                        a.base.stream.pad_x,
+                        cx,
+                    ))
                     .child(Scrollbar::vertical(&self.list))
                     .children(latest)
                 }
@@ -1161,7 +1338,7 @@ impl Render for Stream {
                     .items_center()
                     .gap(px(8.))
                     .children(activity)
-                    .children(ask.map(column)),
+                    .children(permission.map(column)),
             )
             .child(composer)
     }
@@ -1174,16 +1351,20 @@ impl Render for Stream {
 fn poll(
     locate: Locate,
     transcript: Arc<Mutex<Option<Transcript>>>,
-    name: String,
+    attach: &Attach,
     cx: &mut Context<Stream>,
 ) -> Task<()> {
     let host = ctx::host(cx);
     let ws = ctx::workspace(cx).to_string();
+    let (name, dirs) = (attach.session.clone(), attach.dirs.clone());
     cx.spawn(async move |this, cx| {
-        for tick in 0u32.. {
-            let Ok(asking) = this.read_with(cx, |s, _| s.asking) else {
+        let mut tick = 0u32;
+        loop {
+            let state = this.read_with(cx, |s, _| (s.asking.is_some(), s.names.paths.clone()));
+            let Ok((asking, known)) = state else {
                 return;
             };
+            let dirs = dirs.clone();
             let (host, ws, locate, t, name) = (
                 host.clone(),
                 ws.clone(),
@@ -1191,10 +1372,10 @@ fn poll(
                 transcript.clone(),
                 name.clone(),
             );
-            let (first, count, tail, dialog, queued, since, agents) = cx
+            let (first, count, tail, dialog, queued, since, agents, paths) = cx
                 .background_executor()
                 .spawn(async move {
-                    let path = (tick % RELOCATE == 0).then(|| locate(&host, &ws));
+                    let path = tick.is_multiple_of(RELOCATE).then(|| locate(&host, &ws));
                     let held = t
                         .lock()
                         .ok()
@@ -1219,6 +1400,15 @@ fn poll(
                     };
                     let entries = guard.as_ref().map_or(&[][..], |t| &t.entries[..]);
                     let count = entries.len();
+                    let paths = first.map(|f| {
+                        let (mut paths, dirs) = ((*known).clone(), dirs());
+                        for entry in entries.iter().skip(f) {
+                            if let Entry::Says(text) = entry {
+                                paths::find(text, &dirs, &mut paths);
+                            }
+                        }
+                        Arc::new(paths)
+                    });
                     // A run of steps that grows or ends folds anew, from its start.
                     let first = first.map(|f| match f.checked_sub(1) {
                         Some(last) => run(entries, last).start.min(f),
@@ -1231,7 +1421,8 @@ fn poll(
                         .as_ref()
                         .map(|t| (t.queued.clone(), t.since))
                         .unwrap_or_default();
-                    let agents = (tick % AGENTS == 0)
+                    let agents = tick
+                        .is_multiple_of(AGENTS)
                         .then(|| guard.as_ref().map(Transcript::agents).unwrap_or_default());
                     drop(guard);
                     // No hook says that you stopped the turn.
@@ -1242,10 +1433,18 @@ fn poll(
                         ws.settle();
                     }
                     let dialog = asking.then(|| session::dialog(&name)).flatten();
-                    (first, count, tail, dialog, queued, since, agents)
+                    (first, count, tail, dialog, queued, since, agents, paths)
                 })
                 .await;
+            tick += 1;
             let applied = this.update(cx, |s, cx| {
+                // What a stopped agent was doing, it is not doing now.
+                let stopped = s.tell.is_some();
+                let since = since.filter(|_| !stopped);
+                let agents = agents.map(|a| if stopped { Vec::new() } else { a });
+                if let Some(paths) = paths {
+                    s.names.paths = paths;
+                }
                 let shown = s.list.item_count();
                 if let Some(first) = first {
                     let first = first.min(shown);
@@ -1378,20 +1577,34 @@ fn gutter(glyph: AnyElement, a: &Appearance) -> Div {
 }
 
 /// An entry in the stream's column, `gap` above the next.
-fn frame(body: AnyElement, gap: f32, a: &Appearance) -> AnyElement {
+fn frame(body: AnyElement, gap: f32, width: f32, a: &Appearance) -> AnyElement {
     div()
         .w_full()
         .flex()
         .justify_center()
         .px(px(a.base.stream.pad_x))
         .pb(px(gap))
-        .child(div().w_full().max_w(px(a.base.stream.measure)).child(body))
+        .child(div().w_full().max_w(px(width)).child(body))
         .into_any_element()
 }
 
-/// Thoughts and tool calls: what an agent does between what it says.
+/// Which of a dialog's choices say yes, for ⌘↵, and no, for ⌘.
+fn verdicts(listed: &[session::Choice]) -> (Option<usize>, Option<usize>) {
+    let no = |c: &session::Choice| c.label.starts_with("No");
+    (
+        listed.iter().position(|c| !no(c)),
+        listed.iter().position(no),
+    )
+}
+
+/// Thoughts and tool calls: what an agent does between what it says. An open
+/// question is something it says.
 fn step(entry: &Entry) -> bool {
-    matches!(entry, Entry::Thinking(_) | Entry::Tool(_))
+    match entry {
+        Entry::Thinking(_) => true,
+        Entry::Tool(tool) => !tool.asks(),
+        _ => false,
+    }
 }
 
 /// The run of steps `ix` is in, or `ix` alone when it is not a step.
@@ -1443,7 +1656,20 @@ fn summary(tool: &Tool) -> (IconName, String) {
 
 /// What a tool was given and what it returned, for its open card, and how
 /// many lines of it the clamp hides.
-fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement>, usize) {
+/// The command a step ran or the file it was on, to copy.
+fn subject(tool: &Tool) -> Option<String> {
+    let keys = ["command", "file_path", "notebook_path", "url", "path"];
+    let text = keys.iter().find_map(|k| tool.input.get(*k)?.as_str())?;
+    (!text.trim().is_empty()).then(|| text.to_string())
+}
+
+fn detail(
+    ix: usize,
+    tool: &Tool,
+    full: bool,
+    names: &Names,
+    a: &Appearance,
+) -> (Vec<AnyElement>, usize) {
     let input = &tool.input;
     let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
     let clamp = (!full).then_some(a.base.stream.clamp_lines);
@@ -1491,7 +1717,7 @@ fn detail(ix: usize, tool: &Tool, full: bool, a: &Appearance) -> (Vec<AnyElement
             fences::markdown(
                 SharedString::from(format!("prompt-{ix}")),
                 text("prompt"),
-                None,
+                names,
             )
             .into_any_element(),
         ),
@@ -1575,6 +1801,8 @@ fn todos(input: &Value, a: &Appearance) -> Div {
 
 /// `text` in a well, its first `clamp` lines when given, and how many lines
 /// that hides.
+/// Text in a well, its first lines, with a button to copy all of it; and how
+/// many lines are left out.
 fn code(
     id: impl Into<SharedString>,
     text: &str,
@@ -1587,15 +1815,26 @@ fn code(
         true => text.lines().take(keep).collect::<Vec<_>>().join("\n"),
         false => text.to_string(),
     };
+    let id = id.into();
+    let whole = text.strip_prefix("$ ").unwrap_or(text).to_string();
+    let copy = widgets::copy(format!("{id}-copy"), whole)
+        .absolute()
+        .top(px(5.))
+        .right(px(5.))
+        .invisible()
+        .group_hover(id.clone(), |el| el.visible());
     let el = a
         .text(div(), &a.base.text_style.code)
-        .id(id.into())
+        .id(id.clone())
+        .group(id)
+        .relative()
         .px(px(12.))
         .py(px(8.))
         .rounded(px(a.frame.radius.control))
         .bg(a.base.surface.well.0)
         .text_color(a.base.text.secondary.0)
         .child(shown)
+        .child(copy)
         .into_any_element();
     (el, total - keep)
 }
@@ -1786,7 +2025,7 @@ fn radio(on: bool, a: &Appearance) -> Div {
         })
 }
 
-/// A panel above the composer for what Claude waits on.
+/// A card for what Claude waits on.
 fn dock(icon: IconName, title: &str, color: gpui::Hsla, a: &Appearance) -> Div {
     div()
         .p(px(14.))

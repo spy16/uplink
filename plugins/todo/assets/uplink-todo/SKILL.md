@@ -26,7 +26,7 @@ uplink todo run <id>                       # an agent's or a command's, now
 | --- | --- |
 | `--after <when>` | when it can start; an agent's or a command's happens then |
 | `--before <when>` | the person is late after this; a day alone means 6pm |
-| `--every <when>` | repeats: `"friday 5pm"`, `"weekday 9:30"`, `2h`, or cron |
+| `--every <when>` | repeats: `"friday 5pm"`, `"weekday 9:30"`, `2h`, or cron; `"3h until friday"` ends |
 | `--kind review\|answer\|do` | the person's: below |
 | `--priority high\|low` | leave out for normal |
 | `--from @name` | who asked |

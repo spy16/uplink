@@ -8,6 +8,10 @@ use uplink_api::{Event, Host, Plugin};
 pub const ID: &str = "sync";
 /// How often the loop looks for a workspace that is due.
 const STEP: Duration = Duration::from_secs(15);
+/// How often one that does not sync is looked at, and how long its changes may
+/// wait before the status bar says so.
+const LOOK: i64 = 30 * 60_000;
+const WAIT: i64 = 3 * 86_400_000;
 
 /// Each workspace's last pass, by name.
 static STATES: Mutex<BTreeMap<String, State>> = Mutex::new(BTreeMap::new());
@@ -21,6 +25,9 @@ pub struct State {
     pub synced: Option<i64>,
     /// Why the last pass failed; a clean one clears it.
     pub error: Option<String>,
+    /// How many files wait to be committed, and since when, in a workspace
+    /// that does not sync: only once that is too long.
+    pub waiting: Option<(usize, i64)>,
     started: i64,
 }
 
@@ -34,8 +41,12 @@ impl Plugin for Sync {
         std::thread::spawn(move || {
             loop {
                 let names: Vec<String> = host.each().map(|(n, _)| n.to_string()).collect();
-                for name in names.iter().filter(|n| due(&host, n)) {
-                    run(&host, name);
+                for name in &names {
+                    if due(&host, name) {
+                        run(&host, name);
+                    } else if !on(&host, name) {
+                        look(&host, name);
+                    }
                 }
                 std::thread::sleep(STEP);
             }
@@ -71,6 +82,30 @@ fn due(host: &Host, ws: &str) -> bool {
     !s.running && time::now_ms() - s.started >= every
 }
 
+/// Sees how long the changes of a workspace that does not sync wait.
+fn look(host: &Host, ws: &str) {
+    let Some(w) = host.core(ws).ok().filter(|w| !w.switched_off(ID)) else {
+        return;
+    };
+    let now = time::now_ms();
+    if now - state(ws).started < LOOK {
+        return;
+    }
+    let waiting = w.uncommitted().filter(|(_, since)| now - since >= WAIT);
+    let news = {
+        let mut states = STATES.lock().unwrap();
+        let s = states.entry(ws.to_string()).or_default();
+        s.started = now;
+        std::mem::replace(&mut s.waiting, waiting) != waiting
+    };
+    if news {
+        host.publish(Event::Plugin {
+            workspace: ws.to_string(),
+            plugin: ID,
+        });
+    }
+}
+
 fn run(host: &Host, ws: &str) {
     {
         let mut states = STATES.lock().unwrap();
@@ -100,6 +135,7 @@ fn run(host: &Host, ws: &str) {
             Ok(_) => {
                 s.synced = Some(time::now_ms());
                 s.error = None;
+                s.waiting = None;
             }
             Err(e) => {
                 eprintln!("uplink: {ws}: sync: {e}");

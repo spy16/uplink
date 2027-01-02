@@ -14,7 +14,7 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Icon, IconName};
 use uplink_api::Host;
-use uplink_ui::{appearance, ctx, navigate, report, unit_route};
+use uplink_ui::{appearance, ctx, measure, navigate, report, unit_route, widgets};
 
 use crate::api::{self, Backlink};
 
@@ -194,28 +194,34 @@ impl Render for Doc {
             let dir = self.dir.clone();
             let follow = self.follow.clone();
             let markdown = TextView::markdown("note-md", self.text.clone())
+                .code_block_actions(|block, _, _| widgets::copy("copy", block.code()))
                 .on_link_click(move |url, _, window, cx| open_link(url, &dir, &follow, window, cx));
+            let page = div()
+                .id("note-preview")
+                .size_full()
+                .overflow_y_scroll()
+                .pt(px(44.))
+                .pb(px(32.))
+                .flex()
+                .justify_center()
+                .items_start()
+                .child(
+                    a.text(div(), &a.base.text_style.prose)
+                        .w_full()
+                        .max_w(px(measure::of(PROSE, cx)))
+                        .px(px(24.))
+                        .child(markdown)
+                        .when(!self.backlinks.is_empty(), |el| {
+                            el.child(self.linked_from(cx))
+                        }),
+                );
             return root.child(
                 div()
-                    .id("note-preview")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .pt(px(44.))
-                    .pb(px(32.))
-                    .flex()
-                    .justify_center()
-                    .items_start()
-                    .child(
-                        a.text(div(), &a.base.text_style.prose)
-                            .w_full()
-                            .max_w(px(PROSE))
-                            .px(px(24.))
-                            .child(markdown)
-                            .when(!self.backlinks.is_empty(), |el| {
-                                el.child(self.linked_from(cx))
-                            }),
-                    ),
+                    .child(page)
+                    .child(measure::edges(PROSE, 0., cx)),
             );
         }
         let at = self.editor.read(cx).cursor_position();
@@ -223,21 +229,28 @@ impl Render for Doc {
         let editor = &a.base.text_style.editor;
         root.child(
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .pt(px(24.))
                 .flex()
                 .justify_center()
+                .child(measure::edges(SOURCE, 0., cx))
                 .child(
-                    div().w_full().max_w(px(SOURCE)).px(px(24.)).h_full().child(
-                        Editor::new(&self.editor)
-                            .h_full()
-                            .appearance(false)
-                            .bordered(false)
-                            .font_family(a.mono.clone())
-                            .text_size(px(editor.size))
-                            .line_height(px(editor.line_px.unwrap_or(27.))),
-                    ),
+                    div()
+                        .w_full()
+                        .max_w(px(measure::of(SOURCE, cx)))
+                        .px(px(24.))
+                        .h_full()
+                        .child(
+                            Editor::new(&self.editor)
+                                .h_full()
+                                .appearance(false)
+                                .bordered(false)
+                                .font_family(a.mono.clone())
+                                .text_size(px(editor.size))
+                                .line_height(px(editor.line_px.unwrap_or(27.))),
+                        ),
                 ),
         )
         .child(

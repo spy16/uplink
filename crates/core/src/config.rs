@@ -360,6 +360,17 @@ pub fn resolve_root(flag: Option<&Path>) -> Option<PathBuf> {
     Config::load(None).default_root()
 }
 
+/// Why the file at `path` cannot be read as a config, if it cannot.
+pub fn fault(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let why = toml::from_str::<Config>(&raw).err()?;
+    let line = why
+        .span()
+        .map(|s| raw[..s.start.min(raw.len())].lines().count().max(1));
+    let at = line.map_or(String::new(), |n| format!("line {n}: "));
+    Some(format!("{at}{}", why.message()))
+}
+
 /// Whether two configured paths name the same directory.
 pub fn same(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| {

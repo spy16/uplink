@@ -65,6 +65,9 @@ pub struct Todo {
     /// Cron, or `@every 1h`: once done it moves on to its next time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repeat: Option<String>,
+    /// It stops repeating after this.
+    #[serde(default, with = "stamp", skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
     /// uplink could not tell or run it the last time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
@@ -189,33 +192,58 @@ impl Todo {
         }
     }
 
-    /// Makes it repeat, `friday 5pm`, `weekday`, `2h` or cron, and puts it on
-    /// its first time. A day with no time takes the time it has. Nothing stops
-    /// it repeating.
+    /// How it repeats, in words: `every Fri 17:00`, `every 3h until Fri`.
+    pub fn repeats(&self, now: i64) -> Option<String> {
+        let every = repeats(self.repeat.as_deref()?);
+        Some(match self.until {
+            Some(at) => format!("{every} until {}", self::until(at, now)),
+            None => every,
+        })
+    }
+
+    /// Makes it repeat, `friday 5pm`, `weekday`, `2h until friday` or cron, and
+    /// puts it on its first time. A day with no time takes the time it has.
+    /// Nothing stops it repeating.
     pub fn every(&mut self, raw: &str, now: i64) -> Result<()> {
         if raw.trim().is_empty() {
-            self.repeat = None;
+            (self.repeat, self.until) = (None, None);
             return Ok(());
         }
+        let lower = raw.to_lowercase();
+        let (raw, until) = match lower.split_once(" until ") {
+            Some((every, end)) => match crate::line::end(end, now) {
+                Some(at) => (every, Some(at)),
+                None => bail!("not a time: {end}"),
+            },
+            None => (raw, None),
+        };
         let repeat = crate::line::cadence(raw, self.after)
             .with_context(|| format!("not a repeat: {raw}. Say friday 5pm, weekday, 2h or cron"))?;
         let from = self.after.filter(|a| *a > now);
         let at = crate::line::next(&repeat, from, now).context("it never comes")?;
+        if until.is_some_and(|until| until < at) {
+            bail!("it would end before its first time");
+        }
         while self.before.is_some_and(|b| b <= at) {
             self.before = self.before.map(|b| b + DAY);
         }
-        (self.after, self.repeat) = (Some(at), Some(repeat));
+        (self.after, self.repeat, self.until) = (Some(at), Some(repeat), until);
         Ok(())
     }
 
     /// Moves a repeating todo on to its first time after `past`, with its
-    /// deadline as far behind; false for one that does not repeat.
+    /// deadline as far behind; false for one that does not repeat, or not any
+    /// more.
     pub(crate) fn advance(&mut self, past: i64) -> bool {
         let next = self
             .repeat
             .as_deref()
             .and_then(|r| crate::line::next(r, None, past));
-        let Some(at) = next else { return false };
+        let ended = |at: &i64| self.until.is_some_and(|until| *at > until);
+        let Some(at) = next.filter(|at| !ended(at)) else {
+            (self.repeat, self.until) = (None, None);
+            return false;
+        };
         self.before = self.before.map(|b| at + b - self.after.unwrap_or(b));
         self.after = Some(at);
         true
@@ -336,8 +364,12 @@ pub fn log(host: &Host, ws: &str) -> Result<Vec<Entry>> {
 }
 
 /// Adds `todo` under an id of its own, which it returns.
-pub fn add(host: &Host, ws: &str, mut todo: Todo) -> Result<u32> {
-    let w = host.core(ws)?;
+pub fn add(host: &Host, ws: &str, todo: Todo) -> Result<u32> {
+    put(host.core(ws)?, todo)
+}
+
+/// [`add`], for a workspace no host knows yet.
+pub fn put(w: &Workspace, mut todo: Todo) -> Result<u32> {
     open_unit(w, &todo)?;
     todo.tidy()?;
     let _lock = lock(w)?;
@@ -604,6 +636,15 @@ fn moment(ms: i64, now: i64) -> String {
     }
 }
 
+/// The last day something repeats, and the time when it is not the whole day.
+fn until(ms: i64, now: i64) -> String {
+    match (moment(ms, now), clock(ms)) {
+        (_, c) if c == "23:59" && day(ms) == day(now) => "tonight".into(),
+        (m, c) if c == "23:59" => m.trim_end_matches(&c).trim_end().to_string(),
+        (m, _) => m,
+    }
+}
+
 mod stamp {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
     use uplink_api::core::time;
@@ -712,6 +753,24 @@ mod tests {
         assert!(t.advance(at), "ticked early");
         assert_eq!(t.after, Some(at + DAY));
         assert!(t.every("blue moon", now).is_err());
+    }
+
+    #[test]
+    fn a_repeat_can_end() {
+        let now = noon();
+        let mut t = todo(1, None, None, Priority::Normal);
+        t.every("3h until tomorrow", now).unwrap();
+        assert_eq!(t.repeats(now).unwrap(), "every 3h until tomorrow");
+        assert!(t.advance(now + 30 * HOUR), "15:00 on the day it ends");
+        assert!(!t.advance(now + 34 * HOUR), "past midnight");
+        assert_eq!((t.repeat.clone(), t.until), (None, None));
+        let fresh = |raw: &str| {
+            let mut t = todo(1, None, None, Priority::Normal);
+            t.every(raw, now).map(|()| t.repeats(now).unwrap())
+        };
+        assert_eq!(fresh("2h until 5pm").unwrap(), "every 2h until 17:00");
+        assert!(fresh("6h until 5pm").is_err(), "ends before it starts");
+        assert!(fresh("2h until whenever").is_err());
     }
 
     #[test]

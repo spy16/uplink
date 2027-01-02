@@ -138,6 +138,11 @@ impl Terminal {
         self.focus_handle.clone()
     }
 
+    /// Its command has ended.
+    pub fn exited(&self) -> bool {
+        self.exited
+    }
+
     /// Called by the element each frame with the grid its bounds fit.
     pub(crate) fn set_grid(
         &mut self,

@@ -162,7 +162,7 @@ impl Transcript {
                 Entry::Tool(t) if t.name == ASK_TOOL => Some(t),
                 _ => None,
             })
-            .filter(|t| t.result.is_none())
+            .filter(|t| t.asks())
     }
 
     /// The subagents at work, oldest first, from the `subagents` folder
@@ -297,6 +297,13 @@ impl Transcript {
             text: clip(output(&b["content"])),
         });
         Some(at)
+    }
+}
+
+impl Tool {
+    /// Whether it is a question to you with no answer yet.
+    pub fn asks(&self) -> bool {
+        self.name == ASK_TOOL && self.result.is_none()
     }
 }
 

@@ -1,6 +1,8 @@
 //! One unit: a strip of where it stands, then its agent's session and a
 //! shell in its folder, a tab each. Its brief shows in the side pane.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, Focusable, Hsla, SharedString,
     Task, Window, actions, div, point, prelude::*, px,
@@ -11,7 +13,7 @@ use uplink_api::{Turn, UnitPr, UnitView};
 
 use super::commands;
 use crate::appearance::{self, Appearance, Surface, TabStyle};
-use crate::stream::AgentPane;
+use crate::stream::{AgentPane, Dialog, Tell};
 use crate::terminal::Terminal;
 use crate::{Hint, Screen, ctx, fmt, widgets};
 
@@ -54,14 +56,17 @@ impl UnitScreen {
             _events: events,
         };
         screen.reload(window, cx);
-        screen.mark_seen(cx);
-        cx.on_release(|this, cx| this.mark_seen(cx)).detach();
+        // By the time it goes, another workspace may be on show.
+        let ws = ctx::workspace(cx);
+        screen.mark_seen(&ws, cx);
+        cx.on_release(move |this, cx| this.mark_seen(&ws, cx))
+            .detach();
         screen
     }
 
     /// What changed while you were here is not new when you leave.
-    fn mark_seen(&self, cx: &App) {
-        let (host, ws, slug) = (ctx::host(cx), ctx::workspace(cx), self.slug.clone());
+    fn mark_seen(&self, ws: &SharedString, cx: &App) {
+        let (host, ws, slug) = (ctx::host(cx), ws.clone(), self.slug.clone());
         cx.background_executor()
             .spawn(async move {
                 if let Ok(units) = host.units(&ws) {
@@ -71,7 +76,6 @@ impl UnitScreen {
             .detach();
     }
 
-    /// A newly attached agent takes the keyboard while the screen still holds it.
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let slug = self.slug.clone();
         self.loading = ctx::load_in(
@@ -81,15 +85,13 @@ impl UnitScreen {
             |this, view, window, cx| {
                 match view {
                     Ok(view) => {
-                        if view.live && this.agent.is_none() {
-                            this.attach(window, cx);
-                            if this.tab == Tab::Agent && this.focus_handle.is_focused(window) {
-                                this.set_tab(Tab::Agent, window, cx);
-                            }
-                        }
+                        this.attach(&view, window, cx);
                         if let Some(agent) = &this.agent {
-                            let asking = view.turn == Turn::Asking;
-                            agent.update(cx, |p, cx| p.set_asking(asking, cx));
+                            let dialog = match view.turn == Turn::Asking {
+                                true => Some(Dialog::Permission),
+                                false => view.starting.then_some(Dialog::Start),
+                            };
+                            agent.update(cx, |p, cx| p.set_dialog(dialog, cx));
                         }
                         this.view = Some(view);
                     }
@@ -100,18 +102,50 @@ impl UnitScreen {
         );
     }
 
-    fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Brings the agent's pane in line with the agent: attached while it
+    /// runs, its conversation alone while it does not.
+    fn attach(&mut self, view: &UnitView, window: &mut Window, cx: &mut Context<Self>) {
+        let attached = self.agent.as_ref().is_some_and(|p| p.read(cx).live(cx));
+        if attached == view.live && (view.live || self.agent.is_some() || !view.resumable) {
+            return;
+        }
         let host = ctx::host(cx);
         let Ok(units) = host.units(&ctx::workspace(cx)) else {
             return;
         };
         let attach = units.attach(&self.slug);
-        match AgentPane::spawn(&self.slug, attach, window, cx) {
-            Ok(t) => {
+        let slug = self.slug.clone();
+        let tell: Tell = Arc::new(move |host, ws, text| {
+            let units = host.units(ws)?;
+            match text.is_empty() {
+                true => units.start(&slug).map(|_| ()),
+                false => units.send(&slug, text),
+            }
+        });
+        let made = match (&self.agent, view.live) {
+            (Some(p), true) => {
+                let p = p.clone();
+                p.update(cx, |p, cx| p.connect(&self.slug, &attach, cx))
+                    .map(|_| None)
+            }
+            (Some(p), false) => {
+                p.clone().update(cx, |p, cx| p.rest(tell, window, cx));
+                Ok(None)
+            }
+            (None, true) => AgentPane::spawn(&self.slug, attach, window, cx).map(Some),
+            (None, false) => Ok(AgentPane::stopped(&attach, tell, window, cx)),
+        };
+        match made {
+            Ok(Some(t)) => {
                 cx.observe(&t, |_, _, cx| cx.notify()).detach();
                 self.agent = Some(t);
                 self.error = None;
+                // It takes the keyboard while the screen still holds it.
+                if self.tab == Tab::Agent && self.focus_handle.is_focused(window) {
+                    self.set_tab(Tab::Agent, window, cx);
+                }
             }
+            Ok(None) => self.error = None,
             Err(e) => self.error = Some(format!("attach: {e}").into()),
         }
     }
@@ -125,7 +159,6 @@ impl UnitScreen {
             move |host, ws| host.units(ws)?.start(&slug),
             move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.agent = None;
                     this.reload(window, cx);
                     this.set_tab(Tab::Agent, window, cx);
                 });

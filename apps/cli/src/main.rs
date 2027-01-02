@@ -3,6 +3,8 @@
 //! prints the board; `uplink attach <slug>` drops you into the agent's tmux
 //! session. Configuration lives in `~/.uplink/config.toml`, never here.
 
+mod sample;
+
 use std::io::{IsTerminal, Read};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -10,6 +12,7 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use serde_json::json;
+use uplink_api::core::workspace::is_workspace;
 use uplink_api::core::{agent, config, session, time};
 use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
 use uplink_todo::api::{Kind, Priority, Todo};
@@ -19,7 +22,11 @@ const RED: &str = "#E01E5A";
 const AMBER: &str = "#ECB22E";
 
 #[derive(Parser)]
-#[command(name = "uplink", about = "Your agents' work, and what needs you.")]
+#[command(
+    name = "uplink",
+    version,
+    about = "Your agents' work, and what needs you."
+)]
 struct Cli {
     /// Workspace by name; defaults to the one you are in, then the configured one.
     #[arg(long, short, global = true)]
@@ -34,7 +41,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Make a folder a workspace.
-    Init { path: Option<PathBuf> },
+    Init {
+        path: Option<PathBuf>,
+        /// Fill it with made-up work to look around in.
+        #[arg(long)]
+        sample: bool,
+    },
+    /// What uplink needs on this machine, and how to get what is missing.
+    Doctor,
     /// The slugs of open units, in board order.
     Ls {
         /// Lane by lane, with progress, whose turn and what it waits on.
@@ -300,7 +314,7 @@ struct TodoArgs {
     /// The unit it belongs to.
     #[arg(long)]
     unit: Option<String>,
-    /// Repeat: `friday 5pm`, `weekday 9:30`, `2h` or cron.
+    /// Repeat: `friday 5pm`, `weekday 9:30`, `2h until friday` or cron.
     #[arg(long)]
     every: Option<String>,
     /// Tell the unit's agent this at that time. Without --unit, yours.
@@ -337,9 +351,8 @@ enum SlackCmd {
 
 #[derive(Subcommand)]
 enum TaskCmd {
-    Ls {
-        slug: String,
-    },
+    /// A unit's tasks; without one, the open `@you` tasks of every unit.
+    Ls { slug: Option<String> },
     /// `who` is you, agent, or a person's name.
     Add {
         slug: String,
@@ -358,15 +371,9 @@ enum TaskCmd {
         mark: Option<Mark>,
     },
     /// Tick task `n` (1-based).
-    Done {
-        slug: String,
-        n: usize,
-    },
+    Done { slug: String, n: usize },
     /// Untick task `n` (1-based).
-    Undo {
-        slug: String,
-        n: usize,
-    },
+    Undo { slug: String, n: usize },
 }
 
 fn main() {
@@ -378,9 +385,18 @@ fn main() {
 
 fn exec(cli: Cli) -> Result<()> {
     let cmd = cli.cmd.unwrap_or(Cmd::Ls { long: false });
-    if let Cmd::Init { path } = &cmd {
+    if matches!(cmd, Cmd::Doctor) {
+        return doctor();
+    }
+    if let Cmd::Init { path, sample } = &cmd {
         let root = std::path::absolute(path.clone().unwrap_or(std::env::current_dir()?))?;
+        if *sample && is_workspace(&root) {
+            bail!("{} is a workspace already", root.display());
+        }
         Host::init(&root)?;
+        if *sample {
+            sample::fill(&root)?;
+        }
         println!("{}", root.display());
         let known = config::Config::load(None).workspaces();
         if !known.iter().any(|(_, r)| config::same(r, &root)) {
@@ -408,7 +424,7 @@ fn exec(cli: Cli) -> Result<()> {
     };
     let units = host.units(&name)?;
     match cmd {
-        Cmd::Init { .. } => unreachable!(),
+        Cmd::Init { .. } | Cmd::Doctor => unreachable!(),
         Cmd::Ls { long } => ls(&units, long),
         Cmd::Show { slug } => show(&units, &slug)?,
         Cmd::New { title, message } => {
@@ -607,6 +623,28 @@ fn note(host: &Host, ws: &str, cmd: NoteCmd) -> Result<()> {
     Ok(())
 }
 
+/// Fails when something is missing that uplink does not work without.
+fn doctor() -> Result<()> {
+    use uplink_api::core::doctor::{Standing, look};
+    let needs = look();
+    for n in &needs {
+        let mark = match n.standing {
+            Standing::Ok => "✓",
+            Standing::Missing => "✗",
+            Standing::Optional => "–",
+        };
+        println!("{mark} {:<16} {}", n.name, n.say);
+    }
+    match needs
+        .iter()
+        .filter(|n| n.standing == Standing::Missing)
+        .count()
+    {
+        0 => Ok(()),
+        n => bail!("{n} missing"),
+    }
+}
+
 fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
     use uplink_todo::api::{self, Owner};
     let now = time::now_ms();
@@ -629,7 +667,7 @@ fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
                     Owner::Agent => "agent",
                     Owner::System => "system",
                 };
-                let repeats = t.repeat.as_deref().map(api::repeats);
+                let repeats = t.repeats(now);
                 let about = [repeats, t.from.clone(), t.unit.clone(), t.link.clone()];
                 let about: Vec<String> = about.into_iter().flatten().collect();
                 println!(
@@ -980,7 +1018,16 @@ fn message(words: Vec<String>) -> Result<String> {
 
 fn task(units: &Units, cmd: TaskCmd) -> Result<()> {
     match cmd {
-        TaskCmd::Ls { slug } => print_tasks(&units.unit(&slug)?.tasks),
+        TaskCmd::Ls { slug: Some(slug) } => print_tasks(&units.unit(&slug)?.tasks),
+        TaskCmd::Ls { slug: None } => {
+            let mut shown = None;
+            for a in units.asks() {
+                if shown.replace(a.ask) != Some(a.ask) {
+                    println!("{}", a.ask.title());
+                }
+                println!("  {} {}  {}", a.slug, a.index + 1, a.what);
+            }
+        }
         TaskCmd::Add {
             slug,
             who,

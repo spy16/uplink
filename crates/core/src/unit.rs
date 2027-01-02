@@ -140,7 +140,13 @@ impl Unit {
     /// to a dialog or an interruption. Whether a session exists is the
     /// caller's to know.
     pub fn idle(&self) -> bool {
-        !self.claims_working() && !self.asking() && !self.doc.front().flag(STARTING)
+        !self.claims_working() && !self.asking() && !self.starting()
+    }
+
+    /// Its session is up and its agent not yet at the prompt: a dialog there
+    /// now is one the agent asks before it begins.
+    pub fn starting(&self) -> bool {
+        self.doc.front().flag(STARTING)
     }
 
     /// Its agent is on a dialog — a permission prompt, a question — waiting

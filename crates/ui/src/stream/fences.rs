@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui::{
@@ -15,8 +16,9 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, TextView};
 use mermaid_rs_renderer::{RenderOptions, Theme};
 
-use super::refs;
+use super::{Names, paths, refs};
 use crate::appearance::{self, Appearance, Mode};
+use crate::widgets;
 
 // ===== constants =====
 
@@ -31,12 +33,38 @@ type Drawn = Result<Arc<Image>, String>;
 
 // ===== public API =====
 
-/// `text` as Markdown, with the fences drawn as widgets and GitHub refs as
-/// pills; `org` owns a bare `repo#n`.
-pub fn markdown(id: impl Into<ElementId>, text: &str, org: Option<&str>) -> TextView {
+/// `text` as Markdown, with the fences drawn as widgets, GitHub refs as pills
+/// and the files it names as links.
+pub fn markdown(id: impl Into<ElementId>, text: &str, names: &Names) -> TextView {
+    let linked = refs::link(text, names.org.as_deref(), &names.paths).into_owned();
+    let dirs = names.dirs.clone();
     NAMES.iter().fold(
-        TextView::markdown(id, refs::link(text, org).into_owned())
+        TextView::markdown(id, linked)
             .selectable(true)
+            .code_block_actions(|block, _, cx| {
+                let a = appearance::get(cx);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(block.lang().map(|lang| {
+                        a.text(div(), &a.base.text_style.meta)
+                            .text_color(a.base.text.tertiary.0)
+                            .child(lang)
+                    }))
+                    .child(widgets::copy("copy", block.code()))
+            })
+            .on_link_click(
+                move |url, _, window, cx| match url.strip_prefix("file://") {
+                    Some(path) => paths::open(Path::new(path), window, cx),
+                    None if url.contains("://") || url.starts_with("mailto:") => cx.open_url(url),
+                    None => {
+                        if let Some(path) = paths::resolve(url, &dirs()) {
+                            paths::open(&path, window, cx);
+                        }
+                    }
+                },
+            )
             .plugin(refs::Pill)
             .markdown_block_parser(parse),
         |view, name| view.markdown_block_renderer(*name, render),

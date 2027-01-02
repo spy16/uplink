@@ -12,6 +12,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::appearance::{self, Surface};
+use crate::measure;
 use crate::shell::Dismiss;
 use crate::shell::current_unit;
 use crate::{Command, Plugins, browse, ctx, current_screen_commands, dismiss, overlay, widgets};
@@ -69,6 +70,24 @@ pub fn open(window: &mut Window, cx: &mut App) {
                 appearance::next_backdrop(cx)
             })
             .icon(gpui_kit::assets::IconName::Image),
+        );
+    }
+    all.extend([
+        Command::new("Appearance", "Wider text", |_, cx| measure::step(true, cx))
+            .key("⌘⇧.")
+            .icon(gpui_kit::assets::IconName::UnfoldHorizontal),
+        Command::new("Appearance", "Narrower text", |_, cx| {
+            measure::step(false, cx)
+        })
+        .key("⌘⇧,")
+        .icon(gpui_kit::assets::IconName::FoldHorizontal),
+    ]);
+    if measure::set_to(cx).is_some() {
+        all.push(
+            Command::new("Appearance", "Text at its usual width", |_, cx| {
+                measure::set(None, cx)
+            })
+            .icon(gpui_kit::assets::IconName::MoveHorizontal),
         );
     }
     all.push(

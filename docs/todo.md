@@ -28,6 +28,18 @@ On one line:
 | `Send the report every friday 5pm` | you, each Friday |
 | `@billing check the run tomorrow 8am` | the agent of the unit `billing` |
 | `Digest every weekday 9:30 $ uplink slack notify 'Good morning'` | the system: what follows the `$` runs |
+| `@billing check the queue every 3h until friday` | a repeat that ends; a day alone is all of it |
+
+## The units' tasks
+
+Under the todos for now, the list has every open `@you` task of every open unit, by what it asks: to decide, to merge,
+to review, to ship, the rest. One that someone else's step comes before is folded away at the end. They stay in their
+unit's README; the timeline leaves them out, since they have no time.
+
+Answer one where it stands. `decide the store: Postgres or SQLite` takes `1` or `2`; what a yes settles takes `Y` or
+`N`; `R` takes your own words. That ticks the task and tells the unit's agent, starting it if it is down. Words that end
+with a `?` only ask, and leave it open. `Space` ticks it, and the agent hears of it when the next step is its own. An
+answer is held for 5 seconds: `⌘Z` takes it back.
 
 ## On the screen
 
@@ -40,8 +52,10 @@ Todo in the sidebar. A checkbox is yours, a unit's creature is its agent's, a te
 | `A` | add, in one line |
 | `T` | when, and how often: `after 5pm by 8pm`, `every friday 5pm`, `clear` |
 | `P` | priority |
-| `R` | do an agent's or the system's now |
-| `↵` · `O` | its unit · its link |
+| `R` | do an agent's or the system's now; on a unit's task, answer in your own words |
+| `1`–`9` · `Y` `N` | answer a unit's task |
+| `⌘Z` | take back an answer, for 5 seconds |
+| `↵` · `O` | its unit · its link, or the PR a task names |
 | `⌘⌫` | delete |
 | `M` | only mine |
 | `V` · `−` `+` | list or timeline · the timeline's range |
@@ -57,10 +71,12 @@ uplink todo add Check the run --after "tomorrow 8am" --unit billing --tell "Chec
 uplink todo add Digest --every "weekday 9:30" --run "uplink slack notify 'Good morning'"
 uplink todo edit 4 --before "friday 6pm"                       # an empty time clears it
 uplink todo done|undo|rm|run 4
+uplink task ls                                                 # the units' open tasks for you
 ```
 
 Times are local: `5pm`, `tomorrow 9am`, `friday 16:00`, `2h`, `3d`, or RFC 3339. A deadline that is only a day means
-6pm. A repeat is `day`, `weekday`, `weekend`, `friday` or `mon,thu` with a time, `2h`, or cron.
+6pm. A repeat is `day`, `weekday`, `weekend`, `friday` or `mon,thu` with a time, `2h`, or cron, and `until` a time if it
+ends: `--every "3h until friday"`.
 
 The log is this machine's own, in `.uplink/todo.state.json`, and goes back 7 days. Schedules of builds before this
 one are taken over once; `.uplink/schedules.toml.old` keeps the file.

@@ -4,9 +4,22 @@ Tag the bot in a channel, or DM it, and an agent gets the message and answers
 in the thread as the bot. With a Slack unit, that unit also hears every tag of
 you.
 
-The plugin keeps one Socket Mode connection while the app runs. Slack does
-not keep events for a closed app, so a message sent while the app is shut is
-lost. Messages go to the default workspace.
+The plugin keeps one Socket Mode connection while the app runs. Messages go
+to the default workspace. Its status bar says how the connection is: a green
+**Slack** is up, red says why it is not. A click opens the unit that hears it.
+
+## While uplink was off
+
+Slack keeps no events for an app that is shut, asleep or offline. When uplink
+is connected again it reads what was written in the meantime, up to 3 days
+back, and hands over each message it would have been sent, the oldest first.
+Such a message says when it was `Sent:`, and what came after it in its thread,
+for it may be answered by then. None comes twice.
+
+It reads the channels the bot is in, your DM with the bot, and the threads that
+units watch. A new reply is found in a thread that began up to 7 days ago. DMs
+of other people to the bot, and group DMs, need the scopes `im:read` and
+`mpim:read` too; without them only those are left out.
 
 ## Who gets a message
 
@@ -82,8 +95,10 @@ of Block Kit blocks), the text is only the notification.
          - groups:history
          - groups:read
          - im:history
+         - im:read
          - im:write
          - mpim:history
+         - mpim:read
          - reactions:write
          - users:read
    settings:

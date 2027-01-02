@@ -1,10 +1,13 @@
 //! Slack: the person's mentions of the bot and DMs to it reach control, and
 //! agents answer as the bot with `uplink slack reply`. The connection lives
-//! in the app, so nothing arrives while the app is shut.
+//! in the app; what was written while that was shut is read when it opens.
 
 mod listen;
+mod missed;
+#[cfg(feature = "ui")]
+mod ui;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
 use slack_morphism::prelude::*;
@@ -19,11 +22,38 @@ const SKILLS: &[(&str, &str)] = &[(
     include_str!("../assets/uplink-slack/SKILL.md"),
 )];
 
+/// How the one connection is, and the workspace it feeds.
+static LINK: Mutex<(String, Link)> = Mutex::new((String::new(), Link::Off));
+
 // ===== public types =====
 
 pub struct Slack;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// The plugin is off, or feeds another workspace.
+    Off,
+    Connecting,
+    /// Handing over what was written while it was away.
+    Reading,
+    Up,
+    /// And why.
+    Down(String),
+}
+
+#[cfg(feature = "ui")]
+pub use ui::SlackUi;
+
 // ===== public API =====
+
+/// How Slack's connection to `workspace` is.
+pub fn link(workspace: &str) -> Link {
+    let (fed, link) = &*LINK.lock().unwrap_or_else(|e| e.into_inner());
+    match fed == workspace {
+        true => link.clone(),
+        false => Link::Off,
+    }
+}
 
 /// Posts `text` to `channel`, in `thread` if given. With `blocks` (a JSON
 /// array of Block Kit blocks, or a message object with `blocks` and

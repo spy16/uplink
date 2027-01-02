@@ -9,6 +9,7 @@ use gpui::{
     IntoElement, PathBuilder, SharedString, Stateful, Transformation, canvas, div, percentage,
     point, prelude::*, pulsating_between, px,
 };
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::{Icon, IconName};
 
 use uplink_api::Mark;
@@ -157,7 +158,8 @@ pub fn spinner(id: impl Into<ElementId>, color: Hsla, size: f32, cx: &App) -> An
     .into_any_element()
 }
 
-/// A labelled button with its key; the primary one in the accent.
+/// A labelled button with its key, if it has one; the primary one in the
+/// accent.
 pub fn button(
     id: impl Into<ElementId>,
     label: &str,
@@ -187,13 +189,25 @@ pub fn button(
                     .hover(|el| el.bg(a.base.fill.hover.0))
             }
         })
-        .child(if primary {
-            cap.bg(a.accent.ink.alpha(0.12))
-                .border_color(a.accent.ink.alpha(0.2))
-                .text_color(a.accent.ink)
-        } else {
-            cap
+        .when(!key.is_empty(), |el| {
+            el.child(if primary {
+                cap.bg(a.accent.ink.alpha(0.12))
+                    .border_color(a.accent.ink.alpha(0.2))
+                    .text_color(a.accent.ink)
+            } else {
+                cap
+            })
         })
+}
+
+/// A button that copies `text`, and shows a tick once it has.
+pub fn copy(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let id = id.into();
+    div()
+        .id(SharedString::from(format!("{id}-around")))
+        .flex_shrink_0()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(Clipboard::new(id).value(text))
 }
 
 /// A [`button`] whose action is under way: a [`spinner`] where its key was,

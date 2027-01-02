@@ -11,6 +11,7 @@ pub mod fmt;
 mod help;
 mod hotkey;
 pub mod list;
+pub mod measure;
 mod palette;
 mod plugin;
 mod prompt;
@@ -53,7 +54,7 @@ const RELOAD: Duration = Duration::from_secs(1);
 /// Where the window was last, under `~/.uplink`.
 const WINDOW: &str = "window.json";
 
-actions!(uplink, [Quit]);
+actions!(uplink, [Quit, WiderText, NarrowerText]);
 
 // The icons the screens use beyond gpui-kit's own.
 gpui_kit::assets::icon_assets!(
@@ -64,6 +65,7 @@ gpui_kit::assets::icon_assets!(
         CircleDot,
         Clock,
         FilePen,
+        FoldHorizontal,
         GitPullRequest,
         Image,
         Keyboard,
@@ -71,10 +73,12 @@ gpui_kit::assets::icon_assets!(
         Lock,
         Palette,
         MessageSquare,
+        MoveHorizontal,
         RadioTower,
         Repeat,
         SquarePen,
         Terminal,
+        UnfoldHorizontal,
         Wrench,
         X
     ]
@@ -121,6 +125,7 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
         workspace: workspace.into(),
     });
     boards::install(cx);
+    measure::install(cx);
 
     let mut all: Vec<Rc<dyn UiPlugin>> = vec![Rc::new(units::Core)];
     all.extend(plugins);
@@ -130,7 +135,13 @@ fn open(host: Arc<Host>, plugins: Vec<Rc<dyn UiPlugin>>, cx: &mut App) {
     // App-wide, not on the shell: the palette reads the shell as it opens.
     cx.on_action(|_: &shell::OpenPalette, cx| in_window(cx, palette::open));
     cx.on_action(|_: &switcher::Open, cx| in_window(cx, switcher::open));
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.on_action(|_: &WiderText, cx| measure::step(true, cx));
+    cx.on_action(|_: &NarrowerText, cx| measure::step(false, cx));
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd->", WiderText, None),
+        KeyBinding::new("cmd-<", NarrowerText, None),
+    ]);
     cx.bind_keys(Shell::bindings());
     cx.bind_keys(list::bindings());
     cx.bind_keys(palette::bindings());

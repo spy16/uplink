@@ -68,6 +68,7 @@ ln -sf /Applications/Uplink.app/Contents/MacOS/uplink ~/.local/bin/uplink   # or
 ## First unit
 
 ```sh
+uplink doctor                         # what is missing on this Mac, and how to get it
 uplink init ~/uplink                  # a workspace; the first time, also ~/.uplink/config.toml
 open -a Uplink
 uplink new "Try Uplink"               # prints the slug: try-uplink
@@ -76,7 +77,7 @@ uplink send try-uplink "Plan a weekend trip to the coast: three options, one tab
 
 The unit's blip hops and glows while the agent runs and settles when it stops. `↵` on the board opens
 it: the agent's stream, its tasks and its PRs. `uplink attach try-uplink` is the same session in your
-own terminal.
+own terminal. To look around first, `uplink init --sample ~/uplink-sample` makes a workspace full of made-up work.
 
 | Key | Does |
 | --- | --- |
@@ -87,6 +88,8 @@ own terminal.
 | `⇧F` | focus mode: the board shows only the Focus units |
 | `⌘T` | stream ↔ terminal |
 | `⌘↵` | start the unit's agent; allow what it asks permission for (`⌘.` denies) |
+| `⌘[` `⌘]` | back, forward |
+| `⌘⇧.` `⌘⇧,` | wider or narrower text; or drag its edge |
 | `d` `t` `x` `p` | defer, add a task, close, add to Focus |
 
 ## How it works
@@ -107,7 +110,7 @@ More: [architecture](docs/architecture.md) · [the look and themes](docs/ui.md) 
 | --- | --- |
 | **Control**, the workspace's standing agent and a pinned unit, starts with the app and is restarted if it stops (`[plugins] control = false` turns it off) | **PR feedback**: reviews, failing checks and merges on a unit's PRs typed into its agent (`[reviews] feedback = true`). A PR comment is untrusted text the agent will read |
 | **Hooks** in each session's settings call `uplink` to update the unit's turn | **Auto review**: picks up PRs by rule and may post reviews (`[reviews.auto]`) |
-| **Polling** GitHub through `gh` for the PRs units name | **Git sync**: commits and pushes the workspace (`[git] sync`) |
+| **Polling** GitHub through `gh` for the PRs units name | **Git sync**: commits the workspace, and pushes it when it has a remote (`[git] sync`) |
 | | **Slack** (`[plugins] slack = true`) and **Remote Control** (`[agent] remote_control = true`) |
 
 Uplink sets no permission mode: each agent asks for permissions as its own settings say. Codex runs with
@@ -155,8 +158,9 @@ theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
 - **Slack**: a Socket Mode app, five steps: [docs/slack.md](docs/slack.md#set-up).
 - **Todos**: `A` on the Todo screen, or `uplink todo add`. Yours wait for you to tick them; an agent's
   (`--tell`) and a command (`--run`) happen at their time while the app is open: [docs/todo.md](docs/todo.md).
-- **Git sync**: a workspace that is a git clone, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
-  what `.gitignore` lets through, rebases and pushes on that interval. Put scratch files under `.cache/`.
+- **Git sync**: a workspace that is a git repository, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
+  what `.gitignore` lets through on that interval, and rebases and pushes when there is a remote. Put scratch files
+  under `.cache/`. Without it, the status bar says so once changes have waited for 3 days.
 
 ## Limits
 

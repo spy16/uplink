@@ -55,6 +55,7 @@ const WORKING_KEYS: [&str; 3] = [unit::WORKING, unit::ASKING, unit::STARTING];
 /// Per-machine queue ordering.
 const SEEN: &str = "seen.json";
 /// The units pinned for this week, with when each was pinned.
+const SEEN_LOCK: &str = "seen.lock";
 const WEEK: &str = "week.json";
 /// What GitHub last said about each PR. Fetched, machine-local, ignored.
 const PRS: &str = "prs.state.json";
@@ -190,10 +191,15 @@ impl Workspace {
         schedule::duration(self.git.sync.as_deref()?.trim())
     }
 
-    /// Commits what changed, rebases on the upstream and pushes; how many
-    /// files it committed.
+    /// Commits what changed, and when the repository has a remote rebases on
+    /// the upstream and pushes; how many files it committed.
     pub fn sync(&self) -> Result<usize> {
         crate::git::sync(&self.root, &self.space.env)
+    }
+
+    /// How many files wait to be committed, and since when, in ms.
+    pub fn uncommitted(&self) -> Option<(usize, i64)> {
+        crate::git::uncommitted(&self.root, &self.space.env)
     }
 
     pub fn auto(&self) -> Option<&Auto> {
@@ -299,6 +305,11 @@ impl Workspace {
     /// What GitHub last said about each PR, keyed `owner/repo#n`.
     pub fn prs(&self) -> Cache {
         Cache::read(&self.internal(PRS))
+    }
+
+    /// Takes `cache` for what GitHub last said.
+    pub fn keep_prs(&self, cache: &Cache) -> Result<()> {
+        cache.write(&self.internal(PRS))
     }
 
     /// `owner/repo#n` for a ref as a unit wrote it, or nothing for a bare
@@ -873,6 +884,22 @@ impl Workspace {
         skills::instruct(&self.root, self.agent.instructions())
     }
 
+    /// Finds the folders a path may start from in what a unit's agent says:
+    /// the unit's, its checkouts, the workspace's.
+    pub fn dirs(&self, slug: &str) -> Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync> {
+        let unit = self.root.join(UNITS).join(slug);
+        let checkouts = checkout::dir(&self.root.join(INTERNAL), slug);
+        let root = self.root.clone();
+        Arc::new(move || {
+            let made = std::fs::read_dir(&checkouts).into_iter().flatten();
+            let mut made: Vec<PathBuf> = made.flatten().map(|e| e.path()).collect();
+            made.sort();
+            made.insert(0, unit.clone());
+            made.push(root.clone());
+            made
+        })
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -1228,6 +1255,8 @@ impl Workspace {
 
     /// Stamps a unit as looked at, which is what sinks it in the ring.
     pub fn mark_seen(&self, slug: &str) -> Result<()> {
+        // Going from one unit to another marks both, at once.
+        let _lock = store::lock(&self.internal(SEEN_LOCK))?;
         let path = self.internal(SEEN);
         let mut map = store::read_map(&path);
         map.insert(slug.to_string(), time::now_ms());

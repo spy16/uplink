@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::Host;
 
 pub use uplink_core::Mark;
+pub use uplink_core::ask::Ask;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceView {
@@ -103,6 +104,8 @@ pub struct UnitView {
     pub dir: PathBuf,
     pub turn: Turn,
     pub live: bool,
+    /// Its agent is not at its prompt yet.
+    pub starting: bool,
     /// Whether a conversation exists to resume.
     pub resumable: bool,
     /// Whether it ever had one.
@@ -127,6 +130,26 @@ pub struct TaskView {
     pub mark: Option<Mark>,
     pub what: String,
     pub done: bool,
+}
+
+/// An open `@you` task of an open unit, and what its words ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskView {
+    pub slug: String,
+    /// The unit's title.
+    pub unit: String,
+    pub index: usize,
+    pub what: String,
+    pub mark: Option<Mark>,
+    pub ask: Ask,
+    /// The answers its words offer.
+    pub ways: Vec<String>,
+    /// Whether yes or no answers it.
+    pub yes_no: bool,
+    /// The agent's step that comes right after it.
+    pub next: Option<String>,
+    /// The first PR it names.
+    pub url: Option<String>,
 }
 
 /// A PR the unit names, with what GitHub last said of it when uplink knows.
@@ -178,7 +201,12 @@ pub struct Attach {
     /// Where its conversation is written, when the agent's transcript reads
     /// as a stream.
     pub transcript: Option<Locate>,
+    /// The folders a path its agent names may start from, its own first.
+    pub dirs: Dirs,
 }
+
+/// Asked again now and then: a checkout may be new.
+pub type Dirs = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 
 /// Finds a session's transcript in a workspace, asked again as `/clear`
 /// moves the session to a new conversation.
