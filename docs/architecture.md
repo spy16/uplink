@@ -22,7 +22,7 @@ or Codex) in tmux; Uplink starts it, reads what it writes, and types into it onl
 | `crates/core` | workspaces, units, the board's lanes, config, sessions, agents, checkouts, GitHub polling |
 | `crates/api` | the host: the one surface the CLI and the app call, and the `Plugin` trait |
 | `crates/ui` | the GPUI app: shell, board, unit page, stream view, terminal, palette, appearance tokens |
-| `plugins/*` | control, notes, reviews, slack, sync, todo; each a `Plugin` and, where it has pages, a `UiPlugin` |
+| `plugins/*` | control, notes, releases, reviews, slack, sync, todo; each a `Plugin` and, where it has pages, a `UiPlugin` |
 | `apps/cli` | `uplink`, the verbs |
 | `apps/app` | `Uplink.app`, the window and the background tick |
 

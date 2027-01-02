@@ -412,24 +412,20 @@ fn button_of(id: impl Into<ElementId>, label: &str, cx: &App) -> Stateful<Div> {
         .child(div().flex_1().min_w_0().truncate().child(label.to_string()))
 }
 
-/// `done` of `total` as a ring that fills clockwise from the top, the
-/// percentage inside.
-pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
-    let a = appearance::get(cx);
-    let part = done as f32 / total.max(1) as f32;
-    let (track, fill) = (a.base.progress_pips.empty.0, a.accent.accent);
+/// A ring `width` thick, `part` of it filled clockwise from the top.
+pub fn ring(part: f32, size: f32, width: f32, fill: Hsla, cx: &App) -> Div {
+    let track = appearance::get(cx).base.progress_pips.empty.0;
     let ring = canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            let w = 2.5;
-            let r = f32::from(b.size.width).min(f32::from(b.size.height)) / 2. - w / 2.;
+            let r = f32::from(b.size.width).min(f32::from(b.size.height)) / 2. - width / 2.;
             let c = b.center();
             let at = |t: f32| {
                 let t = (t - 0.25) * std::f32::consts::TAU;
                 c + point(px(r * t.cos()), px(r * t.sin()))
             };
             let radii = point(px(r), px(r));
-            let mut path = PathBuilder::stroke(px(w));
+            let mut path = PathBuilder::stroke(px(width));
             path.move_to(at(0.));
             path.arc_to(radii, px(0.), false, true, at(0.5));
             path.arc_to(radii, px(0.), false, true, at(0.));
@@ -437,7 +433,7 @@ pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
                 window.paint_path(p, track);
             }
             if part > 0. {
-                let mut path = PathBuilder::stroke(px(w));
+                let mut path = PathBuilder::stroke(px(width));
                 path.move_to(at(0.));
                 match part >= 1. {
                     true => {
@@ -460,13 +456,20 @@ pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
         .items_center()
         .justify_center()
         .child(ring.absolute().inset_0())
-        .child(
-            div()
-                .text_size(px(size * 0.32))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(a.base.text.secondary.0)
-                .child(format!("{}", (part * 100.).round() as u32)),
-        )
+}
+
+/// `done` of `total` as a ring that fills clockwise from the top, the
+/// percentage inside.
+pub fn progress_ring(done: usize, total: usize, size: f32, cx: &App) -> Div {
+    let a = appearance::get(cx);
+    let part = done as f32 / total.max(1) as f32;
+    ring(part, size, 2.5, a.accent.accent, cx).child(
+        div()
+            .text_size(px(size * 0.32))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(a.base.text.secondary.0)
+            .child(format!("{}", (part * 100.).round() as u32)),
+    )
 }
 
 #[cfg(test)]

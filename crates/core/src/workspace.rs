@@ -13,7 +13,7 @@ use uplink_md::{Actor, Config, Doc, Mark};
 use crate::agent::{self, Agent};
 use crate::auto::Auto;
 use crate::checkout::{self, Checkout};
-use crate::config::{Git, Github, Reviews};
+use crate::config::{Git, Github, Releases, Reviews};
 use crate::control;
 use crate::feedback::{self, News, Outbox};
 use crate::github::{self, Cache};
@@ -99,6 +99,7 @@ pub struct Workspace {
     /// `[reviews]`: the round limit and the review loop.
     reviews: Reviews,
     git: Git,
+    releases: Releases,
     space: Space,
     /// `[paths]`: where this machine keeps a repo's canonical clone.
     clones: BTreeMap<String, PathBuf>,
@@ -122,6 +123,7 @@ impl Workspace {
             github: Github::default(),
             reviews: Reviews::default(),
             git: Git::default(),
+            releases: Releases::default(),
             space: Space::default(),
             clones: BTreeMap::new(),
             plugins: BTreeMap::new(),
@@ -184,6 +186,15 @@ impl Workspace {
     pub fn with_git(mut self, git: Git) -> Self {
         self.git = git;
         self
+    }
+
+    pub fn with_releases(mut self, releases: Releases) -> Self {
+        self.releases = releases;
+        self
+    }
+
+    pub fn releases(&self) -> &Releases {
+        &self.releases
     }
 
     /// How often `[git] sync` asks for a pass, in ms; `None` while off.
@@ -321,6 +332,11 @@ impl Workspace {
             r.url.as_deref(),
             self.github.org.as_deref(),
         )
+    }
+
+    /// A PR as someone typed it: `owner/repo#n`, `repo#n` or a link.
+    pub fn parse_pr(&self, raw: &str) -> Option<github::Key> {
+        github::parse(raw, self.github.org.as_deref())
     }
 
     /// Asks GitHub about every PR an open or deferred unit names, and every
@@ -1615,7 +1631,7 @@ impl Workspace {
     }
 
     fn review_key(&self, pr: &str) -> Result<github::Key> {
-        github::parse(pr, self.github.org.as_deref()).ok_or_else(|| Error::Invalid {
+        self.parse_pr(pr).ok_or_else(|| Error::Invalid {
             what: "a PR".into(),
             value: pr.to_string(),
         })

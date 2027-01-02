@@ -24,6 +24,8 @@ quitting the app, and `uplink attach` opens the same session from any terminal.
 - **Stream view.** A Claude session as a readable conversation, with its terminal one key (`⌘T`) away.
 - **PRs.** Each unit's PRs, with state and checks from `gh`. Hand PRs to a reviewer agent, keep or drop its draft
   comments, submit.
+- **Release train.** What merged and is on its way to prod: each unit registers its release, reports every step, and
+  checks it while it is monitored.
 - **Control, todos, notes, Slack.** A front-desk agent for what has no unit yet, one timed list of what you, your
   agents and uplink itself have to do, durable notes the agents keep, and a Slack bot that hands messages to your agents.
 
@@ -148,6 +150,10 @@ notes = true
 slack = false                          # off by default
 sync = true                            # needs [git] sync too
 todo = true
+releases = true
+
+[releases]                             # usually in the workspace's .uplink/config.toml
+steps = ["merged", "tagged", "image", "staging", "prod", "ticket"]
 
 [appearance]
 theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
@@ -158,6 +164,8 @@ theme = "tokyo-night"                  # twelve themes, or your own: docs/ui.md
 - **Slack**: a Socket Mode app, five steps: [docs/slack.md](docs/slack.md#set-up).
 - **Todos**: `A` on the Todo screen, or `uplink todo add`. Yours wait for you to tick them; an agent's
   (`--tell`) and a command (`--run`) happen at their time while the app is open: [docs/todo.md](docs/todo.md).
+- **Release train**: agents put releases there with `uplink release add`; the steps and the hours in which prod is shut
+  are yours to set: [docs/releases.md](docs/releases.md).
 - **Git sync**: a workspace that is a git repository, with `[git] sync = "15m"` in its `.uplink/config.toml`, commits
   what `.gitignore` lets through on that interval, and rebases and pushes when there is a remote. Put scratch files
   under `.cache/`. Without it, the status bar says so once changes have waited for 3 days.

@@ -71,7 +71,7 @@ ansi = ["#3B4252", …]     # 16: ANSI 0–7, then the bright ones
 A bar's `items` are slots, left to right: `title` (the screen's title and subtitle),
 `status` (the screen's own), `hints` (its keys), `workspace`, `plugins` (what every
 plugin has under way), `plugin:<id>` (one plugin's: `units`, `reviews`, `todo`,
-`notes`, `control`, `slack`, `sync`), `<id>.<slot>` (a slot a plugin draws: `reviews.stats` is drafts on
+`notes`, `control`, `slack`, `sync`, `releases`), `<id>.<slot>` (a slot a plugin draws: `reviews.stats` is drafts on
 you, PRs being reviewed, PRs with their authors, and the review loop), `palette` (⌘K), `mode`
 (light/dark, off under a theme) and `spacer`. Any slot goes in either bar. `position = "top"` puts the status bar under
 the toolbar.

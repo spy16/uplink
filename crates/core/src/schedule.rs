@@ -155,7 +155,7 @@ fn floor_minute(ms: i64) -> i64 {
 }
 
 /// `1h` · `30m` · `2d` · `90s`, in milliseconds.
-pub(crate) fn duration(s: &str) -> Option<i64> {
+pub fn duration(s: &str) -> Option<i64> {
     let cut = s.find(|c: char| !c.is_ascii_digit())?;
     let (num, unit) = s.split_at(cut);
     let n: i64 = num.parse().ok()?;
