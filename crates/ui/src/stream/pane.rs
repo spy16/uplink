@@ -12,7 +12,7 @@ use super::{Dialog, Flip, Stream, Tell};
 use crate::ctx;
 use crate::terminal::Terminal;
 
-actions!(stream, [FlipView, Allow, Deny]);
+actions!(stream, [FlipView, Allow, Deny, PageUp, PageDown, Latest]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -35,6 +35,9 @@ pub fn bindings() -> Vec<KeyBinding> {
     for place in ["AgentPane", "AgentPane > Input"] {
         keys.push(KeyBinding::new("cmd-enter", Allow, Some(place)));
         keys.push(KeyBinding::new("cmd-.", Deny, Some(place)));
+        keys.push(KeyBinding::new("pageup", PageUp, Some(place)));
+        keys.push(KeyBinding::new("pagedown", PageDown, Some(place)));
+        keys.push(KeyBinding::new("cmd-down", Latest, Some(place)));
     }
     keys
 }

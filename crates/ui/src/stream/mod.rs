@@ -37,7 +37,7 @@ use crate::appearance::{self, Appearance};
 use crate::{ctx, measure, widgets};
 
 pub use pane::{AgentPane, bindings};
-use pane::{Allow, Deny};
+use pane::{Allow, Deny, Latest, PageDown, PageUp};
 use paths::Paths;
 
 // ===== constants =====
@@ -511,6 +511,9 @@ impl Stream {
                 ))
                 .into_any_element(),
             Some(Entry::Thinking(text)) => self.thinking(ix, text, &a, cx),
+            Some(Entry::Tool(tool)) if self.question().is_some_and(|q| q.id == tool.id) => {
+                self.render_question(&tool, &a, cx).into_any_element()
+            }
             Some(Entry::Tool(tool)) => self.tool(ix, tool, &a, cx),
             Some(Entry::Note(text)) => note(text, &a),
             None => div().into_any_element(),
@@ -760,6 +763,19 @@ impl Stream {
         self.list.set_follow_mode(FollowMode::Tail);
     }
 
+    /// Scrolls most of a view, down or up (-1).
+    fn page(&self, way: f32, cx: &mut Context<Self>) {
+        let view = self.list.viewport_bounds().size.height;
+        // At the end the list counts from below its last entry, not from the
+        // top of what is in view.
+        let past = match self.list.logical_scroll_top().item_ix >= self.list.item_count() {
+            true => view,
+            false => px(0.),
+        };
+        self.list.scroll_by(view * 0.85 * way - past);
+        cx.notify();
+    }
+
     /// Scrolls to the message of yours before (`back`) or after the top
     /// entry in view.
     fn turn(&self, back: bool) {
@@ -782,13 +798,12 @@ impl Stream {
         });
     }
 
-    /// Page keys, turn jumps and ⌃C, ahead of the composer. ⌃C stops the
+    /// Turn jumps and ⌃C, ahead of the composer. ⌃C stops the
     /// turn under way, or clears the composer, as it does in Claude Code;
     /// otherwise it is left alone, since a second one there quits.
     fn keys(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
-        let page = self.list.viewport_bounds().size.height * 0.85;
         let empty = self.composer.read(cx).value().is_empty();
         let ctrl = m.control && !m.platform && !m.alt && !m.shift;
         match k.key.as_str() {
@@ -796,18 +811,16 @@ impl Stream {
             "c" if ctrl && !empty => self
                 .composer
                 .update(cx, |c, cx| c.set_value("", window, cx)),
-            "pageup" if !m.modified() => self.list.scroll_by(-page),
-            "pagedown" if !m.modified() => self.list.scroll_by(page),
             "up" if m.alt && !m.platform => self.turn(true),
             "down" if m.alt && !m.platform => self.turn(false),
-            "down" if m.platform && empty => self.jump(),
             _ => return,
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    /// The open question, as choices to pick and send.
+    /// The open question, as choices to pick and send. It stands where Claude
+    /// asked it, so what led to it can be read before answering.
     fn render_question(&self, tool: &Tool, a: &Appearance, cx: &mut Context<Self>) -> Div {
         let questions = transcript::questions(&tool.input);
         let picks = self
@@ -924,6 +937,9 @@ impl Stream {
 
     /// What the turn under way is doing: the tool it waits on, or thinking.
     fn activity(&self) -> String {
+        if self.question().is_some() {
+            return "Waiting for your answer".into();
+        }
         let last = self
             .transcript
             .lock()
@@ -1237,13 +1253,9 @@ impl Render for Stream {
         }
         let empty = self.list.item_count() == 0;
         let read = self.transcript.lock().is_ok_and(|t| t.is_some());
-        let ask = match self.question() {
-            Some(tool) => Some(self.render_question(&tool, &a, cx)),
-            None => self
-                .dialog
-                .clone()
-                .map(|d| self.render_permission(&d, &a, cx)),
-        };
+        let asks = self.question().is_some();
+        let permission = self.permission().cloned();
+        let permission = permission.map(|d| self.render_permission(&d, &a, cx));
         let activity = self.render_activity(&a, cx);
         let composer = self.render_composer(window, &a, cx);
         let behind = self.list.is_scrolled_to_end() == Some(false);
@@ -1271,7 +1283,7 @@ impl Render for Stream {
                         .text_color(a.base.text.secondary.0)
                         .hover(|el| el.text_color(a.base.text.primary.0))
                         .child(Icon::new(IconName::ArrowDown).size(px(13.)))
-                        .child("Latest")
+                        .child(if asks { "Claude asks" } else { "Latest" })
                         .child(widgets::keycap("⌘↓", cx)),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1292,6 +1304,16 @@ impl Render for Stream {
             .capture_key_down(cx.listener(Self::keys))
             .on_action(cx.listener(|this, _: &Allow, w, cx| this.verdict(true, w, cx)))
             .on_action(cx.listener(|this, _: &Deny, w, cx| this.verdict(false, w, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.page(-1., cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.page(1., cx)))
+            .on_action(cx.listener(|this, _: &Latest, _, cx| {
+                // With a draft the key moves in it.
+                if !this.composer.read(cx).value().is_empty() {
+                    return cx.propagate();
+                }
+                this.jump();
+                cx.notify();
+            }))
             .child(div().relative().flex_1().min_h_0().pt(px(16.)).map(|el| {
                 if empty {
                     el.flex()
@@ -1329,7 +1351,7 @@ impl Render for Stream {
                     .items_center()
                     .gap(px(8.))
                     .children(activity)
-                    .children(ask.map(column)),
+                    .children(permission.map(column)),
             )
             .child(composer)
     }
@@ -1597,9 +1619,14 @@ fn verdicts(listed: &[session::Choice]) -> (Option<usize>, Option<usize>) {
     )
 }
 
-/// Thoughts and tool calls: what an agent does between what it says.
+/// Thoughts and tool calls: what an agent does between what it says. An open
+/// question is something it says.
 fn step(entry: &Entry) -> bool {
-    matches!(entry, Entry::Thinking(_) | Entry::Tool(_))
+    match entry {
+        Entry::Thinking(_) => true,
+        Entry::Tool(tool) => !tool.asks(),
+        _ => false,
+    }
 }
 
 /// The run of steps `ix` is in, or `ix` alone when it is not a step.
@@ -2020,7 +2047,7 @@ fn radio(on: bool, a: &Appearance) -> Div {
         })
 }
 
-/// A panel above the composer for what Claude waits on.
+/// A card for what Claude waits on.
 fn dock(icon: IconName, title: &str, color: gpui::Hsla, a: &Appearance) -> Div {
     div()
         .p(px(14.))

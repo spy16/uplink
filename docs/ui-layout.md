@@ -334,10 +334,12 @@ either edge of the column drags (a 2px accent line under the pointer); a double 
   subagent at work (bot glyph, description, its latest tool call, time running; a subagent is at work while its
   `subagents/<id>.meta.json` has no `finished` and its log moved in the last 10 minutes); each message Claude has
   queued ("Queued" and its first line) until the transcript says it was taken.
-- **Dock**, above the composer, for what Claude waits on: a card, hairline border, its title primary with a
+- **Question**: what Claude asks is an entry like the rest, a card with a hairline border where it was asked, and
+  scrolls with the text: what led to it is read above it. Each question's options are rows (radio, or checkbox for
+  several), **Answer** sends the picks as the dialog's keys. While it is open the activity bar says "Waiting for your
+  answer" and the pill says **Claude asks ⌘↓**. Answered, it is a step.
+- **Dock**, above the composer, for the other things Claude waits on: a card, hairline border, its title primary with a
   tone-coloured icon.
-  - an open question: each question's options as rows (radio, or checkbox for several), **Answer** sends the
-    picks as the dialog's keys;
   - a permission prompt (a unit whose hooks say it is asking, while the pane has the dialog): the dialog as the
     pane has it, scrolling past 280px, **Allow ⌘↵** (presses 1) and **Deny ⌘.** (Esc). A prompt that changed since
     it was drawn is not answered.
