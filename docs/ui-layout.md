@@ -445,3 +445,32 @@ output at the right 40%, on `surface.well`.
 | `M` | only mine | only mine |
 | `V` · `−` `+` | list or timeline · its range | the same |
 | `L` | open the log | shut it |
+
+---
+
+## 13. Release train
+
+What merged and is on its way, a line each. It shows; no key or button acts on a release.
+
+Toolbar: "Release train", subtitle `● 1 bad  ● 1 waiting for you  ● 2 on the way  ● 1 monitored` (danger, owed, accent,
+ok; none that is 0). At the right, while prod is shut, a lock and `Market open: prod is shut until 15:30` in danger;
+the time (`B.type.heading`); an `R` keycap, a spinner while GitHub is asked. Sidebar: Release train (tram), badge = the
+ones waiting for the person and the bad ones, red while there is a bad one.
+Content: the **train panel** (flex 1) over the **history panel**.
+
+- **Heads**, 34 high: the names of the workspace's steps, then Monitoring, `meta` in tertiary over their stops.
+- **Row**, 60 high: the unit's sign (22); in 30% `feed 2.14.0` semibold and what changes in secondary, under it
+  `next: prod · acme/deploy#141`; the track (flex 1); in 148 how it stands, right aligned, over for how long. Bad ones come
+  first, then those waiting for the person, then the newest.
+- **Track**: a 3px line through the stops, accent as far as the release came. Stops 18 wide: done = accent disc with a
+  check, running = spinner, waiting = owed ring in a 28 halo, failed = danger disc with a ×, next = accent ring, ahead =
+  faint ring, skipped = the line alone. Monitoring = a ring that fills in ok over its length, a danger × after a bad check.
+- **Barrier** while prod is shut: danger stripes 7 wide in front of that stop, for each release not past it.
+- **Detail**, at the foot for the selected release: its steps with their times, links and notes; beside them until when it
+  is monitored, for what, and what each check found.
+- **Folded** under the rows: `Merged, on no release` (the last 7 days) and `Not merged yet`, the PRs of open units.
+- **History**: one line with the latest; open, 260 high, a section per day, beside the selected one's steps and checks. The
+  detail above makes room for it.
+- **Empty**: the tram tile, `Nothing is on its way`, and who puts a release here.
+
+Keys: `J` `K` move, `↵` its unit, `O` its latest link on GitHub, `R` ask GitHub now, `H` the history and back.

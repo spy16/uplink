@@ -78,6 +78,7 @@ gpui_kit::assets::icon_assets!(
         Repeat,
         SquarePen,
         Terminal,
+        TramFront,
         UnfoldHorizontal,
         Wrench,
         X

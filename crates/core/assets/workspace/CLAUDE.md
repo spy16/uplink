@@ -93,6 +93,8 @@ uplink watch <slug> pr|issue|run|slack <ref…>   # hear about it at your prompt
 uplink todo ls | add <title…> [--after 5pm] [--before friday] | done|edit|rm <id>   # what is to be done, and when
 uplink todo add <title…> --after 8am|--every "friday 5pm" --tell <text> [--unit <slug>]   # tells that agent then; yours without --unit
 uplink todo add <title…> --after 8am|--every 2h --run <command>   # runs it then; `uplink todo log` says how it went
+uplink release add <name> [<version>] --pr <ref> --watch 4h --look <what to check>   # put what you merged on the release train
+uplink release step <id> <step> [running|waiting|done|failed|skipped] | check <id> ok|bad <what you saw> | ls | log
 ```
 
 ## Skills
@@ -106,6 +108,7 @@ uplink todo add <title…> --after 8am|--every 2h --run <command>   # runs it th
 | show something better seen or clicked than read | `uplink-page` |
 | act on a `[slack · …]` message, or page the person | `uplink-slack` |
 | hear "remind me to…", or put anything on the person's todo | `uplink-todo` |
+| merge a PR or hear that yours merged, move it towards prod, or act on a `[release · …]` message | `uplink-release` |
 
 ## Voice
 

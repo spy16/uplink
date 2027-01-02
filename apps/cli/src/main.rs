@@ -15,6 +15,7 @@ use serde_json::json;
 use uplink_api::core::workspace::is_workspace;
 use uplink_api::core::{agent, config, session, time};
 use uplink_api::{Attach, Host, Lane, Mark, Row, Turn, units::Units};
+use uplink_releases::api::{self as releases, Release, Stage, State as StepState};
 use uplink_todo::api::{Kind, Priority, Todo};
 
 /// The side bar of a PR card in Slack: something blocks, or only a decision.
@@ -135,6 +136,12 @@ enum Cmd {
     Todo {
         #[command(subcommand)]
         cmd: TodoCmd,
+    },
+    /// The release train: what is on its way from a merge to the end of its
+    /// monitoring. It only tracks.
+    Release {
+        #[command(subcommand)]
+        cmd: ReleaseCmd,
     },
     /// Hear about something at the unit's prompt: `pr <ref>`, `issue <ref>`,
     /// `run <link>` or `slack <channel> <ts>`. Without one, lists the watches.
@@ -288,6 +295,85 @@ enum TodoCmd {
     Run {
         id: u32,
     },
+}
+
+#[derive(Subcommand)]
+enum ReleaseCmd {
+    /// Those on their way.
+    Ls,
+    /// Those that left the train this month and the last.
+    Log,
+    /// One with its steps and checks.
+    Show { id: u32 },
+    /// Put one on the train; prints its id.
+    Add {
+        /// What is released: the service, the app.
+        name: String,
+        /// Its version, if it has one yet.
+        version: Option<String>,
+        /// A step this one does not have.
+        #[arg(long)]
+        skip: Vec<String>,
+        /// The unit that tracks it; yours without.
+        #[arg(long)]
+        unit: Option<String>,
+        #[command(flatten)]
+        with: ReleaseArgs,
+    },
+    /// Report a step.
+    Step {
+        id: u32,
+        step: String,
+        /// running, waiting (on a person), done, failed or skipped.
+        #[arg(default_value = "done", value_parser = step_state)]
+        state: StepState,
+        /// Its PR, tag, run or ticket.
+        #[arg(long = "ref")]
+        link: Option<String>,
+        /// What it waits for, or why it failed.
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Answer a check.
+    Check {
+        id: u32,
+        #[arg(value_parser = ["ok", "bad"])]
+        found: String,
+        /// What you saw.
+        #[arg(required = true)]
+        note: Vec<String>,
+    },
+    /// Change what is given.
+    Edit {
+        id: u32,
+        #[arg(long)]
+        version: Option<String>,
+        #[command(flatten)]
+        with: ReleaseArgs,
+    },
+    /// Take it off the train before its monitoring is over: rolled back,
+    /// replaced.
+    End {
+        id: u32,
+        #[arg(required = true)]
+        why: Vec<String>,
+    },
+}
+
+#[derive(clap::Args)]
+struct ReleaseArgs {
+    /// How long to monitor it once it is live: `1h`, `1d`.
+    #[arg(long)]
+    watch: Option<String>,
+    /// What to look at in each check.
+    #[arg(long)]
+    look: Option<String>,
+    /// What changes, in one line; the unit's title without.
+    #[arg(long)]
+    what: Option<String>,
+    /// A PR in it.
+    #[arg(long)]
+    pr: Vec<String>,
 }
 
 /// Times are `5pm`, `tomorrow 9am`, `friday 16:00`, `2h` or RFC 3339.
@@ -462,6 +548,7 @@ fn exec(cli: Cli) -> Result<()> {
         ),
         Cmd::Slack { cmd } => slack(&host, &name, cmd)?,
         Cmd::Todo { cmd } => todo(&host, &name, cmd)?,
+        Cmd::Release { cmd } => release(&host, &name, cmd)?,
         Cmd::Watch { slug, kind, what } => {
             let ws = host.core(&name)?;
             match (slug, kind) {
@@ -720,6 +807,139 @@ fn todo(host: &Host, ws: &str, cmd: TodoCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn release(host: &Host, ws: &str, cmd: ReleaseCmd) -> Result<()> {
+    let now = time::now_ms();
+    match cmd {
+        ReleaseCmd::Ls => {
+            for r in releases::list(host, ws)? {
+                let unit = r.unit.as_deref().unwrap_or("-");
+                let stands = stands(&r, now);
+                println!("{:>4} {:<28} {stands:<40} {unit}", r.id, r.label());
+            }
+        }
+        ReleaseCmd::Log => {
+            for r in releases::history(host, ws)? {
+                let how = match (&r.dropped, r.watch.checks.last()) {
+                    (Some(why), _) => why,
+                    (None, last) => last.map_or("", |c| c.note.as_str()),
+                };
+                let at = local(r.ended.unwrap_or(r.added));
+                println!("{at}  {:>4} {:<28} {how}", r.id, r.label());
+            }
+        }
+        ReleaseCmd::Show { id } => {
+            let r = releases::get(host, ws, id)?;
+            println!("{}  {}", r.label(), r.what);
+            println!("{}  {}", stands(&r, now), r.prs.join(" "));
+            for s in &r.steps {
+                let about: Vec<&str> = [&s.link, &s.note]
+                    .into_iter()
+                    .filter_map(|o| o.as_deref())
+                    .collect();
+                let at = s.at.map(local).unwrap_or_default();
+                let state = s.state.name();
+                println!("  {:<10} {state:<8} {at:<16} {}", s.name, about.join("  "));
+            }
+            let length = releases::span(r.watch.length);
+            println!("  monitoring {length}: {}", r.watch.look);
+            for c in &r.watch.checks {
+                let found = if c.ok { "ok" } else { "bad" };
+                println!("    {}  {found:<3} {}", local(c.at), c.note);
+            }
+        }
+        ReleaseCmd::Add {
+            name,
+            version,
+            skip,
+            unit,
+            with,
+        } => {
+            if with.watch.is_none() || with.look.is_none() {
+                bail!("say how long to monitor it (--watch 4h) and what to look at (--look)");
+            }
+            let session = std::env::var(agent::SESSION_ENV).unwrap_or_default();
+            let own = session::slug_of(host.core(ws)?.space(), &session);
+            let mut r = Release {
+                name,
+                version: version.unwrap_or_default(),
+                unit: unit.or(own.map(str::to_string)),
+                ..Release::default()
+            };
+            with.apply(&mut r, host, ws)?;
+            println!("{}", releases::add(host, ws, r, &skip)?);
+        }
+        ReleaseCmd::Step {
+            id,
+            step,
+            state,
+            link,
+            note,
+        } => {
+            let r = releases::change(host, ws, id, |r, live| {
+                let step = r.report(&step, state, live, now)?;
+                step.link = link.or(step.link.take());
+                // What it waited for is over with the state it was for.
+                step.note = note;
+                Ok(())
+            })?;
+            println!("{}", stands(&r, now));
+        }
+        ReleaseCmd::Check { id, found, note } => {
+            let r = releases::check(host, ws, id, found == "ok", &note.join(" "))?;
+            println!("{}", stands(&r, now));
+        }
+        ReleaseCmd::Edit { id, version, with } => {
+            releases::change(host, ws, id, |r, _| {
+                r.version = version.unwrap_or(std::mem::take(&mut r.version));
+                with.apply(r, host, ws)
+            })?;
+        }
+        ReleaseCmd::End { id, why } => {
+            releases::change(host, ws, id, |r, _| {
+                r.dropped = Some(why.join(" "));
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Where `r` is, in words.
+fn stands(r: &Release, now: i64) -> String {
+    if r.ended.is_some() {
+        return "off the train".into();
+    }
+    match r.stage() {
+        Stage::Bad => "bad check".into(),
+        Stage::Step(i) => format!("{} {}", r.steps[i].name, r.steps[i].state.name()),
+        Stage::Monitoring => match r.watch.until() {
+            Some(at) if at > now => format!("monitoring, {} left", releases::span(at - now)),
+            _ => "monitoring, last check due".into(),
+        },
+    }
+}
+
+impl ReleaseArgs {
+    fn apply(self, r: &mut Release, host: &Host, ws: &str) -> Result<()> {
+        if let Some(raw) = self.watch {
+            r.watch.length = releases::length(&raw)?;
+        }
+        r.watch.look = self.look.unwrap_or(std::mem::take(&mut r.watch.look));
+        r.what = self.what.unwrap_or(std::mem::take(&mut r.what));
+        for raw in &self.pr {
+            let key = releases::pr_key(host, ws, raw)?;
+            if !r.prs.contains(&key) {
+                r.prs.push(key);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn step_state(raw: &str) -> Result<StepState, String> {
+    StepState::parse(raw).ok_or_else(|| "running, waiting, done, failed or skipped".to_string())
 }
 
 impl TodoArgs {

@@ -15,6 +15,7 @@ pub fn backends() -> Vec<Arc<dyn Plugin>> {
         Arc::new(uplink_slack::Slack),
         Arc::new(uplink_sync::Sync),
         Arc::new(uplink_todo::Todos),
+        Arc::new(uplink_releases::Releases),
     ]
 }
 
@@ -24,6 +25,7 @@ pub fn uis(host: &Host) -> Vec<Rc<dyn UiPlugin>> {
         Rc::new(uplink_notes::NotesUi),
         Rc::new(uplink_control::ControlUi),
         Rc::new(uplink_todo::TodoUi),
+        Rc::new(uplink_releases::ReleasesUi),
         Rc::new(uplink_slack::SlackUi),
         Rc::new(uplink_sync::SyncUi),
     ];

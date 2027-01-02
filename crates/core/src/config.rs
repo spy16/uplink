@@ -29,7 +29,7 @@ use serde::Deserialize;
 use crate::agent;
 use crate::auto::Auto;
 use crate::session::Space;
-use crate::{Result, Workspace};
+use crate::{Result, Workspace, time};
 
 // ===== constants =====
 
@@ -69,6 +69,7 @@ pub struct Config {
     pub headings: Headings,
     pub sched: Sched,
     pub git: Git,
+    pub releases: Releases,
     /// Plugins switched on or off by id; one left out keeps its own default.
     pub plugins: BTreeMap<String, bool>,
     /// How the app looks; the app reads it, so its shape lives there.
@@ -146,6 +147,37 @@ pub struct Git {
     pub sync: Option<String>,
 }
 
+/// What a release goes through.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct Releases {
+    /// Where it stops between its merge and its monitoring, in order.
+    pub steps: Vec<String>,
+    /// The step that puts it live, when monitoring begins: `prod`, else the
+    /// last one.
+    pub live: Option<String>,
+    /// When nothing is to go live. Shown, not enforced.
+    pub shut: Option<Shut>,
+}
+
+/// The same hours on some days of the week, in local time.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Shut {
+    #[serde(deserialize_with = "minutes")]
+    pub from: i64,
+    #[serde(deserialize_with = "minutes")]
+    pub until: i64,
+    /// `mon`; Monday to Friday without.
+    #[serde(default = "workdays")]
+    pub days: Vec<String>,
+    /// Days it does not hold on, as `2027-01-26`.
+    #[serde(default)]
+    pub except: Vec<String>,
+    /// `Market open`.
+    #[serde(default)]
+    pub why: String,
+}
+
 /// How the app drives what is timed.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -165,6 +197,39 @@ pub struct Headings {
 }
 
 // ===== public API =====
+
+impl Default for Releases {
+    fn default() -> Self {
+        let steps = ["merged", "tagged", "image", "staging", "prod", "ticket"];
+        Self {
+            steps: steps.map(str::to_string).to_vec(),
+            live: None,
+            shut: None,
+        }
+    }
+}
+
+impl Releases {
+    pub fn live(&self) -> &str {
+        let prod = || self.steps.iter().find(|s| *s == "prod");
+        let live = self.live.as_ref().or_else(prod).or(self.steps.last());
+        live.map_or("", String::as_str)
+    }
+}
+
+impl Shut {
+    /// When it opens again, if it is shut at `now`.
+    pub fn until(&self, now: i64) -> Option<i64> {
+        const DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+        let day = DAYS[time::weekday_local(now) as usize];
+        let (y, m, d, ..) = time::civil_local(now);
+        let start = time::day_start_local(now);
+        let held = self.days.iter().any(|d| d.eq_ignore_ascii_case(day))
+            && !self.except.contains(&format!("{y}-{m:02}-{d:02}"))
+            && (self.from..self.until).contains(&((now - start) / 60_000));
+        held.then_some(start + self.until * 60_000)
+    }
+}
 
 impl Default for Sched {
     fn default() -> Self {
@@ -237,6 +302,7 @@ impl Config {
             .with_github(self.github.clone())
             .with_reviews(self.reviews.clone())
             .with_git(self.git.clone())
+            .with_releases(self.releases.clone())
             .with_space(self.space(root))
             .with_clones(
                 self.paths
@@ -391,6 +457,23 @@ pub fn expand(p: &Path) -> PathBuf {
 
 // ===== private =====
 
+fn workdays() -> Vec<String> {
+    ["mon", "tue", "wed", "thu", "fri"]
+        .map(str::to_string)
+        .to_vec()
+}
+
+/// `09:00` as minutes into the day.
+fn minutes<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<i64, D::Error> {
+    let raw = String::deserialize(d)?;
+    let parse = || {
+        let (h, m) = raw.split_once(':')?;
+        let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+        ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+    };
+    parse().ok_or_else(|| serde::de::Error::custom(format!("not a time of day: {raw}")))
+}
+
 fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -431,6 +514,24 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn it_is_shut_in_its_hours_on_its_days() {
+        let shut: Shut =
+            toml::from_str("from = \"9:00\"\nuntil = \"15:30\"\nexcept = [\"2027-01-05\"]")
+                .unwrap();
+        let noon = |d: i64| {
+            let day = time::day_start_local(time::from_rfc3339("2027-01-04T12:00:00Z").unwrap());
+            day + d * 86_400_000 + 12 * 3_600_000
+        };
+        // 4 January 2027 is a Monday.
+        assert_eq!(shut.until(noon(0)), Some(noon(0) + 210 * 60_000));
+        assert_eq!(shut.until(noon(0) + 210 * 60_000), None);
+        assert_eq!(shut.until(noon(0) - 181 * 60_000), None);
+        assert_eq!(shut.until(noon(1)), None, "an excepted day");
+        assert_eq!(shut.until(noon(5)), None, "a Saturday");
+        assert!(toml::from_str::<Shut>("from = \"9\"\nuntil = \"25:00\"").is_err());
+    }
 
     #[test]
     fn every_space_is_named_after_its_workspace_whichever_is_the_default() {
